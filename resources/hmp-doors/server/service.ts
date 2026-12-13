@@ -238,6 +238,8 @@ function createDoorService<P extends HmpDoorPlayer>(dependencies: DoorDependenci
         return core.characters.active(player);
     }
 
+    const changes = new Map<number, Promise<void>>();
+
     async function list(player: P): Promise<string[]> {
         const character = activeCharacter(player);
         if (!character) return [];
@@ -274,31 +276,51 @@ function createDoorService<P extends HmpDoorPlayer>(dependencies: DoorDependenci
         return results.filter(Boolean).length;
     }
 
+    // A character's grants are one value read, changed and written whole, so its changes run one after another.
+    function change<T>(player: P, work: () => Promise<T>): Promise<T> {
+        const id = activeCharacter(player)?.id;
+        if (id === undefined) return work();
+        const result = (changes.get(id) || Promise.resolve()).then(() => {
+            if (activeCharacter(player)?.id !== id) throw new Error("The character changed before its grants were saved");
+            return work();
+        });
+        const settled = result.then(() => undefined, () => undefined);
+        changes.set(id, settled);
+        void settled.then(() => { if (changes.get(id) === settled) changes.delete(id); });
+        return result;
+    }
+
     async function grant(player: P, rawName: string): Promise<boolean> {
         const name = cleanDoorName(rawName);
-        const values = await list(player);
-        if (values.includes(name)) return false;
-        values.push(name);
-        await write(player, values);
-        await sync(player);
-        return true;
+        return change(player, async () => {
+            const values = await list(player);
+            if (values.includes(name)) return false;
+            values.push(name);
+            await write(player, values);
+            await sync(player);
+            return true;
+        });
     }
 
     async function revoke(player: P, rawName: string): Promise<boolean> {
         const name = cleanDoorName(rawName);
-        const values = await list(player);
-        if (!values.includes(name)) return false;
-        await write(player, values.filter((entry) => entry !== name));
-        await sync(player);
-        return true;
+        return change(player, async () => {
+            const values = await list(player);
+            if (!values.includes(name)) return false;
+            await write(player, values.filter((entry) => entry !== name));
+            await sync(player);
+            return true;
+        });
     }
 
     async function clear(player: P): Promise<number> {
-        const values = await list(player);
-        if (!values.length) return 0;
-        await write(player, []);
-        await sync(player);
-        return values.length;
+        return change(player, async () => {
+            const values = await list(player);
+            if (!values.length) return 0;
+            await write(player, []);
+            await sync(player);
+            return values.length;
+        });
     }
 
     return Object.freeze({

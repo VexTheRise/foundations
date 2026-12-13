@@ -300,7 +300,9 @@ function createInventory(options: {
         if (definition.use) await definition.use(context);
         await events.emit("hmp:inventory:using", context);
         if (context.cancelled) return false;
-        if (context.consume) await remove(player, definition.name, 1, { metadata: row.metadata });
+        // The handler may have taken long enough for the player to change character or leave; the item is still this one's.
+        const owner = Number(core.characters.active(player)?.id) === Number(character.id) ? player : Number(character.id);
+        if (context.consume) await remove(owner, definition.name, 1, { metadata: row.metadata });
         await notify("hmp:inventory:used", context);
         return true;
     }

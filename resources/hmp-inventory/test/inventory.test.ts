@@ -258,6 +258,33 @@ test("a character uses one item at a time, so a second pick cannot run an effect
     await assert.rejects(inventory.use(player, 1), /That slot is empty/);
 });
 
+test("a used item is taken from the character who used it, after a switch or a disconnect", async () => {
+    const { inventory, registry, player, core, emitted } = setup();
+    const gates: Array<() => void> = [];
+    registry.register({ name: "tonic", maxStack: 4, consumable: true, resource: "test", use: () => new Promise<void>((resolve) => { gates.push(resolve); }) });
+    const play = (id: number | null) => { core.characters.active = (() => id === null ? null : { id, name: `Character ${id}` }) as never; };
+    await inventory.add(12, "tonic", 2);
+    await inventory.add(13, "tonic", 2);
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+    const switched = inventory.use(player, 1);
+    await settle();
+    play(13);
+    gates[0]();
+    assert.strictEqual(await switched, true);
+    assert.deepStrictEqual([await inventory.count(12, "tonic"), await inventory.count(13, "tonic")], [1, 2], "the new character paid for the old one's tonic");
+    const change = emitted.filter((event) => event.name === "hmp:inventory:changed").at(-1)!.payload as { player: unknown; character: { id: number } };
+    assert.deepStrictEqual([change.player, change.character.id], [null, 12]);
+
+    play(12);
+    const left = inventory.use(player, 1);
+    await settle();
+    play(null);
+    gates[1]();
+    assert.strictEqual(await left, true);
+    assert.strictEqual(await inventory.count(12, "tonic"), 0, "a player who left kept the tonic they drank");
+});
+
 test("a use that never settles stops holding the character once the timeout passes", async () => {
     const { inventory, registry, player } = setup({ useTimeoutMs: 20 });
     const gates: Array<() => void> = [];

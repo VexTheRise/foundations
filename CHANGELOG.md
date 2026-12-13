@@ -89,6 +89,28 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-spells` and `hmp-doors` keep every grant made at the same time. A character's grants are one value
+  that each call read, changed and wrote whole, so of two calls sent together one was lost although both
+  answered `true`. The changes of one character now run one after another, the bonus loadouts of
+  `hmp-spells` included.
+- `hmp-blips` keeps a marker that is placed while markers are being replayed. A replay works out who may
+  see each marker, which takes a moment, and the client then drops every marker the replay does not name,
+  so one placed or updated in that moment vanished from the map until the next replay. The replay now
+  names it too.
+- `hmp-houses` keeps every common-room grant and bar made at the same time. `commonRooms.grant`,
+  `revoke`, `clear`, `bar` and `unbar` each read the character's list, changed it and wrote it whole, so
+  of two calls sent together the last write won: barring all four houses at once left one of them barred.
+  The changes of one character now run one after another.
+- `hmp-inventory` takes a used item from the character who used it. The item was removed from the
+  player's active character once its `use` handler had finished, so a player who changed character during
+  a slow handler kept the first character's item and lost the same one from the second, or the use failed
+  after its effect had already run. A player who left during the handler kept the item too. It now always
+  comes off the character the use began with.
+- `hmp-interact` keeps a player to one interaction until its handler is done, as its README says. The
+  player was released as soon as the progress bar or the handler began, so pressing F again ran the same
+  handler beside itself, before the cooldown that only starts after a handler has finished. A second
+  press is now ignored while the first is running. A handler that is still running after 10 seconds no
+  longer holds the player back, so one that never settles cannot lock them out.
 - `hmp-gauntlet` ends the run when the last fighter still up leaves. It looked for a fallen party only as
   a fighter went down, so with one fighter down and the other gone the run went on with nobody up, and
   since the server has one run at a time, nobody else could start one. The run now ends as it does when

@@ -195,6 +195,13 @@ async function run(): Promise<void> {
     assert.deepStrictEqual(await service.grants.list(player), []);
     assert.ok(player.emitted.some((event) => event.name === "hmp-doors:policy"));
 
+    // Changes sent together all count, and one that fails holds up none after it.
+    assert.deepStrictEqual(await Promise.all([service.grants.grant(player, "Attic"), service.grants.grant(player, "Cellar"), service.grants.grant(player, "Attic")]), [true, true, false]);
+    assert.deepStrictEqual(await service.grants.list(player), ["Attic", "Cellar"], "grants made together overwrote each other");
+    await Promise.all([service.grants.revoke(player, "Attic"), service.grants.grant(player, "Vault")]);
+    assert.deepStrictEqual(await service.grants.list(player), ["Cellar", "Vault"]);
+    assert.strictEqual(await service.grants.clear(player), 2);
+
     // Each level is held when the service starts, and stopping releases that axis alone.
     const warnings: string[] = [];
     const logger = { warn: (message: unknown) => { warnings.push(String(message)); return true; } };

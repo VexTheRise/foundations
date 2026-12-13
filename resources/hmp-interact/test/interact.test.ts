@@ -391,6 +391,45 @@ test("offers validated options, rechecks progress and enforces exclusive executi
     assert.strictEqual(await firstUse, true);
 });
 
+test("keeps a player to one interaction until its handler is done, and no longer than ten seconds", async () => {
+    const state = setup();
+    const finish: Array<() => void> = [];
+    state.service.register({
+        id: "cauldron.brew",
+        resource: "hmp-potions",
+        label: "Brew",
+        position: { x: 0, y: 0, z: 0 },
+        cooldownMs: 5000,
+        handler: () => new Promise<void>((resolve) => { finish.push(resolve); }),
+    });
+    const press = () => state.service.trigger(state.first, "cauldron.brew");
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+    const brewing = press();
+    await settle();
+    state.advance(1000);
+    assert.strictEqual(await Promise.race([press(), settle().then(() => "running")]), false);
+    assert.strictEqual(finish.length, 1, "the handler ran again beside itself");
+    finish[0]();
+    assert.strictEqual(await brewing, true);
+    state.advance(1000);
+    assert.strictEqual(await press(), false, "the cooldown holds after the handler");
+
+    state.advance(5000);
+    const stuck = press();
+    await settle();
+    state.advance(10_000);
+    const next = press();
+    await settle();
+    assert.strictEqual(finish.length, 3, "a handler that never settles locked the player out");
+    finish[1]();
+    assert.strictEqual(await stuck, true);
+    assert.strictEqual(state.service.status().activePlayers, 1, "the late handler released the newer interaction");
+    finish[2]();
+    assert.strictEqual(await next, true);
+    assert.strictEqual(state.service.status().activePlayers, 0);
+});
+
 test("client arbitrates one prompt, sends only its selected id and tears down", () => {
     const handlers = new Map<string, (payload?: unknown) => unknown>();
     const sent: Array<{ event: string; payload: unknown }> = [];

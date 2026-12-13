@@ -248,6 +248,12 @@ async function run(): Promise<void> {
     assert.strictEqual(await service.grants.grant(player, "Incendio", { resource: "test" }), true);
     assert.ok(!pushed().lockSpells.includes("Spell_Incendio"), "re-granting must clear the revoke");
     assert.strictEqual(await service.grants.revoke(player, "Incendio"), true);
+    // Changes sent together all count, the loadout number stored beside the spells included.
+    assert.deepStrictEqual(await Promise.all([service.grants.grant(player, "Incendio"), service.grants.grant(player, "Expulso"), service.loadouts.set(player, 1)]), [true, true, true]);
+    assert.deepStrictEqual(await service.grants.list(player), ["Spell_Expulso", "Spell_Incendio"], "grants made together overwrote each other");
+    assert.strictEqual(await service.loadouts.get(player), 1);
+    await Promise.all([service.grants.clear(player), service.loadouts.set(player, 3)]);
+    assert.deepStrictEqual(metadata.get(`42:${METADATA_KEY}`), { version: 1, spells: [], bonusLoadouts: 3 });
     assert.ok(emitted.some((event) => event.name === "hmp:spells:granted"));
     assert.ok(emitted.some((event) => event.name === "hmp:spells:revoked"));
     const dispose = service.rules.register({ id: "runtime", resource: "hmp-dueling", priority: 50, action: "allow", spells: ["Crucio"] });

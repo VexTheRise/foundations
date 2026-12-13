@@ -199,6 +199,18 @@ async function run(): Promise<void> {
     assert.deepStrictEqual(player.commonRooms, ["Hufflepuff"]);
     characterMetadata.delete(COMMON_ROOMS_KEY);
 
+    // Changes sent together all count, whether the target is the player or the character id.
+    assert.deepStrictEqual(await Promise.all([service.commonRooms.grant(player, "ravenclaw"), service.commonRooms.grant(42, "slytherin"), service.commonRooms.grant(player, "hufflepuff")]), [true, true, true]);
+    assert.deepStrictEqual(player.commonRooms, ["Hufflepuff", "Ravenclaw", "Slytherin"], "grants made together overwrote each other");
+    await Promise.all([service.commonRooms.revoke(player, "ravenclaw"), service.commonRooms.grant(player, "gryffindor")]);
+    assert.deepStrictEqual(await service.commonRooms.list(player), ["gryffindor", "hufflepuff", "slytherin"]);
+    await service.commonRooms.clear(player);
+    await Promise.all((["gryffindor", "hufflepuff", "ravenclaw", "slytherin"] as HmpHouseId[]).map((entry) => service.commonRooms.bar(player, entry)));
+    assert.strictEqual(player.commonRoomsBarred?.length, 4, "bars set together overwrote each other");
+    await Promise.all((["gryffindor", "hufflepuff", "ravenclaw", "slytherin"] as HmpHouseId[]).map((entry) => service.commonRooms.unbar(player, entry)));
+    assert.deepStrictEqual(await service.commonRooms.barred(player), []);
+    characterMetadata.delete(COMMON_ROOMS_KEY);
+
     // A bar keeps an entrance shut for the character, their own house's included, and is kept on the character too.
     assert.deepStrictEqual(await service.commonRooms.barred(player), []);
     assert.strictEqual(await service.commonRooms.bar(player, "slytherin"), true);

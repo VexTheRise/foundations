@@ -43,6 +43,7 @@ function createHousesService(dependencies: HousesDependencies): HousesService {
     let hungBanners: HmpHouseId | "none" | null = null;
     let bannerQueue = Promise.resolve();
     let hourglassQueue = Promise.resolve();
+    const roomChanges = new Map<number, Promise<void>>();
 
     function start(): Promise<void> {
         if (state === "stopped") return Promise.reject(new Error("hmp-houses is stopped"));
@@ -327,6 +328,16 @@ function createHousesService(dependencies: HousesDependencies): HousesService {
         return barred;
     }
 
+    // Bars and grants are lists read, changed and written whole, so one character's changes run one after another.
+    function changeRooms<T>(target: Player | number, change: (id: number) => Promise<T>): Promise<T> {
+        const id = characterId(target);
+        const result = (roomChanges.get(id) || Promise.resolve()).then(() => change(id));
+        const settled = result.then(() => undefined, () => undefined);
+        roomChanges.set(id, settled);
+        void settled.then(() => { if (roomChanges.get(id) === settled) roomChanges.delete(id); });
+        return result;
+    }
+
     async function writeBarredRooms(target: Player | number, rooms: HmpHouseId[]): Promise<void> {
         const id = characterId(target);
         await core.metadata.setCharacter(id, BARRED_ROOMS_KEY, rooms);
@@ -336,18 +347,22 @@ function createHousesService(dependencies: HousesDependencies): HousesService {
 
     async function barCommonRoom(target: Player | number, rawHouse: HmpHouseId): Promise<boolean> {
         const house = normalizeHouse(rawHouse);
-        const rooms = await listBarredRooms(target);
-        if (rooms.includes(house)) return false;
-        await writeBarredRooms(target, HOUSES.filter((entry) => entry === house || rooms.includes(entry)));
-        return true;
+        return changeRooms(target, async (id) => {
+            const rooms = await listBarredRooms(id);
+            if (rooms.includes(house)) return false;
+            await writeBarredRooms(id, HOUSES.filter((entry) => entry === house || rooms.includes(entry)));
+            return true;
+        });
     }
 
     async function unbarCommonRoom(target: Player | number, rawHouse: HmpHouseId): Promise<boolean> {
         const house = normalizeHouse(rawHouse);
-        const rooms = await listBarredRooms(target);
-        if (!rooms.includes(house)) return false;
-        await writeBarredRooms(target, rooms.filter((entry) => entry !== house));
-        return true;
+        return changeRooms(target, async (id) => {
+            const rooms = await listBarredRooms(id);
+            if (!rooms.includes(house)) return false;
+            await writeBarredRooms(id, rooms.filter((entry) => entry !== house));
+            return true;
+        });
     }
 
     async function writeCommonRooms(target: Player | number, rooms: HmpHouseId[]): Promise<void> {
@@ -359,24 +374,30 @@ function createHousesService(dependencies: HousesDependencies): HousesService {
 
     async function grantCommonRoom(target: Player | number, rawHouse: HmpHouseId): Promise<boolean> {
         const house = normalizeHouse(rawHouse);
-        const rooms = await listCommonRooms(target);
-        if (rooms.includes(house)) return false;
-        await writeCommonRooms(target, HOUSES.filter((entry) => entry === house || rooms.includes(entry)));
-        return true;
+        return changeRooms(target, async (id) => {
+            const rooms = await listCommonRooms(id);
+            if (rooms.includes(house)) return false;
+            await writeCommonRooms(id, HOUSES.filter((entry) => entry === house || rooms.includes(entry)));
+            return true;
+        });
     }
 
     async function revokeCommonRoom(target: Player | number, rawHouse: HmpHouseId): Promise<boolean> {
         const house = normalizeHouse(rawHouse);
-        const rooms = await listCommonRooms(target);
-        if (!rooms.includes(house)) return false;
-        await writeCommonRooms(target, rooms.filter((entry) => entry !== house));
-        return true;
+        return changeRooms(target, async (id) => {
+            const rooms = await listCommonRooms(id);
+            if (!rooms.includes(house)) return false;
+            await writeCommonRooms(id, rooms.filter((entry) => entry !== house));
+            return true;
+        });
     }
 
     async function clearCommonRooms(target: Player | number): Promise<number> {
-        const rooms = await listCommonRooms(target);
-        if (rooms.length) await writeCommonRooms(target, []);
-        return rooms.length;
+        return changeRooms(target, async (id) => {
+            const rooms = await listCommonRooms(id);
+            if (rooms.length) await writeCommonRooms(id, []);
+            return rooms.length;
+        });
     }
 
     async function groupsChanged(change: unknown): Promise<void> {

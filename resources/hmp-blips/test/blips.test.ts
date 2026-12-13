@@ -573,6 +573,23 @@ async function scale(): Promise<void> {
     assert.ok(replayKeys.includes("hmp:hmp-test:gated") && !replayKeys.includes("hmp:hmp-test:broken"));
     assert.ok(service.markers.remove("broken", "hmp-test"));
 
+    // The client keeps only what a replay names, so one under way carries the markers placed meanwhile.
+    const heldPlace = hold();
+    markerGate = heldPlace.gate;
+    const [watcher, other] = players;
+    service.schedule({ markers: true });
+    timers.splice(0)[0].handler();
+    await settle();
+    await service.markers.upsert({ resource: "hmp-late", id: "placed", kind: "marker", position: { x: 7, y: 8, z: 9 }, audience: [watcher.id] });
+    markerGate = null;
+    heldPlace.release();
+    await settle();
+    const replayedTo = (player: typeof watcher) => (player.messages.filter((message) => message.name === "hmp-blips:replay").at(-1)!.payload as { blips: Array<{ key: string }> }).blips.map((blip) => blip.key);
+    assert.ok(replayedTo(watcher).includes("hmp:hmp-late:placed"), "a marker placed during a replay was wiped by it");
+    assert.ok(!replayedTo(other).includes("hmp:hmp-late:placed"), "a marker placed during a replay reached a player outside its audience");
+    service.markers.remove("placed", "hmp-late");
+    timers.length = 0;
+
     // A player who leaves while a pass is on its way is sent nothing by it.
     const heldLeave = hold();
     markerGate = heldLeave.gate;

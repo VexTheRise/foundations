@@ -38,6 +38,8 @@ interface MarkerRecord<P extends HmpBlipPlayer> {
     expiresAt: number | null;
     timer: ReturnType<typeof setTimeout> | null;
     publishToken: number;
+    /** Its viewers were worked out from this definition, not carried over from the one it replaced. */
+    published: boolean;
     /** A player the audience never includes: a waypoint share's own sharer. */
     exclude?: number;
 }
@@ -352,6 +354,7 @@ function createBlipsService<P extends HmpBlipPlayer>(dependencies: ServiceDepend
         const payload = JSON.stringify(wireMarker(record));
         for (const player of viewers) send(player, "hmp-blips:set", payload);
         record.viewers = next;
+        record.published = true;
         return true;
     }
 
@@ -384,6 +387,7 @@ function createBlipsService<P extends HmpBlipPlayer>(dependencies: ServiceDepend
             expiresAt: definition.ttl > 0 ? now() + definition.ttl * 1000 : null,
             timer: null,
             publishToken: existing?.publishToken || 0,
+            published: false,
             exclude,
         };
         markers.set(definition.key, record);
@@ -583,6 +587,7 @@ function createBlipsService<P extends HmpBlipPlayer>(dependencies: ServiceDepend
         }
         if (!targets.length) return replayed;
         const records = [...markers.values()];
+        const snapshot = new Set(records);
         // For everyone, each audience resolves once; for a few players, only those players are asked about. A marker
         // whose audience cannot be resolved is shown to nobody and leaves the others alone.
         const allowed = await Promise.all(records.map(async (record) => {
@@ -607,6 +612,8 @@ function createBlipsService<P extends HmpBlipPlayer>(dependencies: ServiceDepend
                 if (allowed[index].has(id)) { visible.push(wireMarker(record)); record.viewers.add(id); }
                 else record.viewers.delete(id);
             });
+            // The client drops what a replay leaves out, so a marker shown to it since the snapshot goes along.
+            for (const record of markers.values()) if (!snapshot.has(record) && record.published && record.viewers.has(id)) visible.push(wireMarker(record));
             emit(target, "hmp-blips:replay", { blips: visible });
             replayed.set(id, visible.length);
         }

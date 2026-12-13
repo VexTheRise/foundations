@@ -28,6 +28,9 @@ function worldObjectKey(id: string): string {
 /** Centimetres over the pawn origin for a character's nameplate; matches the mod's player nameplates. */
 const CHARACTER_LABEL_HEIGHT = 100;
 
+/** How long a running handler keeps its player from another interaction, so one that never settles cannot lock them out. */
+const HANDLER_HOLD_MS = 10_000;
+
 type InteractionCharacter = NonNullable<HmpInteractionDefinition["character"]>;
 
 /** Refuses a clip or wand the body cannot take, on a host that can tell, before anything is created. */
@@ -59,7 +62,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
     const startedAt = now();
     const entityPrompts = dependencies.entityPrompts !== false && Boolean(dependencies.entities);
     const interactions = new Map<string, HmpInteractionDefinition<P>>();
-    const activePlayers = new Set<number>();
+    const activePlayers = new Map<number, { handlerSince: number | null }>();
     const lockedInteractions = new Set<string>();
     const cooldowns = new Map<string, number>();
     const lastTriggers = new Map<number, number>();
@@ -486,7 +489,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
         return false;
     }
 
-    async function execute(player: P, definition: HmpInteractionDefinition<P>, option: HmpInteractionOption<P> | null): Promise<boolean> {
+    async function execute(player: P, definition: HmpInteractionDefinition<P>, option: HmpInteractionOption<P> | null, flow: { handlerSince: number | null }): Promise<boolean> {
         const owner = playerId(player);
         if (stopped || interactions.get(definition.id) !== definition) return false;
         const measured = inRange(player, definition);
@@ -525,6 +528,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
             }
             const handler = option?.handler || definition.handler;
             if ((!handler && !definition.seat) || stopped || interactions.get(definition.id) !== definition) return false;
+            flow.handlerSince = now();
             if (handler) await handler(contextFor(player, definition, option));
             if (definition.seat && !sit(player, definition)) return false;
             cooldowns.set(key, now() + (option?.cooldownMs ?? definition.cooldownMs ?? 0));
@@ -546,19 +550,22 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
         lastTriggers.set(owner, triggeredAt);
         const id = String(rawId || "").trim();
         const definition = interactions.get(id);
-        if (!definition || activePlayers.has(owner) || inRange(player, definition) === null) return false;
+        const running = activePlayers.get(owner);
+        const held = running && (running.handlerSince === null || triggeredAt - running.handlerSince < HANDLER_HOLD_MS);
+        if (!definition || held || inRange(player, definition) === null) return false;
         // A rider stands up before taking another seat; the host reports when they are off.
         if (definition.seat && riding(owner)) return false;
         if (ridden(definition) && (heldElsewhere(player) || cannotRide(player))) {
             ui.notify(player, { description: messages.unavailable, tone: "warning" });
             return false;
         }
-        activePlayers.add(owner);
+        const flow = { handlerSince: null as number | null };
+        activePlayers.set(owner, flow);
         try {
             const initial = contextFor(player, definition, null);
             const initialGate = await gate(definition.requirements, initial);
             if (!initialGate.ok) { ui.notify(player, { description: initialGate.reason, tone: "warning" }); return false; }
-            if (!definition.options?.length) return execute(player, definition, null);
+            if (!definition.options?.length) return await execute(player, definition, null, flow);
             const evaluated = await Promise.all(definition.options.map(async (option) => ({ option, gate: await gate(option.requirements, contextFor(player, definition, option)) })));
             const selectedId = await ui.context(player, {
                 title: definition.label,
@@ -573,9 +580,9 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
             });
             if (!selectedId) return false;
             const selected = definition.options.find((option) => option.id === selectedId) || null;
-            return selected ? execute(player, definition, selected) : false;
+            return selected ? await execute(player, definition, selected, flow) : false;
         } finally {
-            activePlayers.delete(owner);
+            if (activePlayers.get(owner) === flow) activePlayers.delete(owner);
         }
     }
 

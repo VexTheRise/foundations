@@ -121,6 +121,7 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
     const ruleKey = (resource: string, id: string) => `${resource}:${id}`;
     const allRules = () => [...config.rules, ...runtimeRules.values()];
     const activeCharacter = (player: P) => core.characters.active(player);
+    const changes = new Map<number, Promise<void>>();
 
     async function read(player: P): Promise<HmpSpellEntitlements> {
         const character = activeCharacter(player);
@@ -234,61 +235,85 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
         return { player, character, spell, resource: context.resource || "unknown", actor: context.actor || null, reason: String(context.reason || "").slice(0, 500) };
     }
 
+    // A character's grants are one value read, changed and written whole, so its changes run one after another.
+    function change<T>(player: P, work: () => Promise<T>): Promise<T> {
+        const id = activeCharacter(player)?.id;
+        if (id === undefined) return work();
+        const result = (changes.get(id) || Promise.resolve()).then(() => {
+            if (activeCharacter(player)?.id !== id) throw new Error("The character changed before its grants were saved");
+            return work();
+        });
+        const settled = result.then(() => undefined, () => undefined);
+        changes.set(id, settled);
+        void settled.then(() => { if (changes.get(id) === settled) changes.delete(id); });
+        return result;
+    }
+
     async function grant(player: P, rawSpell: string, context = {}): Promise<boolean> {
         const spell = catalog.resolve(rawSpell);
         if (!spell) throw new TypeError(`Unknown spell '${rawSpell}'`);
-        const value = await read(player);
-        if (value.spells.includes(spell)) return false;
-        value.spells.push(spell);
-        await write(player, value);
-        await sync(player);
-        dependencies.emit?.("hmp:spells:granted", contextPayload(player, spell, context));
-        return true;
+        return change(player, async () => {
+            const value = await read(player);
+            if (value.spells.includes(spell)) return false;
+            value.spells.push(spell);
+            await write(player, value);
+            await sync(player);
+            dependencies.emit?.("hmp:spells:granted", contextPayload(player, spell, context));
+            return true;
+        });
     }
 
     async function revoke(player: P, rawSpell: string, context = {}): Promise<boolean> {
         const spell = catalog.resolve(rawSpell);
         if (!spell) throw new TypeError(`Unknown spell '${rawSpell}'`);
-        const value = await read(player);
-        if (!value.spells.includes(spell)) return false;
-        value.spells = value.spells.filter((entry) => entry !== spell);
-        await write(player, value);
-        await sync(player);
-        dependencies.emit?.("hmp:spells:revoked", contextPayload(player, spell, context));
-        return true;
+        return change(player, async () => {
+            const value = await read(player);
+            if (!value.spells.includes(spell)) return false;
+            value.spells = value.spells.filter((entry) => entry !== spell);
+            await write(player, value);
+            await sync(player);
+            dependencies.emit?.("hmp:spells:revoked", contextPayload(player, spell, context));
+            return true;
+        });
     }
 
     async function clear(player: P, context = {}): Promise<number> {
-        const value = await read(player);
-        if (!value.spells.length) return 0;
-        const count = value.spells.length;
-        value.spells = [];
-        await write(player, value);
-        await sync(player);
-        dependencies.emit?.("hmp:spells:cleared", { ...contextPayload(player, null, context), count });
-        return count;
+        return change(player, async () => {
+            const value = await read(player);
+            if (!value.spells.length) return 0;
+            const count = value.spells.length;
+            value.spells = [];
+            await write(player, value);
+            await sync(player);
+            dependencies.emit?.("hmp:spells:cleared", { ...contextPayload(player, null, context), count });
+            return count;
+        });
     }
 
     async function setLoadouts(player: P, rawCount: number, context = {}): Promise<boolean> {
         const count = Number(rawCount);
         if (!Number.isSafeInteger(count) || count < 0 || count > 3) throw new TypeError("bonusLoadouts must be an integer from 0 to 3");
-        const value = await read(player);
-        if (value.bonusLoadouts === count) return false;
-        value.bonusLoadouts = count;
-        await write(player, value);
-        await sync(player);
-        dependencies.emit?.("hmp:spells:loadouts", { ...contextPayload(player, null, context), bonusLoadouts: count, managed: true });
-        return true;
+        return change(player, async () => {
+            const value = await read(player);
+            if (value.bonusLoadouts === count) return false;
+            value.bonusLoadouts = count;
+            await write(player, value);
+            await sync(player);
+            dependencies.emit?.("hmp:spells:loadouts", { ...contextPayload(player, null, context), bonusLoadouts: count, managed: true });
+            return true;
+        });
     }
 
     async function unmanageLoadouts(player: P, context = {}): Promise<boolean> {
-        const value = await read(player);
-        if (value.bonusLoadouts === null) return false;
-        value.bonusLoadouts = null;
-        await write(player, value);
-        await sync(player);
-        dependencies.emit?.("hmp:spells:loadouts", { ...contextPayload(player, null, context), bonusLoadouts: null, managed: false });
-        return true;
+        return change(player, async () => {
+            const value = await read(player);
+            if (value.bonusLoadouts === null) return false;
+            value.bonusLoadouts = null;
+            await write(player, value);
+            await sync(player);
+            dependencies.emit?.("hmp:spells:loadouts", { ...contextPayload(player, null, context), bonusLoadouts: null, managed: false });
+            return true;
+        });
     }
 
     function unregister(id: string, resource: string): boolean {
