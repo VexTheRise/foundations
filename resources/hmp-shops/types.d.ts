@@ -119,6 +119,8 @@ export interface HmpShopTransaction {
 export interface HmpShopTransactionOptions {
     /** Stable caller-supplied idempotency key. Generated when omitted. */
     reference?: string;
+    /** The unit price the player agreed to. Refused with `HMP_SHOP_PRICE` when the offer's price is another by now. */
+    unitPrice?: number;
 }
 
 export interface HmpShopsApi<P = HmpShopPlayer> {

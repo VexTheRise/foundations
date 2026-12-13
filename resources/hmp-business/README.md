@@ -136,7 +136,7 @@ the full console. Both surfaces offer:
 3. **Withdraw to inventory**: capped at the current stock; a failed grant returns stock to the shelf.
 4. **Transfer stock** between counters without an inventory round-trip.
 5. **Add an offer** for any registered item, or **retire and restore** one. Retiring hides the offer
-   and keeps its stock and ledger history.
+   and keeps its stock and ledger history. A counter lists at most 24 offers, as many as its menu shows.
 6. **Counters**: open or close, staffing policy and vendor body. Placing or moving a counter stays
    administrator-only because it needs a surveyed position.
 7. **Books**: organization balance, today's sales per counter and stock levels.

@@ -89,6 +89,25 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-business` refuses a listed offer past the 24 a counter can show. `hmp-shops` takes 24 offers per
+  shop and drops the rest, so the 25th could be priced and stocked but no customer ever saw it. Adding or
+  restoring it now fails with `HMP_BUSINESS_OFFER_LIMIT`, and a counter declared in the config with more
+  keeps its first 24 and logs the others.
+- `hmp-business` keeps a counter form while the console refreshes. The server sends an open console a new
+  model after every purchase, sale and duty change on the server, and the page drew the form again from
+  it, so a manager lost what they had typed and the cursor with it. Values changed but not yet saved now
+  stay, the rest follows the server, and a refused save keeps them too.
+- `hmp-shops` charges only the price the player confirmed. The menu showed the total of the offer as it
+  was opened and then bought at the price the offer had by then, so a price raised while the dialog was
+  open was charged without being shown, and a lowered one was paid out on a sale. A changed price is now
+  refused with `HMP_SHOP_PRICE` and nothing moves. `transactions.buy` and `sell` take the agreed
+  `unitPrice` for the same check.
+- A refund for a shop purchase now reaches the character who paid. When the item could not be handed over
+  because the buyer had left or changed character, the `hmp-banking` provider for `hmp-shops` and the
+  till of `hmp-business` credited the player's active character: after a disconnect that threw and the
+  money was gone, after a switch it went to the other character. Both now use the character the purchase
+  was made with. `hmp-shops` also returns the reserved stock when the refund itself fails; before, the
+  stock was lost with it.
 - `hmp-beasts` keeps every change to a bag that is read from the database. A bag no player holds is read
   for each call, and two calls that read it together each changed their own copy and saved it whole, so
   the last save won: two `bag.give` calls for an offline character kept one beast, and a beast caught

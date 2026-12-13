@@ -69,7 +69,12 @@ assert.ok(localHandlers.has("hmp-business:open"));
 localHandlers.get("hmp-business:open")(JSON.stringify({ businesses: [], shops: [], offers: [] }));
 assert.ok(webHandlers.has("action"));
 assert.ok(emittedToServer.some((event) => event.name === "hmp-business:ready"));
-assert.ok(fs.existsSync(path.resolve(__dirname, "..", "dist", "index.html")));
+const pagePath = path.resolve(__dirname, "..", "dist", "index.html");
+assert.ok(fs.existsSync(pagePath));
+const page = fs.readFileSync(pagePath, "utf8");
+// A model that arrives while a counter form is being filled in puts the typed values back after it renders.
+assert.match(page, /addEventListener\("model",event=>\{const draft=formDraft\(\);.*render\(\);restoreDraft\(draft\)\}\)/);
+new Function(page.match(/<script>([\s\S]*)<\/script>/)[1]);
 screenAction.then((sent) => {
     assert.deepStrictEqual(sent.map((event) => event.name), ["hmp-business:model"], "a screen action the host delivered as an object runs");
     console.log("hmp-business bundle contract passed");

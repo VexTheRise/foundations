@@ -615,9 +615,9 @@ function createBankingService(dependencies: BankingDependencies): BankingService
             label: clean(options.label, 48) || `Banked ${currency.label}`,
             symbol: clean(options.symbol, 8) || currency.symbol,
             balance: async (player: Player) => (await personal(player, currency.id)).balance,
-            debit: async (player: Player, amount: number, context: { reference: string }) => {
+            debit: async (player: Player, amount: number, context: { reference: string; characterId?: number }) => {
                 try {
-                    await debit(await personal(player, currency.id), amount, {
+                    await debit(await personal(context.characterId || player, currency.id), amount, {
                         resource,
                         actor: player,
                         reference: compactReference("bankd", context.reference),
@@ -630,10 +630,11 @@ function createBankingService(dependencies: BankingDependencies): BankingService
                     throw error;
                 }
             },
-            credit: async (player: Player, amount: number, context: { reference: string }) => {
-                await credit(await personal(player, currency.id), amount, {
+            // Paid by character, not by player: a refund may come after the buyer left or changed character.
+            credit: async (player: Player, amount: number, context: { reference: string; characterId?: number }) => {
+                await credit(await personal(context.characterId || player, currency.id), amount, {
                     resource,
-                    actor: player,
+                    actor: context.characterId || player,
                     reference: compactReference("bankc", context.reference),
                     memo: "Shop sale",
                     metadata: { shopReference: context.reference },

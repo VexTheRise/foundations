@@ -106,8 +106,9 @@ export interface HmpBankShopCurrencyProvider<P = HmpBankPlayer> {
     label: string;
     symbol?: string;
     balance(player: P): Promise<number>;
-    debit(player: P, amount: number, context: { reference: string }): Promise<boolean>;
-    credit(player: P, amount: number, context: { reference: string }): Promise<boolean>;
+    debit(player: P, amount: number, context: { reference: string; characterId?: number }): Promise<boolean>;
+    /** Credits the account of `context.characterId`, so a refund reaches the buyer after they left; the active character without it. */
+    credit(player: P, amount: number, context: { reference: string; characterId?: number }): Promise<boolean>;
 }
 
 export interface HmpBankAccountsApi<P = HmpBankPlayer> {

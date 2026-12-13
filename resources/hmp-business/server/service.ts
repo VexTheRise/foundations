@@ -17,6 +17,8 @@ const { clean, id: normalizeId, integer, positiveId, price, ratio, shopKey, norm
 
 const RESOURCE = "hmp-business";
 const MANAGE = "shop.manage";
+/** hmp-shops takes this many offers per shop and drops the rest. */
+const MAX_LISTED_OFFERS = 24;
 
 interface LiveShop {
     disposeShop: () => boolean;
@@ -173,6 +175,10 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
         return [...record.offers.values()].filter((offer) => offer.shopId === shopId && (includeRetired || offer.enabled));
     }
 
+    function requireFreeOffer(record: BusinessRecord, shopId: string): void {
+        if (offersOf(record, shopId).length >= MAX_LISTED_OFFERS) throw businessError("HMP_BUSINESS_OFFER_LIMIT", `A counter shows at most ${MAX_LISTED_OFFERS} offers. Retire one before listing another.`);
+    }
+
     function boundsFor(currency: string) {
         return { floor: config.prices.floor, ceiling: config.prices.ceilings[currency] ?? config.prices.ceiling };
     }
@@ -262,7 +268,7 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
             balance: async (player) => (await banking.accounts.personal(player, business.currency)).balance,
             debit: async (player, amount, context) => {
                 try {
-                    await banking.transactions.transfer(await banking.accounts.personal(player, business.currency), await organization(), amount, {
+                    await banking.transactions.transfer(await banking.accounts.personal(context.characterId, business.currency), await organization(), amount, {
                         resource: RESOURCE,
                         actor: player,
                         reference: compactReference("bizd", context.reference),
@@ -275,11 +281,12 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
                     throw error;
                 }
             },
-            credit: async (player, amount, context) => {
+            // Paid by character, not by player: a refund may come after the buyer left or changed character.
+            credit: async (_player, amount, context) => {
                 try {
-                    await banking.transactions.transfer(await organization(), await banking.accounts.personal(player, business.currency), amount, {
+                    await banking.transactions.transfer(await organization(), await banking.accounts.personal(context.characterId, business.currency), amount, {
                         resource: RESOURCE,
-                        actor: player,
+                        actor: context.characterId,
                         reference: compactReference("bizc", context.reference),
                         memo: `${business.label} payout`,
                         metadata: { businessId: business.id, shopId: context.shop.id, shopReference: context.reference },
@@ -468,7 +475,13 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
                 await createBusiness({ id: entry.id, jobId: entry.jobId, label: entry.label, currency: entry.currency, enabled: entry.enabled }, { reason: "Declared in data/hmp-business.json" });
                 for (const shop of entry.shops) {
                     await addShop(entry.id, shop, { reason: "Declared in data/hmp-business.json" });
-                    for (const offer of shop.offers) await setOffer(entry.id, shop.id, offer, { reason: "Declared in data/hmp-business.json" });
+                    for (const offer of shop.offers) {
+                        try { await setOffer(entry.id, shop.id, offer, { reason: "Declared in data/hmp-business.json" }); }
+                        catch (error) {
+                            if (errorCode(error) !== "HMP_BUSINESS_OFFER_LIMIT") throw error;
+                            logger.warn(`[hmp-business] '${entry.id}/${shop.id}' leaves out '${offer.id || offer.item}': ${messageOf(error)}`);
+                        }
+                    }
                 }
                 created++;
             } catch (error) {
@@ -611,6 +624,7 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
             if (!buybacks.enabled && !trusted) throw businessError("HMP_BUSINESS_BUYBACK", "Buybacks are disabled on this server.");
             if (offer.buybackRatio > buybacks.maxRatio) throw businessError("HMP_BUSINESS_BUYBACK", `The buyback ratio may not exceed ${buybacks.maxRatio}.`);
         }
+        if (offer.enabled && !before?.enabled) requireFreeOffer(record, shop.id);
         await repository.saveOffer(offer);
         record.offers.set(offerKey(shop.id, offer.id), offer);
         if (!before && stock !== null) await shops.stock.set(shopKey(record.business.id, shop.id), offer.id, stock);
@@ -646,6 +660,7 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
         const before = offerOf(record, shop.id, rawOfferId);
         const { actorCharacterId: actor } = await authorize(record, options);
         if (before.enabled === enabled) return before;
+        if (enabled) requireFreeOffer(record, shop.id);
         const offer = Object.freeze({ ...before, enabled });
         await repository.saveOffer(offer);
         record.offers.set(offerKey(shop.id, offer.id), offer);

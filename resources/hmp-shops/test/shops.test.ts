@@ -27,6 +27,7 @@ function setup() {
     const inputChoices: Array<Record<string, string | number | boolean> | null> = [];
     const alertChoices: Array<"confirm" | "cancel" | null> = [];
     const failAdds = new Map<string, number>();
+    const hooks: { onAlert?: () => "confirm" } = {};
 
     const repository: ShopsRepository = {
         async migrate() {},
@@ -112,7 +113,7 @@ function setup() {
             notify(_player: Player, value: unknown) { notifications.push(value); return true; },
             async context(_player: Player, value: unknown) { menus.push(value); return contextChoices.shift() ?? null; },
             async input(_player: Player, value: unknown) { inputs.push(value); return inputChoices.shift() ?? null; },
-            async alert(_player: Player, value: unknown) { alerts.push(value); return alertChoices.shift() ?? null; },
+            async alert(_player: Player, value: unknown) { alerts.push(value); return hooks.onAlert?.() ?? alertChoices.shift() ?? null; },
         } as never,
         events: { emit(name, payload) { emitted.push({ name, payload }); } },
         logger: { info: () => true, warn: () => true, error: () => true },
@@ -122,7 +123,7 @@ function setup() {
 
     return {
         service, player, counts, stocks, transactions, interactions, notifications, menus, inputs, alerts, emitted,
-        contextChoices, inputChoices, alertChoices, failAdd(name: string, times = 1) { failAdds.set(name, times); },
+        contextChoices, inputChoices, alertChoices, hooks, failAdd(name: string, times = 1) { failAdds.set(name, times); },
         advance(ms: number) { clock += ms; },
     };
 }
@@ -204,6 +205,12 @@ test("rolls stock back on insufficient funds and compensates failed grants", asy
     assert.strictEqual(state.counts.get("native:galleons"), 100);
     assert.strictEqual(await state.service.stock.get("potions", "potion"), 5);
     assert.strictEqual(state.transactions.get("grant-fails")?.status, "compensated");
+
+    state.failAdd("potion");
+    state.failAdd("native:galleons");
+    await assert.rejects(state.service.transactions.buy(state.player, "potions", "potion", 1, { reference: "refund-fails" }), /failed to add potion/);
+    assert.strictEqual(await state.service.stock.get("potions", "potion"), 5, "a failed refund kept the stock out of the shop");
+    assert.strictEqual(state.transactions.get("refund-fails")?.status, "failed");
 });
 
 test("sells items, raises limited stock and compensates refused payment", async () => {
@@ -221,6 +228,28 @@ test("sells items, raises limited stock and compensates refused payment", async 
     assert.strictEqual(state.counts.get("potion"), 1);
     assert.strictEqual(await state.service.stock.get("potions", "potion"), 6);
     assert.strictEqual(state.transactions.get("pay-fails")?.status, "compensated");
+});
+
+test("refuses a price that changed while the player was confirming it", async () => {
+    const state = setup();
+    await state.service.start();
+    state.service.shops.register(shop());
+    const reprice = (buyPrice: number, sellPrice: number) => state.service.shops.register({ ...shop(), offers: [{ ...shop().offers[0], buyPrice, sellPrice }] });
+
+    state.contextChoices.push("potion", "buy");
+    state.inputChoices.push({ quantity: 2 });
+    state.hooks.onAlert = () => { reprice(40, 1); return "confirm"; };
+    assert.strictEqual(await state.service.shops.open(state.player, "potions"), null);
+    assert.strictEqual(state.counts.get("native:galleons"), 100, "the player paid a price they never saw");
+    assert.match(JSON.stringify(state.notifications.at(-1)), /price has changed/);
+
+    reprice(10, 4);
+    state.contextChoices.push("potion", "sell");
+    state.inputChoices.push({ quantity: 2 });
+    state.hooks.onAlert = () => { reprice(10, 1); return "confirm"; };
+    assert.strictEqual(await state.service.shops.open(state.player, "potions"), null);
+    assert.strictEqual(state.counts.get("potion"), 2);
+    assert.strictEqual(state.transactions.size, 0, "a refused price left a ledger row");
 });
 
 test("drives the whole purchase menu from server-held catalog and prices", async () => {

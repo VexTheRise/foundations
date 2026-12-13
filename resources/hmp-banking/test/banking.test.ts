@@ -96,6 +96,7 @@ function setup() {
     const failAdds = new Map<string, number>();
     const player = { id: 7, nickname: "Harry", position: { x: 0, y: 0, z: 0 }, emit() {}, teleport: () => 1 };
     const character = { id: 42, name: "Harry Potter" };
+    const live = { character, left: false };
 
     const cloneAccount = (account: HmpBankAccount): HmpBankAccount => ({ ...account });
     const cloneTransaction = (transaction: HmpBankTransaction): HmpBankTransaction => ({ ...transaction, metadata: { ...transaction.metadata } });
@@ -214,7 +215,7 @@ function setup() {
     const service = createBankingService({
         repository: repository as never,
         core: {
-            characters: { active: (target: unknown) => target === player ? character : null },
+            characters: { active: (target: unknown) => target === player && !live.left ? live.character : null },
             groups: { has: async (_target: unknown, key: string, minimum = 0) => (groups.get(key) ?? -Infinity) >= minimum },
         } as never,
         inventory: {
@@ -250,7 +251,7 @@ function setup() {
     });
 
     return {
-        service, player, character, accounts, transactions, counts, groups, events, notifications, menus, inputs, alerts,
+        service, player, character, live, accounts, transactions, counts, groups, events, notifications, menus, inputs, alerts,
         contextChoices, inputChoices, alertChoices,
         failAdd(name: string, times = 1) { failAdds.set(name, times); },
         advance(ms: number) { clock += ms; },
@@ -368,6 +369,25 @@ test("provides an idempotent hmp-shops currency adapter", async () => {
     assert.strictEqual(await provider.debit(state.player, 12, { reference: "buy:1" }), true);
     assert.strictEqual(await provider.debit(state.player, 50, { reference: "buy:2" }), false);
     assert.strictEqual(await provider.balance(state.player), 18);
+});
+
+test("refunds a shop purchase to the character who paid after they left or changed character", async () => {
+    const state = setup();
+    const provider = state.service.providers.shops({ resource: "economy", currency: "galleons" });
+    const account = await state.service.accounts.personal(state.player);
+    await state.service.transactions.credit(account, 50, { resource: "test" });
+    assert.strictEqual(await provider.debit(state.player, 20, { reference: "buy:1", characterId: 42 }), true);
+    state.live.character = { id: 43, name: "Ron Weasley" };
+    assert.strictEqual(await provider.credit(state.player, 20, { reference: "buy:1", characterId: 42 }), true);
+    assert.strictEqual((await state.service.accounts.get(account.id))?.balance, 50);
+    assert.strictEqual(await provider.balance(state.player), 0, "the refund went to the character played now");
+
+    state.live.character = { id: 42, name: "Harry Potter" };
+    assert.strictEqual(await provider.debit(state.player, 20, { reference: "buy:2", characterId: 42 }), true);
+    state.live.left = true;
+    assert.strictEqual(await provider.credit(state.player, 20, { reference: "buy:2", characterId: 42 }), true);
+    const refunded = await state.service.accounts.get(account.id);
+    assert.deepStrictEqual([refunded?.balance, refunded?.label], [50, "Harry Potter's account"]);
 });
 
 test("exposes explicit operator recovery for pending cross-system rows", async () => {

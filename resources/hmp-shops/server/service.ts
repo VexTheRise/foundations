@@ -226,6 +226,7 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
         const character = characterOf(player);
         const unitPrice = direction === "buy" ? offer.buyPrice : offer.sellPrice;
         if (unitPrice === undefined) throw shopError("HMP_SHOP_DIRECTION", `This offer cannot be ${direction === "buy" ? "bought" : "sold"}.`);
+        if (options?.unitPrice !== undefined && options.unitPrice !== unitPrice) throw shopError("HMP_SHOP_PRICE", "The price has changed. Open the shop again to see the new one.");
         const amount = integer(quantity, 1, 1, offer.maxQuantity || 99);
         if (amount !== Number(quantity ?? 1)) throw shopError("HMP_SHOP_QUANTITY", "The requested shop quantity is invalid.");
         const reference = transactionReference(options, player, shop.id, offer.id, direction);
@@ -292,17 +293,24 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
         } catch (error) {
             if (reference) {
                 let compensated = true;
-                try {
-                    if (!transactionState) throw new Error("purchase compensation state is unavailable");
-                    const { shop, offer, provider, characterId, amount, total } = transactionState;
+                let buyerHasItem = granted;
+                const undo = async (step: (state: NonNullable<typeof transactionState>) => Promise<void>) => {
+                    try {
+                        if (!transactionState) throw new Error("purchase compensation state is unavailable");
+                        await step(transactionState);
+                    } catch (compensationError) {
+                        compensated = false;
+                        logger.error(`[hmp-shops] purchase '${reference}' compensation failed`, compensationError);
+                    }
+                };
+                await undo(async ({ shop, offer, provider, characterId, amount, total }) => {
                     const context: HmpShopCurrencyContext<Player> = { player, characterId, shop, offer, direction: "buy", reference };
                     if (granted) await inventory.inventory.remove(player, offer.item, amount, offer.itemOptions);
+                    buyerHasItem = false;
                     if (charged && !await provider.credit(player, total, context)) compensated = false;
-                    if (stockReserved) await repository.adjustStock(shop.id, offer.id, amount);
-                } catch (compensationError) {
-                    compensated = false;
-                    logger.error(`[hmp-shops] purchase '${reference}' compensation failed`, compensationError);
-                }
+                });
+                // The stock returns even when the refund fails, unless the buyer still has the item.
+                if (stockReserved && !buyerHasItem) await undo(async ({ shop, offer, amount }) => { await repository.adjustStock(shop.id, offer.id, amount); });
                 try { await repository.finish(reference, compensated && (charged || granted) ? "compensated" : "failed", messageOf(error)); }
                 catch (ledgerError) { logger.error(`[hmp-shops] purchase '${reference}' ledger update failed`, ledgerError); }
             }
@@ -458,7 +466,7 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
             });
             if (confirmation !== "confirm") return null;
             try {
-                const transaction = direction === "buy" ? await buy(player, shop.id, offer.id, quantity) : await sell(player, shop.id, offer.id, quantity);
+                const transaction = direction === "buy" ? await buy(player, shop.id, offer.id, quantity, { unitPrice: price }) : await sell(player, shop.id, offer.id, quantity, { unitPrice: price });
                 ui.notify(player, { description: `${direction === "buy" ? "Purchased" : "Sold"} ${quantity} × ${offer.label || inventory.items.get(offer.item)?.label || offer.item}.`, tone: "success" });
                 return transaction;
             } catch (error) {

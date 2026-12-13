@@ -132,7 +132,7 @@ function setup(overrides: { houseCutPercent?: number; jobRegistered?: boolean; b
     const accountFor = (key: string, currency = "galleons") => ({ id: [...balances.keys()].indexOf(key) + 1, number: key, type: key.startsWith("org:") ? "organization" : "personal", characterId: null, organizationId: null, label: key, currency, balance: balances.get(key) ?? 0, status: "active", createdAt: new Date(0), updatedAt: new Date(0), key });
     const banking = {
         accounts: {
-            async personal(target: Player | number, currency = "galleons") { return accountFor(`personal:${characterOf(target)}`, currency); },
+            async personal(target: Player | number, currency = "galleons") { return accountFor(`personal:${typeof target === "number" ? target : characterOf(target)}`, currency); },
             async organization(id: string) { return organizations.has(id) ? accountFor(`org:${id}`, organizations.get(id)!.currency) : null; },
         },
         organizations: { get: (id: string) => organizations.get(id) || null, register(definition: { id: string; currency?: string }) { organizations.set(definition.id, { id: definition.id, currency: definition.currency || "galleons" }); return () => organizations.delete(definition.id); } },
@@ -464,6 +464,11 @@ test("the till moves money between the buyer and the organization account", asyn
     state.balances.set("org:pippins", 0);
     assert.strictEqual(await till.credit(state.customer, 8, { ...context, direction: "sell", reference: "shop:9:jkl:wiggenweld:sell" }), false, "an empty till cannot pay staff");
     assert.strictEqual([...state.transfers.keys()].every((reference) => reference.length <= 96), true);
+
+    state.balances.set("org:pippins", 10);
+    const gone = { ...state.customer, id: 99 } as typeof state.customer;
+    assert.strictEqual(await till.credit(gone, 10, { ...context, player: gone, reference: "shop:9:mno:wiggenweld:buy" }), true);
+    assert.strictEqual(state.balances.get("personal:14"), 38, "the refund did not reach the character who paid");
 });
 
 test("takes the house cut once per purchase reference and keeps the books", async () => {
@@ -516,6 +521,30 @@ test("drives the management menu to set prices and restock", async () => {
 
     assert.strictEqual(await state.service.ui.manage(state.clerk), null);
     assert.ok(state.notifications.some((entry) => entry.description === "You do not manage any business."));
+});
+
+test("a counter refuses an offer past the 24 its menu shows", async () => {
+    const state = setup();
+    await pippins(state);
+    const add = (index: number, options: object = { actor: state.josh }) => state.service.offers.set("pippins", "hogsmeade", { id: `offer-${index}`, item: "native:wiggenweld_potion", buyPrice: 20 + index, stock: 0 }, options);
+    for (let index = state.service.offers.list("pippins", "hogsmeade").length; index < 24; index++) await add(index);
+    assert.strictEqual(state.registrations.get(key)!.offers.length, 24);
+    await assert.rejects(add(24), { code: "HMP_BUSINESS_OFFER_LIMIT" });
+    await assert.rejects(add(24, { actor: state.josh, admin: true }), { code: "HMP_BUSINESS_OFFER_LIMIT" });
+    assert.strictEqual(state.service.offers.get("pippins", "hogsmeade", "offer-24"), null);
+    assert.strictEqual((await add(5)).buyPrice, 25, "an offer already listed can still be changed");
+
+    await state.service.offers.retire("pippins", "hogsmeade", "offer-5", { actor: state.josh });
+    await add(24);
+    await assert.rejects(state.service.offers.restore("pippins", "hogsmeade", "offer-5", { actor: state.josh }), { code: "HMP_BUSINESS_OFFER_LIMIT" });
+});
+
+test("a configured counter with more offers keeps its first 24 and its neighbours", async () => {
+    const state = setup();
+    const offers = Array.from({ length: 26 }, (_, index) => ({ id: `offer-${index}`, item: "native:wiggenweld_potion", buyPrice: 25, stock: 1 }));
+    assert.strictEqual(await state.service.seed([{ id: "pippins", jobId: "pippins", label: "J. Pippin's Potions", shops: [{ id: "hogsmeade", position: COUNTER, offers }, { id: "stall", position: COUNTER, offers: offers.slice(0, 1) }] }]), 1);
+    assert.strictEqual(state.service.offers.list("pippins", "hogsmeade").length, 24);
+    assert.strictEqual(state.service.offers.list("pippins", "stall").length, 1);
 });
 
 test("seeds configured businesses once and tears everything down on stop", async () => {

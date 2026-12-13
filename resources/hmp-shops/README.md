@@ -97,6 +97,9 @@ A caller-supplied `reference` is an idempotency key. Replaying a completed refer
 original transaction without moving stock, money or items again. References are globally unique and
 may contain letters, numbers, `.`, `_`, `:`, and `-`.
 
+Pass the `unitPrice` the player was shown to refuse the transaction with `HMP_SHOP_PRICE` when the offer's
+price has changed since. The shop menu does this for the price the player confirms.
+
 Completed purchases emit `hmp:shop:purchased`; completed sales emit `hmp:shop:sold`. Each payload
 contains the player, active character, normalized shop and offer, and completed transaction.
 
