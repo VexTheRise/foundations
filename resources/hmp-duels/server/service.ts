@@ -30,6 +30,8 @@ interface Dependencies<P extends HmpDuelPlayer> {
     countdownSeconds: number;
     invitationTtlSeconds: number;
     koHp: number;
+    /** Whether this challenger may send another challenge now; each one puts a prompt on somebody's screen. */
+    allowOffer?(playerId: number): boolean;
     now?: () => number;
     setTimer?: (handler: () => void, ms: number) => ReturnType<typeof setTimeout>;
     clearTimer?: (timer: ReturnType<typeof setTimeout>) => void;
@@ -150,7 +152,13 @@ function createDuelService<P extends HmpDuelPlayer>(dependencies: Dependencies<P
         requireReady: false, requiresCharacter: true, exclusive: true, disconnectPolicy: "remove",
         defaultVisibility: "private", scope: "areaAndVirtualWorld", lobbyTtlSeconds: Math.max(30, dependencies.invitationTtlSeconds + 10),
         onCompleted: ({ session, result, reason }) => teardown(session, result, reason),
-        onCancelled: ({ session, reason }) => teardown(session, undefined, reason),
+        // A duelist who cancels a duel that began (its leader may, through hmp-activities) gives it up.
+        onCancelled: ({ session, player, reason }) => {
+            const loserId = Number(player?.id) || 0;
+            const match = active.get(loserId);
+            const forfeited = match?.sessionId === session.id ? { winnerId: match.opponentId, loserId, reason: "forfeit" } : undefined;
+            teardown(session, forfeited, reason);
+        },
     });
 
     async function finish(winnerId: number, loserId: number, reason: string): Promise<void> {
@@ -216,6 +224,7 @@ function createDuelService<P extends HmpDuelPlayer>(dependencies: Dependencies<P
         if (state === "stopped") throw new Error("hmp-duels is stopped");
         if (Number(challenger.id) === Number(target.id)) throw new Error("You cannot challenge yourself");
         if (activities.sessions.forPlayer(target).length) throw new Error(`${target.nickname} is already in an activity`);
+        if (dependencies.allowOffer && !dependencies.allowOffer(Number(challenger.id))) throw new Error("You are sending challenges too fast; wait a moment");
         let session: HmpActivitySession | null = null;
         try {
             session = await activities.sessions.create(challenger, "duel:standard", { title: `${challenger.nickname} vs ${target.nickname}`, visibility: "private" });

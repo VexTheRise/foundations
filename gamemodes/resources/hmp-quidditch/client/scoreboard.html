@@ -98,8 +98,8 @@
     node.style.display = d.team ? "flex" : "none";
   }
 
-  // The clock runs LOCALLY off `endsAt`. The server sends the deadline once per push and this counts
-  // down to it, so a ticking clock costs no packets.
+  // The clock runs LOCALLY. The server sends the time left once per push and this counts down from it,
+  // so a ticking clock costs no packets.
   function paintClock() {
     if (!endsAt) { el("clock").textContent = "--:--"; return; }
     const left = Math.max(0, endsAt - Date.now());
@@ -112,7 +112,7 @@
     paintSide("left", d.left);
     paintSide("right", d.right);
     el("mode").textContent = d.mode || "";
-    endsAt = Number(d.endsAt) || 0;
+    endsAt = Date.now() + (Number(d.remainingMs) || 0);
     paintClock();
     bar.classList.add("up");
     if (!ticking) ticking = setInterval(paintClock, 250);

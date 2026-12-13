@@ -89,6 +89,33 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-gauntlet` ends the run when the last fighter still up leaves. It looked for a fallen party only as
+  a fighter went down, so with one fighter down and the other gone the run went on with nobody up, and
+  since the server has one run at a time, nobody else could start one. The run now ends as it does when
+  the whole party has fallen, with its score kept.
+- `hmp-quidditch` sends the scoreboard the time left instead of the server's clock time, so the match
+  clock no longer runs early or late by however much a player's PC clock is off. The results panel
+  shrinks to fit the screen: at 1280x720 it showed 8 of 14 players and cannot be scrolled. A player who
+  connects no longer causes a "House sync failed" warning; `hmp-houses` sets the house itself once a
+  character loads.
+- `hmp-quidditch` lets a Seeker finish a catch while another is close to the Snitch. The session kept one
+  holder and one timer, and each Seeker inside the catch radius took both over on every tick, so with two
+  of them there nobody could catch the Snitch and both were told they were closing on it many times a
+  second. Every Seeker now has a hold of their own, with their own catch bar, and the first one to
+  complete it makes the catch.
+- `hmp-duels` limits how fast a player sends duel challenges: three in 30 seconds, as a wand clash offer
+  already was. Nothing limited `/duel <player>` followed by `/duel cancel`, and every round opened
+  another prompt on the target's screen, with the cursor and locked controls that come with it.
+- `hmp-duels` counts a duel or wand clash cancelled by one of its players as a forfeit. The challenger
+  leads the `hmp-activities` session, so `/activities cancel` ended a running duel without a winner: a
+  duelist about to lose kept their rating, and a clash cost no health. The other player now wins, as with
+  `/duel forfeit`. A challenge nobody accepted yet, and a cancel by a resource, end without a winner as
+  before.
+- `hmp-duels` shows a rebound push key on the wand clash strip. The host hands `Events.onClient` handlers
+  the payload already parsed, and the `hmp-duels:clash:key` handler parsed it again as JSON text, so
+  every report was dropped: a player who moved the key on the Controls page kept seeing the server's
+  `pushKey`, and one who left it on no key was not told. An object is now read as it is and a string is
+  still parsed.
 - `hmp-business` refuses a listed offer past the 24 a counter can show. `hmp-shops` takes 24 offers per
   shop and drops the rest, so the 25th could be priced and stocked but no customer ever saw it. Adding or
   restoring it now fails with `HMP_BUSINESS_OFFER_LIMIT`, and a counter declared in the config with more

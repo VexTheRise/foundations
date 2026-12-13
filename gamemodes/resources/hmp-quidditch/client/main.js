@@ -404,6 +404,7 @@ const SCORE_URL = "fw://resources/hmp-quidditch/dist/scoreboard.html";
 let scoreView = -1;
 let scoreReady = false;
 let scoreLast = null;   // replayed on ready: the view can outlive its first push on a cold boot
+let scoreAt = 0;        // when that push arrived, so its replay does not give the clock time back
 
 function openScoreboard() {
     if (scoreView >= 0) return;
@@ -411,7 +412,7 @@ function openScoreboard() {
     if (scoreView < 0) return;
     Web.on(scoreView, "quid:scoreReady", () => {
         scoreReady = true;
-        if (scoreLast) { try { Web.emit(scoreView, "quid:score", scoreLast); } catch (_) {} }
+        if (scoreLast) { try { Web.emit(scoreView, "quid:score", { ...scoreLast, remainingMs: scoreLast.remainingMs - (Date.now() - scoreAt) }); } catch (_) {} }
     });
     try { Web.showView(scoreView); } catch (_) {}
 }
@@ -427,6 +428,7 @@ function closeScoreboard() {
 on("quidditch:scoreboard", (data) => {
     openScoreboard();
     scoreLast = data;
+    scoreAt = Date.now();
     if (scoreView < 0 || !scoreReady) return;   // the ready handshake replays it
     try { Web.emit(scoreView, "quid:score", data); } catch (_) {}
 });

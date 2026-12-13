@@ -416,7 +416,7 @@ function freshSession(mode) {
         ball: { id: 0, pos: add(CENTRE, v(0, 0, 2000)), prev: null, carrier: null, loose: true },
         // `releaseAt` is when it is let out; `releasedAt` is when it was. Everything about the
         // snitch -- stepping, catching, fatigue, the HUD -- is gated on the second being set.
-        snitch: { pos: null, target: null, hidden: false, legEnds: 0, holder: null, heldMs: 0,
+        snitch: { pos: null, target: null, hidden: false, legEnds: 0, holds: new Map(),
                   caught: false, releaseAt: 0, releasedAt: 0 },
         // Seats emptied by a disconnect, keyed by NAME: a reconnecting player is a new connection
         // id, and the id is the one thing about them that did change.
@@ -559,7 +559,8 @@ function scoreTree() {
         left: side(order[0]),
         right: side(order[1]),
         mode: (CONFIG.modes[S.mode] || {}).label || S.mode,
-        endsAt: S.endsAt,
+        // Time left rather than a deadline: a player's clock need not agree with the server's.
+        remainingMs: Math.max(0, S.endsAt - Date.now()),
     };
 }
 
@@ -780,21 +781,20 @@ function stepSnitch(now) {
     for (const seat of seekers()) {
         const p = seat.lastPos;
         if (!p) continue;
+        const id = seat.player.id, held = sn.holds.get(id);
         if (catchDistance(seat) <= catchRadiusNow(now)) {
-            if (sn.holder !== seat.player.id) {
-                sn.holder = seat.player.id;
-                sn.heldMs = 0;
+            if (held === undefined) {
+                sn.holds.set(id, 0);
                 try { seat.player.emit("quidditch:catching", JSON.stringify({ on: true, ms: CONFIG.snitch.catchHoldMs })); } catch (_) {}
             }
-            else { sn.heldMs += TICK_MS; }
-            if (sn.heldMs >= CONFIG.snitch.catchHoldMs) { catchSnitch(seat); return; }
+            else { sn.holds.set(id, held + TICK_MS); }
+            if (sn.holds.get(id) >= CONFIG.snitch.catchHoldMs) { catchSnitch(seat); return; }
         }
-        else if (sn.holder === seat.player.id) {
+        else if (held !== undefined) {
             // A brief grace, so a single tick of drift does not reset a hold that is going fine.
-            sn.heldMs -= TICK_MS * 2;
-            if (sn.heldMs <= 0) {
-                sn.holder = null;
-                sn.heldMs = 0;
+            sn.holds.set(id, held - TICK_MS * 2);
+            if (sn.holds.get(id) <= 0) {
+                sn.holds.delete(id);
                 try { seat.player.emit("quidditch:catching", JSON.stringify({ on: false })); } catch (_) {}
             }
         }
@@ -2071,36 +2071,36 @@ function endSession(reason) {
 
 // The catch bar rides its own beat rather than the 500 ms HUD refresh — a 1.2 s hold needs to be
 // seen filling, and the grace decay needs to be seen draining when you drift off.
-let catchCardOn = null;   // playerId currently showing the bar
+const catchCardsOn = new Set();   // playerIds currently shown the bar
+
+function hideCatchBar(id) {
+    catchCardsOn.delete(id);
+    const seat = S && S.players.get(id);
+    if (seat) { try { Events.emit("rp:ui:hud", seat.player, "quidditch:catch", null); } catch (_) {} }
+}
 
 function pushCatchBar() {
     if (Events.listenerCount("rp:ui:hud") === 0 || !S) return;
-    const sn = S.snitch;
-    const holder = sn.holder ? S.players.get(sn.holder) : null;
-
-    if (catchCardOn && (!holder || catchCardOn !== sn.holder)) {
-        const stale = S.players.get(catchCardOn);
-        if (stale) { try { Events.emit("rp:ui:hud", stale.player, "quidditch:catch", null); } catch (_) {} }
-        catchCardOn = null;
-    }
-    if (!holder) return;
+    const holds = S.snitch.holds;
+    for (const id of catchCardsOn) if (!holds.has(id)) hideCatchBar(id);
 
     const need = CONFIG.snitch.catchHoldMs || 1200;
-    const held = clamp(sn.heldMs, 0, need);
-    try {
-        Events.emit("rp:ui:hud", holder.player, "quidditch:catch", {
-            kind: "meter", label: "Catching", value: Math.round(held), max: need, order: 25,
-            tone: "gold", detail: `${((need - held) / 1000).toFixed(1)}s`,
-        });
-        catchCardOn = sn.holder;
-    } catch (_) {}
+    for (const [id, ms] of holds) {
+        const seat = S.players.get(id);
+        if (!seat) continue;
+        const held = clamp(ms, 0, need);
+        try {
+            Events.emit("rp:ui:hud", seat.player, "quidditch:catch", {
+                kind: "meter", label: "Catching", value: Math.round(held), max: need, order: 25,
+                tone: "gold", detail: `${((need - held) / 1000).toFixed(1)}s`,
+            });
+            catchCardsOn.add(id);
+        } catch (_) {}
+    }
 }
 
 function clearCatchBar() {
-    if (!catchCardOn || !S) { catchCardOn = null; return; }
-    const seat = S.players.get(catchCardOn);
-    if (seat) { try { Events.emit("rp:ui:hud", seat.player, "quidditch:catch", null); } catch (_) {} }
-    catchCardOn = null;
+    for (const id of catchCardsOn) hideCatchBar(id);
 }
 
 /**
@@ -2308,7 +2308,7 @@ function snitchCommand(player, d) {
         }
     }
     if (d.reset) {
-        sn.caught = false; sn.holder = null; sn.heldMs = 0; sn.frozen = false;
+        sn.caught = false; sn.holds.clear(); sn.frozen = false;
         if (sn.releasedAt && !sn.obj) {
             spawnSnitch();
             broadcast("quidditch:resnitch", { id: sn.obj ? sn.obj.id : 0 });
@@ -2764,7 +2764,7 @@ Events.on("rp:ui:action", (player, actionId) => {
         try { player.emit("quidditch:aimRequest", JSON.stringify({ kind: "swing" })); } catch (_) {}
         return;
     }
-    if (actionId === "quid.leave") { S.players.delete(player.id); try { player.emit("quidditch:teardown", "{}"); } catch (_) {} return; }
+    if (actionId === "quid.leave") { S.players.delete(player.id); S.snitch.holds.delete(player.id); try { player.emit("quidditch:teardown", "{}"); } catch (_) {} return; }
     if (actionId === "quid.pass" || actionId === "quid.shoot") {
         try { player.emit("quidditch:aimRequest", JSON.stringify({ kind: actionId === "quid.pass" ? "pass" : "shoot" })); } catch (_) {}
     }
@@ -3048,10 +3048,6 @@ Exports.register("call", (referee, mode = "match", teamA, teamB, ffa = false) =>
 Exports.register("start", (starter, mode = "match", solo = false) => startSession(mode, starter, solo));
 Exports.register("stop", (reason = "external") => endSession(reason));
 
-Events.on("playerConnect", (player) => {
-    void Houses.membership.sync(player).catch((error) => logger.warn(`House sync failed for ${player.id}: ${error}`));
-});
-
 // Eligibility is the character's house, and a connecting client is not yet listening, so a call in
 // progress reaches a late joiner once their character has loaded.
 Events.on("hmp:character:loaded", (payload) => {
@@ -3082,6 +3078,7 @@ Events.on("playerDisconnect", (player) => {
         });
     }
     S.players.delete(player.id);
+    S.snitch.holds.delete(player.id);
     if (!S.players.size) endSession("empty");
 });
 

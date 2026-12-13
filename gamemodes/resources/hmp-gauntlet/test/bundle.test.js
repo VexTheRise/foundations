@@ -169,6 +169,22 @@ async function runServer() {
     assert.strictEqual(emitted.at(-1).payload.cancelled, true);
     assert.strictEqual(emitted.at(-1).payload.ranked, false);
     assert.strictEqual(board.size, 1);
+
+    await gauntlet({ player: host, args: ["start"] });
+    await gauntlet({ player: guest, args: ["join"] });
+    await gauntlet({ player: host, args: ["begin"] });
+    const completions = () => emitted.filter((entry) => entry.name === "hmp-gauntlet:complete").length;
+    const before = completions();
+    serverHandlers.get("playerDied")(guest, null);
+    assert.strictEqual(completions(), before, "one fighter is still up");
+    session.participants = [{ playerId: guest.id }];
+    serverHandlers.get("hmp:activities:left")({ session });
+    await tick();
+    assert.strictEqual(completions(), before + 1, "the run went on with nobody up");
+    assert.strictEqual(emitted.at(-1).payload.cancelled, false);
+    host.messages.length = 0;
+    await gauntlet({ player: host, args: ["status"] });
+    assert.deepStrictEqual(host.messages, ["[GAUNTLET] idle"]);
 }
 
 function runClient() {

@@ -110,6 +110,17 @@ async function run(): Promise<void> {
     await duel();
     await duels.forfeit(players[1]);
     assert.strictEqual(timers.length, 0);
+    // A duelist who cancels the running duel through hmp-activities forfeits it; a cancel from outside has no winner.
+    const ends = () => emitted.filter((entry) => entry.event === "hmp-duels:end").slice(-2).map((entry) => [entry.player, entry.payload.result, entry.payload.reason]);
+    await duel();
+    await activities.sessions.cancel(activities.sessions.forPlayer(players[0])[0].id, { actor: players[0], reason: "cancelled by leader" });
+    assert.deepStrictEqual(ends(), [[1, "lose", "forfeit"], [2, "win", "forfeit"]]);
+    await duel();
+    await activities.sessions.cancel(activities.sessions.forPlayer(players[0])[0].id, { resource: "hmp-duels", reason: "event over" });
+    assert.deepStrictEqual(ends(), [[1, "cancelled", "event over"], [2, "cancelled", "event over"]]);
+    const withdrawn = await duels.challenge(players[0], players[1]);
+    await activities.sessions.cancel(withdrawn.sessionId, { actor: players[0], reason: "cancelled by leader" });
+    assert.deepStrictEqual(emitted.at(-1)?.payload.result, "cancelled", "a challenge nobody accepted is no duel to give up");
     // Stopping the resource stands a loser still held down up at once, and gives a running duel's gear back.
     await duel();
     await duels.defeated(players[1], players[0]);
@@ -172,6 +183,7 @@ async function dodgeRule(): Promise<void> {
 }
 
 async function twoChallengers(): Promise<void> {
+    const offers: number[] = [];
     const players = [makePlayer(1), makePlayer(2), makePlayer(3)];
     const core = { characters: { active: (player: Player | number) => { const id = typeof player === "number" ? player : player.id; return { id: id * 10, accountId: id, slot: 1, name: `Character ${id}`, status: "active", createdAt: "", updatedAt: "", deletedAt: null }; } } };
     let sequence = 0;
@@ -181,9 +193,18 @@ async function twoChallengers(): Promise<void> {
         activities, pvp, player: (id) => players.find((entry) => entry.id === id) || null,
         pair: () => true, setRecovery() {}, emit() {}, notify() {},
         countdownSeconds: 3, invitationTtlSeconds: 30, koHp: 1,
+        allowOffer: (id) => { offers.push(id); return offers.filter((entry) => entry === id).length <= 3; },
         setTimer: (() => ({}) as NodeJS.Timeout), clearTimer() {},
     });
     const [first, target, second] = players;
+    // Each challenge puts a prompt on the target's screen, so one that repeats too fast is refused before it makes one.
+    for (let i = 0; i < 3; i++) { await duels.challenge(first, target); assert.strictEqual(await duels.cancel(first), true); }
+    await assert.rejects(duels.challenge(first, target), /sending challenges too fast/);
+    assert.strictEqual(activities.sessions.forPlayer(first).length, 0);
+    assert.strictEqual(activities.invitations.list().length, 0);
+    await assert.rejects(duels.challenge(second, second), /cannot challenge yourself/);
+    assert.deepStrictEqual(offers, [1, 1, 1, 1], "a challenge that could never be sent uses up none");
+    offers.length = 0;
     const fromFirst = await duels.challenge(first, target);
     const fromSecond = await duels.challenge(second, target);
     assert.strictEqual(activities.invitations.list({ playerId: target.id, direction: "incoming" }).length, 2);

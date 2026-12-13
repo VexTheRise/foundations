@@ -271,6 +271,22 @@ async function departures(): Promise<void> {
     assert.strictEqual(h.timers.filter((timer) => !timer.cancelled).length, 0, "no clash timer outlives it");
     p2.connected = true;
 
+    // A member who cancels the session through hmp-activities gives the clash up; a cancel from outside has no winner.
+    const called = harness();
+    link = await called.start();
+    link.connected = true;
+    const sessionOf = (player: Player) => called.activities.sessions.forPlayer(player)[0].id;
+    await called.activities.sessions.cancel(sessionOf(called.players[0]), { actor: called.players[0], reason: "cancelled by leader" });
+    await called.settle();
+    assert.deepStrictEqual([called.finished[0].winnerPlayerId, called.finished[0].loserPlayerId, called.finished[0].reason, called.finished[0].healthLost], [2, 1, "forfeit", 50]);
+    assert.deepStrictEqual(link.ended, [2]);
+    called.advance(called.config.cooldownSeconds * 1000 + 30_000);
+    link = await called.start();
+    await called.activities.sessions.cancel(sessionOf(called.players[0]), { resource: "hmp-duels", reason: "event over" });
+    await called.settle();
+    assert.strictEqual(called.finished.length, 1, "a clash called off from outside has no winner");
+    assert.deepStrictEqual(link.ended, [null]);
+
     // The game ending the link because a member fell decides it for the other, without ending it twice.
     const fell = harness();
     link = await fell.start();

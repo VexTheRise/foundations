@@ -114,6 +114,12 @@ const chat = (player, ...args) => handlers.get("chatCommand")(player, `/quidditc
     const drawsWrong = () => [...objects.values()].filter((o) => o.opts.drawDistance !== CONFIG.pitch.propDrawDistance).map((o) => o.key);
     assert.deepStrictEqual(drawsWrong(), [], "a practice object missed pitch.propDrawDistance");
 
+    // The scoreboard counts down from the time left, which holds whatever the player's own clock says.
+    const board = emitted(admin, "quidditch:scoreboard").at(-1);
+    assert.ok(board.remainingMs > 0 && board.remainingMs <= (CONFIG.scoring.matchSeconds || 900) * 1000);
+    assert.ok(!("endsAt" in board), "the scoreboard was sent the server's clock time");
+    assert.ok(!handlers.has("playerConnect"), "a connecting player has no character to take a house from");
+
     stop("test");
     await flush();
     assert.strictEqual(objects.size, 0, `stopping left ${[...objects.keys()].join(", ")}`);
@@ -221,6 +227,24 @@ const chat = (player, ...args) => handlers.get("chatCommand")(player, `/quidditc
     assert.ok(bludgers.every((o) => finite([o.position.x, o.position.y, o.position.z])), "a bludger flew on NaN");
     const gap = Math.max(...bludgers.map((o) => Math.hypot(o.position.x - admin.position.x, o.position.y - admin.position.y, o.position.z - admin.position.z)));
     assert.ok(gap > 300, `a partial aim left the batted bludger parked at the centre (${Math.round(gap)} from the beater)`);
+    stop("test");
+    await flush();
+    admin.position = guest.position = { x: 0, y: 0, z: 0 };
+
+    start(admin, "snitchHunt", true);
+    await flush();
+    const prey = [...objects.values()].find((o) => o.model === SNITCH).position;
+    const holdTicks = Math.ceil(CONFIG.snitch.catchHoldMs / tickMs);
+    admin.events = [];
+    guest.events = [];
+    admin.position = { ...prey };
+    for (let i = 0; i < 5; i++) tick();
+    guest.position = { ...prey };
+    for (let i = 0; i < holdTicks - 5; i++) tick();
+    assert.deepStrictEqual(emitted(guest, "quidditch:snitchCaught"), [], "the Snitch was caught before anyone held it long enough");
+    tick();
+    assert.deepStrictEqual(emitted(guest, "quidditch:snitchCaught"), [{ by: admin.id }], "a second seeker reset the first one's hold");
+    assert.deepStrictEqual([admin, guest].map((p) => emitted(p, "quidditch:catching").length), [1, 1], "a held catch was announced again");
     stop("test");
     await flush();
     admin.position = guest.position = { x: 0, y: 0, z: 0 };

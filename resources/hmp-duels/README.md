@@ -59,6 +59,8 @@ Commands (a player id takes a `#`, as in `/duel #5`):
 /duel history [#playerId|nickname]
 ```
 
+A player may send three challenges in 30 seconds, since each one puts a prompt on the target's screen.
+
 `rank`, `top` and `history` share one bucket of five queries per player in five seconds, so a player
 cannot spam database reads from chat.
 
@@ -185,7 +187,7 @@ drops out of `rank`, `top` and `history`, while its opponent's history keeps the
   that ends another way (`died`, unless listed) is kept in the history, unrated. A duel finished before
   the countdown ends is unrated, as is one that ends any way but a knock-out within
   `minimumFightSeconds` (3 s) of the fight starting; a quick forfeit or quitting the game cannot buy
-  a free win.
+  a free win. A duelist who cancels a begun duel through `/activities cancel` forfeits it.
 - Two characters who duel each other more than `repeatLimit` rated times within `repeatWindowMinutes`
   play the rest unrated. The same count applies to the two accounts, stored as low and high account ids
   on the match row, so rotating characters does not reset it. `repeatLimit: 0` turns this off. The limit

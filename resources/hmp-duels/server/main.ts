@@ -78,8 +78,12 @@ function announceRating(recorded: RecordedDuel, draft: MatchDraft): void {
     }
 }
 
+// Three challenges or clash offers per player in 30 s each: enough to retry, too few to flood anyone with prompts.
+const duelOffers = Hmp.rateLimit.create<number>({ limit: 3, windowMs: 30_000 });
+const clashOffers = Hmp.rateLimit.create<number>({ limit: 3, windowMs: 30_000 });
 const duels = createDuelService({
     activities, pvp, countdownSeconds, invitationTtlSeconds, koHp,
+    allowOffer: (id) => duelOffers.allow(id),
     player: (id) => PlayerManager.getById(id),
     pair: (a, b, options) => Pvp.setPair(a, b, options),
     setRecovery: (id, on) => { try { PlayerManager.getById(id)?.setHealthRecovery?.(on); } catch (_) { /* left mid-duel */ } },
@@ -123,8 +127,6 @@ const duels = createDuelService({
 const hostLink = typeof WandLink !== "undefined" && typeof WandLink?.start === "function" ? WandLink : null;
 if (clashSettings.enabled && !hostLink) logger.warn("Wand clashes need HogwartsMP 1.9 or newer for WandLink; the clash mode is off");
 const CLASH_HOLD = "hmp-duels:clash";
-// Three offers per challenger in 30 s: enough to retry, too few to flood anyone with prompts.
-const clashOffers = Hmp.rateLimit.create<number>({ limit: 3, windowMs: 30_000 });
 const host = (player: HmpDuelPlayer) => player as unknown as HogwartsMpPlayer;
 const clashes = createClashService<HmpDuelPlayer>({
     activities, config: clashSettings, invitationTtlSeconds,
@@ -291,12 +293,10 @@ if (loaded.enableCommands !== false && clashSettings.enabled) Events.on("chatCom
 Events.onClient("hmp-duels:clash:push", (player: HmpDuelPlayer) => { clashes.push(player); });
 // After a rebind on the game's Controls page the client names its key, or says it has none, for its own strip only.
 Events.onClient("hmp-duels:clash:key", (player: HmpDuelPlayer, raw: unknown) => {
-    let key: unknown = null;
-    try {
-        const value = JSON.parse(String(raw)) as Record<string, unknown>;
-        key = value?.bound === false ? "" : value?.key;
-    } catch (_) { /* not JSON */ }
-    clashes.reportKey(player, key);
+    let payload: unknown = raw;
+    if (typeof raw === "string") { try { payload = JSON.parse(raw) as unknown; } catch (_) { payload = null; } }
+    const value = payload && typeof payload === "object" ? payload as { bound?: unknown; key?: unknown } : {};
+    clashes.reportKey(player, value.bound === false ? "" : value.key);
 });
 // A client with the game's Controls page (ArcaneMP 1.18) offers the push key there, with pushKey as its default, only
 // while clashes are on.

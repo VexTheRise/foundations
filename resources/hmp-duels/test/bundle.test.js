@@ -283,6 +283,42 @@ void (async () => {
   await settle();
   assert.deepStrictEqual(answers, ["accept"], "the closed prompt declined the challenge being accepted");
 
+  // The host hands the client's key report over already parsed; the strip shows that key, or none.
+  const clashHandlers = new Map(), strips = [];
+  const clashers = [1, 2].map((id) => ({ id, nickname: `Player ${id}`, connected: true, position: { x: id * 500, y: 0, z: 0 }, emit() {}, sendChat() {} }));
+  const clashExports = new Map();
+  const clashSession = { id: "c", participants: [{ playerId: 1, nickname: "Player 1" }, { playerId: 2, nickname: "Player 2" }] };
+  const clashActivities = {
+    definitions: { register: () => async () => 0 },
+    sessions: { forPlayer: () => [], get: () => null, create: async () => clashSession, cancel: async () => {}, complete: async () => {}, start: async () => clashSession },
+    invitations: { list: () => [{ id: "ci", sessionId: "c", activityId: "duel:clash", fromPlayerId: 1, toPlayerId: 2, createdAt: "2026-12-13T00:00:00.000Z" }], invite: async () => {}, accept: async () => clashSession, decline: async () => {}, cancel: async () => {} },
+  };
+  global.WandLink = { start: () => ({ active: true, connected: true, ratio: 0.5 }), of: () => null };
+  global.PlayerManager = { getById: (id) => clashers.find((entry) => entry.id === id) || null };
+  global.Exports = { register: (name, value) => clashExports.set(name, value) };
+  global.Events = { on() {}, onClient: (name, handler) => clashHandlers.set(name, handler), emit() {} };
+  global.Imports = { get: (name) => {
+    if (name === "hmp-lib") return { ...lib, config: { load: (_path, options) => ({ ...options.defaults, ranking: { enabled: false } }) } };
+    if (name === "hmp-core") return {};
+    if (name === "hmp-activities") return clashActivities;
+    if (name === "hmp-pvp") return { policy: { register: () => () => {} } };
+    return { ...ui, contest: (target, view) => { if (target.id === 1) strips.push(view); } };
+  } };
+  delete require.cache[bundlePath];
+  require(bundlePath);
+  assert.strictEqual(await clashExports.get("clash").accept(clashers[1]), true);
+  const shownAfter = async (report) => {
+    clashHandlers.get("hmp-duels:clash:key")(clashers[0], report);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return strips.at(-1);
+  };
+  assert.strictEqual((await shownAfter({ key: "g" })).key, "g", "a parsed key report is read");
+  assert.strictEqual((await shownAfter(JSON.stringify({ key: "h" }))).key, "h", "and so is a string one");
+  assert.strictEqual((await shownAfter("not json")).key, "h", "a broken report changes nothing");
+  assert.match((await shownAfter({ bound: false })).hint, /^No push key/);
+  await clashExports.get("clash").forfeit(clashers[0]);
+  delete global.WandLink;
+
   // Ranking off loads without hmp-mysql at all.
   const offExports = new Map(), offHandlers = new Map();
   global.Exports = { register: (name, value) => offExports.set(name, value) };

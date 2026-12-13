@@ -567,10 +567,13 @@ function createClashService<P extends HmpDuelPlayer>(dependencies: Dependencies<
             description: "A consensual wand-link contest: the stronger push wins, nobody dies.", minimumPlayers: 2, maximumPlayers: 2,
             requireReady: false, requiresCharacter: true, exclusive: true, disconnectPolicy: "remove",
             defaultVisibility: "private", scope: "areaAndVirtualWorld", lobbyTtlSeconds: Math.max(30, dependencies.invitationTtlSeconds + 10),
-            // Ended from outside (an admin, hmp-activities stopping): the link is let go and nobody wins.
-            onCancelled: ({ session }) => {
+            // Ended from outside (an admin, hmp-activities stopping): the link is let go and nobody wins. One of the two
+            // who cancels it through hmp-activities gives it up.
+            onCancelled: ({ session, player }) => {
                 const clash = [...new Set(clashes.values())].find((entry) => entry.sessionId === session.id);
-                if (clash && !clash.done) void finish(clash, null, "cancelled", { complete: false });
+                if (!clash || clash.done) return;
+                const winner = Number(player?.id) === clash.a.playerId ? clash.b : Number(player?.id) === clash.b.playerId ? clash.a : null;
+                void finish(clash, winner?.playerId ?? null, winner ? "forfeit" : "cancelled", { complete: false });
             },
         }) as () => Promise<unknown>;
     }

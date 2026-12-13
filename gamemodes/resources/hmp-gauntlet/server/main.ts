@@ -533,12 +533,15 @@ Events.on("npcDied", (npcId: number) => {
 function markDown(player: GauntletPlayer): void {
     if (!run || !run.participants.includes(player.id)) return;
     run.down.add(player.id);
-    if (!connectedParticipants().some((participant) => !run!.down.has(participant.id))) {
-        broadcast("💀 All fighters have fallen!");
-        endRun(false);
-        return;
-    }
-    rehome();
+    if (!endIfAllDown()) rehome();
+}
+
+/** Ends the run once every fighter still in it is down; the last one up can fall or leave. */
+function endIfAllDown(): boolean {
+    if (!run || connectedParticipants().some((participant) => !run!.down.has(participant.id))) return false;
+    broadcast("💀 All fighters have fallen!");
+    endRun(false);
+    return true;
 }
 
 /** When each fighter's last "felled by" line went out; a client reports its own deaths, so one line in 5 seconds. */
@@ -625,7 +628,7 @@ function syncActivity({ session }: { session: HmpActivitySession }): void {
     const leader = players().find((player) => player.id === session.leaderPlayerId);
     if (leader) run.host = leader;
     if (run.state === "running" && !run.participants.length) endRun(false);
-    else rehome();
+    else if (run.state !== "running" || !endIfAllDown()) rehome();
 }
 
 Events.on("hmp:activities:joined", syncActivity);
