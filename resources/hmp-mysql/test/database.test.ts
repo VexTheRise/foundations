@@ -202,6 +202,36 @@ function configurationContract() {
         assert.strictEqual(bom.pool.user, "bom-user");
         assert.strictEqual(bom.pool.database, "bom-db");
 
+        fs.writeFileSync(path.join(temp, "example.json"), JSON.stringify({
+            host: "127.0.0.1",
+            port: 3307,
+            user: "hogwartsmp",
+            password: "CHANGE_ME",
+            database: "hogwartsmp",
+            connectionLimit: 5,
+        }));
+        const byUrl = loadConfig({
+            cwd: temp,
+            env: { HMP_MYSQL_CONFIG: "example.json", HMP_MYSQL_URL: "mysql://env-user:env-password@db.example/env-db" },
+        });
+        assert.strictEqual(byUrl.target, "db.example:3306/env-db", "the URL in the environment lost to the file");
+        assert.strictEqual(byUrl.pool.user, "env-user");
+        assert.strictEqual(byUrl.pool.password, "env-password");
+        assert.strictEqual(byUrl.pool.connectionLimit, 5);
+
+        const partialUrl = loadConfig({
+            cwd: temp,
+            env: { HMP_MYSQL_CONFIG: "example.json", HMP_MYSQL_URL: "mysql://env-user@db.example:3308", HMP_MYSQL_USER: "granular-user" },
+        });
+        assert.strictEqual(partialUrl.target, "db.example:3308/hogwartsmp");
+        assert.strictEqual(partialUrl.pool.user, "granular-user");
+        assert.strictEqual(partialUrl.pool.password, "CHANGE_ME");
+
+        fs.writeFileSync(path.join(temp, "file-url.json"), JSON.stringify({ url: "mysql://url-user@url.internal/url-db", user: "file-user" }));
+        const fileUrl = loadConfig({ cwd: temp, env: { HMP_MYSQL_CONFIG: "file-url.json" } });
+        assert.strictEqual(fileUrl.target, "url.internal:3306/url-db");
+        assert.strictEqual(fileUrl.pool.user, "file-user", "a URL in the file still fills only what the file leaves out");
+
         const granular = loadConfig({ cwd: temp, env: { HMP_MYSQL_HOST: "mysql.internal" } });
         assert.strictEqual(granular.enabled, true);
         assert.strictEqual(granular.pool.database, "hogwartsmp");

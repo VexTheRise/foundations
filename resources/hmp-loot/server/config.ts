@@ -14,9 +14,9 @@ const MAX_SPOT_YIELD = 1000;
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
-function cleanId(value: unknown, label: string): string {
+function cleanId(value: unknown, label: string, maximum = 64): string {
     const result = String(value || "").trim();
-    if (!result || result.length > 64) throw new TypeError(`${label} must be a non-empty string up to 64 characters`);
+    if (!result || result.length > maximum) throw new TypeError(`${label} must be a non-empty string up to ${maximum} characters`);
     return result;
 }
 
@@ -121,7 +121,7 @@ function definition(value: unknown, index: number): HmpLootDefinition {
         scope: scope as HmpLootDefinition["scope"],
         respawnSeconds: raw.respawnSeconds === undefined || raw.respawnSeconds === null ? null : positiveInt(raw.respawnSeconds, `${label}.respawnSeconds`),
     };
-    if (raw.model !== undefined) out.model = cleanId(raw.model, `${label}.model`).slice(0, 256);
+    if (raw.model !== undefined) out.model = cleanId(raw.model, `${label}.model`, 256);
     return out;
 }
 

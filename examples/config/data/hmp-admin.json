@@ -34,7 +34,8 @@
         "admin.teleport",
         "admin.freeze",
         "admin.warn",
-        "admin.announce"
+        "admin.announce",
+        "admin.noclip"
       ]
     },
     {

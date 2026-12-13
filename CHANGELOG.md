@@ -89,6 +89,29 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- The example `hmp-admin` config gives grade 1 staff no-clip, as the built-in default and the README do;
+  a server that copied the example never had it. The `hmp-banking` README registers a currency of its own
+  instead of `galleons`, which `hmp-banking` owns and refuses, and the `hmp-audio` README no longer lists
+  the wheel and `f13` to `f24` as voice volume keys, which the config refuses when it starts.
+- `hmp-loot` takes a lootable `model` of up to 256 characters. It was held to the 64 characters of an
+  item id, so a Blueprint path of ordinary length, such as a chest's, stopped the resource from starting.
+- `hmp-mysql` lets `HMP_MYSQL_URL` override `data/hmp-mysql.json`, as DATABASE.md says the environment
+  does. The URL only filled in what the file left out, so a server that copied the example file and set
+  the URL still logged in with `CHANGE_ME` from the file. What the URL names now wins over the file, a
+  URL without a port means 3306, and the single `HMP_MYSQL_*` variables still win over the URL. A server
+  that has both should check that they name the same database. A `url` inside the file works as before.
+- `hmp-jobs` shows a staff list of more than 31 employees in pages. The management menu holds 32 options
+  and dropped the rest, which were the lowest grades: the very employees a manager may promote or
+  dismiss.
+- `hmp-jobs` no longer pays a deleted character. `hmp-core` keeps the row of a deleted character and its
+  employment stayed, so a job with `requireDuty: false` went on paying it, from the employer's account.
+  `employment.employees` now lists the employees whose character still exists, for payroll and the staff
+  menu alike; with `includeTerminated` it lists everyone, as before.
+- `hmp-jobs` audits and announces the duty a job switch ends. `employment.setActive` dropped the duty of
+  the old job without an audit row, and neither it nor going on duty for another job raised
+  `hmp:jobs:duty` for the one that ended, so a shop did not bring its stand-in vendor back and job
+  markers stayed until something else refreshed them. A player who leaves or changes character while
+  `duty.set` is checking them no longer ends up on duty with nothing to clock them out.
 - `hmp-emotes` refreshes only the players a group change is about. It answered every `hmp:groups:changed`
   by reading the edit permission and the wheel favourites of each online player again and sending each
   the whole alias list, so one promotion or house change cost queries for everyone online. The change

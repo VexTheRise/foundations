@@ -14,6 +14,9 @@ const { clean, id, integer, positiveId, normalizeJob, mutation } = normalizeModu
 const MAX_SAFE = Number.MAX_SAFE_INTEGER;
 /** Employment mutations owned by this resource bypass the grade cap so an admin can seat the first Head. */
 const ADMIN_RESOURCE = "hmp-admin";
+/** hmp-ui shows at most this many options in one menu, so a long staff list is shown in pages beside Hire and the page turns. */
+const MENU_OPTIONS = 32;
+const STAFF_PAGE = MENU_OPTIONS - 3;
 const RANK_APPOINT = "You cannot appoint a grade at or above your own.";
 const RANK_MANAGE = "You cannot manage an employee at or above your own grade.";
 const RANK_DISMISS = "You cannot dismiss an employee at or above your own grade.";
@@ -285,7 +288,10 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
         const job = jobValue(rawJobId);
         const targetCharacterId = characterId(target);
         const employment = await repository.setActive(mutationValue(targetCharacterId, job, undefined, options));
-        for (const [owner, duty] of dutyByPlayer) if (duty.characterId === targetCharacterId && duty.jobId !== job.id) dutyByPlayer.delete(owner);
+        for (const [owner, duty] of dutyByPlayer) if (duty.characterId === targetCharacterId && duty.jobId !== job.id) {
+            const player = [target, options?.actor].find((entry): entry is Player => !!entry && typeof entry === "object" && Number(entry.id) === owner);
+            await leaveDuty(owner, duty, player ?? null, job.id);
+        }
         emit("hmp:jobs:active", { employment, job, actor: options?.actor ?? null });
         return employment;
     }
@@ -327,6 +333,13 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
         return dutyByPlayer.get(playerId(player)) || null;
     }
 
+    /** Ends a duty because the character took up another job. */
+    async function leaveDuty(owner: number, duty: HmpDutyState, player: Player | null, switchedTo: string): Promise<void> {
+        dutyByPlayer.delete(owner);
+        await repository.audit({ characterId: duty.characterId, jobId: duty.jobId, action: "duty_off", resource: "hmp-jobs", metadata: { playerId: owner, switchedTo } });
+        emit("hmp:jobs:duty", { player, job: jobs.get(duty.jobId)?.definition || null, onDuty: false, duty: null });
+    }
+
     async function setDuty(player: Player, rawJobId: string, onDuty: boolean): Promise<HmpDutyState | null> {
         await start();
         const owner = playerId(player);
@@ -348,8 +361,11 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
             const allowed = await job.canDuty({ player, character, job, employment, onDuty: true });
             if (allowed !== true) throw jobsError("HMP_JOBS_DUTY", typeof allowed === "string" ? allowed : `You cannot go on duty for ${job.label}.`);
         }
-        if (current?.jobId === job.id) return current;
-        if (current) await repository.audit({ characterId: current.characterId, jobId: current.jobId, action: "duty_off", resource: "hmp-jobs", metadata: { playerId: owner, switchedTo: job.id } });
+        const previous = dutyByPlayer.get(owner);
+        if (previous?.jobId === job.id) return previous;
+        if (previous) await leaveDuty(owner, previous, player, job.id);
+        // The player may have left or changed character during the checks, and nothing would clock them out again.
+        if (core.characters.active(player)?.id !== character.id) return null;
         const duty: HmpDutyState = Object.freeze({ playerId: owner, characterId: character.id, jobId: job.id, since: new Date(now()) });
         dutyByPlayer.set(owner, duty);
         await repository.audit({ characterId: character.id, jobId: job.id, action: "duty_on", resource: "hmp-jobs", metadata: { playerId: owner } });
@@ -528,16 +544,21 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
         const appointable = job.grades.filter((grade) => grade.level < manager.grade);
         const gradeOptions = appointable.map((grade) => ({ label: grade.label, value: String(grade.level) }));
         const outranked = (employment: HmpEmployment) => employment.grade >= manager.grade;
-        const entries = (await repository.employees(job.id)).slice(0, 32);
-        const selected = await ui.context(player, {
+        const entries = await repository.employees(job.id);
+        const pages = entries.length < MENU_OPTIONS ? 1 : Math.ceil(entries.length / STAFF_PAGE);
+        const choose = (page: number) => ui.context(player, {
             title: `${job.label} staff`,
-            description: "Choose an employee or hire by character ID.",
+            description: pages > 1 ? `Choose an employee or hire by character ID. Page ${page + 1} of ${pages}.` : "Choose an employee or hire by character ID.",
             options: [
                 { id: "hire", title: "Hire employee", description: appointable.length ? "Enter a character ID" : "No grade below your own", disabled: !appointable.length },
-                ...entries.map((employment) => ({ id: `employee:${employment.characterId}`, title: employment.characterName, description: outranked(employment) ? `${gradeLabel(job, employment)} · at or above your grade` : gradeLabel(job, employment), disabled: outranked(employment), metadata: [{ label: "Character ID", value: String(employment.characterId) }] })),
+                ...(pages > 1 ? entries.slice(page * STAFF_PAGE, (page + 1) * STAFF_PAGE) : entries).map((employment) => ({ id: `employee:${employment.characterId}`, title: employment.characterName, description: outranked(employment) ? `${gradeLabel(job, employment)} · at or above your grade` : gradeLabel(job, employment), disabled: outranked(employment), metadata: [{ label: "Character ID", value: String(employment.characterId) }] })),
+                ...(page + 1 < pages ? [{ id: `page:${page + 1}`, title: "Next page" }] : []),
+                ...(page > 0 ? [{ id: `page:${page - 1}`, title: "Previous page" }] : []),
             ],
             canClose: true,
         });
+        let selected = await choose(0);
+        while (selected?.startsWith("page:")) selected = await choose(Number(selected.slice(5)));
         if (!selected) return null;
         if (selected === "hire") {
             if (!appointable.length) throw jobsError("HMP_JOBS_RANK", RANK_APPOINT);

@@ -118,7 +118,7 @@ function createRepository(database: Database): JobsRepository {
 
     async function employees(jobId: string, includeTerminated = false): Promise<HmpEmployment[]> {
         const rows = await database.query<EmploymentRow[]>(
-            `${EMPLOYMENT_SELECT} WHERE employment.job_id = ?${includeTerminated ? "" : " AND employment.status = 'employed'"} ORDER BY employment.status, employment.grade DESC, character_row.name`,
+            `${EMPLOYMENT_SELECT} WHERE employment.job_id = ?${includeTerminated ? "" : " AND employment.status = 'employed' AND character_row.status = 'active'"} ORDER BY employment.status, employment.grade DESC, character_row.name`,
             [jobId],
         );
         return rows.map(mapEmployment);

@@ -76,9 +76,11 @@ function loadConfig(options: { env?: NodeJS.ProcessEnv; cwd?: string; configPath
     const requestedPath = env.HMP_MYSQL_CONFIG || options.configPath || DEFAULT_CONFIG_PATH;
     const configPath = path.resolve(cwd, requestedPath);
     const loaded = readJsonConfig(configPath);
-    const file = loaded.value;
-    const connectionUrl = env.HMP_MYSQL_URL || file.url || "";
+    const connectionUrl = env.HMP_MYSQL_URL || loaded.value.url || "";
     const fromUrl = parseConnectionUrl(connectionUrl);
+    const named = Object.fromEntries(Object.entries(fromUrl).filter(([, value]) => value !== undefined));
+    // A URL without a port means the default port, not the one the file gives its own host.
+    const file: Record<string, unknown> = env.HMP_MYSQL_URL ? { ...loaded.value, port: undefined, ...named } : loaded.value;
 
     const explicitlyEnabled = envOrFile(env, "HMP_MYSQL_ENABLED", file, "enabled", undefined);
     const connectionEnvNames = [

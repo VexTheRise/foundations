@@ -168,7 +168,7 @@ function setup() {
         clearInterval: (() => undefined) as never,
     });
 
-    return { service, player, employments, audit, groups, interactions, organizations, emitted, accounts, transactions, uiRequests, uiAnswers,
+    return { service, player, activeCharacters, employments, audit, groups, interactions, organizations, emitted, accounts, transactions, uiRequests, uiAnswers,
         advance(milliseconds: number) { clock += milliseconds; },
         ledgerReads: () => ledgerReads,
         failTransfers(value: boolean) { transfersFail = value; },
@@ -235,6 +235,43 @@ test("tracks one duty job, audits transitions and clocks out only when a switch 
     assert.strictEqual(state.service.duty.get(state.player), null);
     assert.ok(state.audit.some((entry) => entry.action === "duty_on"));
     assert.ok(state.audit.some((entry) => entry.action === "duty_off"));
+});
+
+test("a job switch audits and announces the duty it ends, once", async () => {
+    const state = setup();
+    await state.service.start();
+    state.service.jobs.register(definition());
+    state.service.jobs.register({ ...definition(), id: "auror", label: "Aurors", group: "job:auror", banking: { organizationId: "ministry", currency: "galleons" } });
+    await state.service.employment.hire(state.player, "professor", 5, { resource: "test" });
+    await state.service.employment.hire(state.player, "auror", 5, { resource: "test" });
+    const duties = () => state.emitted.filter((entry) => entry.name === "hmp:jobs:duty").map((entry) => entry.payload as { player: unknown; job: { id: string }; onDuty: boolean }).map((entry) => [entry.job.id, entry.onDuty, entry.player === state.player]);
+    const ended = () => state.audit.filter((entry) => entry.action === "duty_off").map((entry) => [entry.jobId, entry.metadata.switchedTo]);
+
+    await state.service.duty.set(state.player, "professor", true);
+    await state.service.employment.setActive(state.player, "auror", { resource: "test" });
+    assert.strictEqual(state.service.duty.get(state.player), null);
+    assert.deepStrictEqual(duties(), [["professor", true, true], ["professor", false, true]]);
+    assert.deepStrictEqual(ended(), [["professor", "auror"]]);
+
+    await state.service.duty.set(state.player, "auror", true);
+    await state.service.duty.set(state.player, "professor", true);
+    assert.deepStrictEqual(duties().slice(2), [["auror", true, true], ["auror", false, true], ["professor", true, true]]);
+    assert.deepStrictEqual(ended().slice(1), [["auror", "professor"]], "going on duty for another job ended the old duty twice");
+});
+
+test("nobody goes on duty after they left or changed character", async () => {
+    const state = setup();
+    await state.service.start();
+    let during = () => {};
+    state.service.jobs.register({ ...definition(), canDuty: async () => { await Promise.resolve(); during(); return true; } });
+    await state.service.employment.hire(state.player, "professor", 5, { resource: "test" });
+    for (const now of [null, { id: 13, name: "Pomona Sprout" }]) {
+        state.activeCharacters.set(7, { id: 12, name: "Minerva McGonagall" });
+        during = () => { if (now) state.activeCharacters.set(7, now); else state.activeCharacters.delete(7); state.service.disconnect(state.player); };
+        assert.strictEqual(await state.service.duty.set(state.player, "professor", true), null);
+        assert.deepStrictEqual(state.service.duty.list(), [], now ? "the old character went on duty" : "an offline character went on duty");
+    }
+    assert.ok(!state.audit.some((entry) => entry.action === "duty_on"));
 });
 
 test("pays funded salaries only when due and on duty", async () => {
@@ -392,6 +429,28 @@ test("management menu hides grades and greys out employees at or above the manag
     assert.strictEqual((await employment.get(10, "professor"))?.status, "employed");
 });
 
+test("the management menu reaches every employee of a job too big for one menu", async () => {
+    const state = setup();
+    await state.service.start();
+    state.service.jobs.register(managed());
+    await state.service.employment.hire(12, "professor", 5, { resource: "test" });
+    for (let id = 100; id < 130; id++) await state.service.employment.hire(id, "professor", 0, { resource: "test" });
+    const ids = (index: number) => (state.uiRequests[index] as { options: Array<{ id: string }> }).options.map((entry) => entry.id);
+    await state.service.ui.manage(state.player, "professor");
+    assert.strictEqual(ids(0).length, 32, "31 employees and Hire still fit one menu");
+    assert.ok(!ids(0).some((id) => id.startsWith("page:")));
+
+    for (let id = 130; id < 170; id++) await state.service.employment.hire(id, "professor", 0, { resource: "test" });
+    state.uiRequests.length = 0;
+    state.uiAnswers.push("page:1", "page:2", "page:1", "page:2", "employee:169", "fire", "confirm");
+    await state.service.ui.manage(state.player, "professor");
+    const seen = [0, 1, 2].flatMap(ids);
+    assert.ok([0, 1, 2].every((index) => ids(index).length <= 32));
+    assert.strictEqual(new Set(seen.filter((id) => id.startsWith("employee:"))).size, 71, "some employees were on no page");
+    assert.deepStrictEqual([0, 1, 2].map((index) => ids(index).filter((id) => id.startsWith("page:"))), [["page:1"], ["page:2", "page:0"], ["page:1"]]);
+    assert.strictEqual((await state.service.employment.get(169, "professor"))?.status, "terminated");
+});
+
 test("reads the last payday as the stored instant, whatever the session time zone", async () => {
     const paidAt = Date.UTC(2026, 11, 12, 10, 0, 0);
     const queries: string[] = [];
@@ -410,4 +469,13 @@ test("reads the last payday as the stored instant, whatever the session time zon
     const [employment] = await createRepository(database).employees("professor");
     assert.match(queries[0]!, /UNIX_TIMESTAMP\(employment\.last_paid_at\) AS last_paid_epoch/);
     assert.strictEqual(new Date(employment!.lastPaidAt!).getTime(), paidAt);
+});
+
+test("leaves a deleted character out of a job's current employees, and so out of payroll", async () => {
+    const queries: string[] = [];
+    const repository = createRepository({ transaction() { throw new Error("not used"); }, async query(sql: string) { queries.push(sql); return []; } } as unknown as Database);
+    await repository.employees("professor");
+    await repository.employees("professor", true);
+    assert.match(queries[0]!, /employment\.status = 'employed' AND character_row\.status = 'active'/);
+    assert.doesNotMatch(queries[1]!, /character_row\.status/, "the full history still names them");
 });

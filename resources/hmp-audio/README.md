@@ -175,7 +175,7 @@ On ArcaneMP `1.18` or newer the keys are **Turn voices up** and **Turn voices do
 Controls page (group **Voice chat**), through `hmp-lib`'s shortcuts: `upKey` and `downKey` become their
 defaults, and a player who rebinds them there keeps their own keys, also across a server's new defaults.
 The game keeps those keys on the player's machine, not with their account. A configured key the Controls
-page cannot offer (`escape`, `f9`, `f12`, `f13` to `f24`, `wheelup`, `wheeldown`) stays a plain `Key.bind`
+page cannot offer (`escape`, `f9`, `f12`) stays a plain `Key.bind`
 through `hmp-lib`, with one warning. An older host binds `upKey` and `downKey` with `Key.bind` directly, as
 before.
 

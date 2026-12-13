@@ -115,6 +115,9 @@ async function run(): Promise<void> {
     assert.deepStrictEqual(full.suppressGameLoot, { chests: true, moonstones: false, foragables: false, pouches: true, coins: false });
     assert.deepStrictEqual(full.lootables[0], { key: "courtyard.chest", kind: "chest", position: { x: 1, y: 2, z: 3 }, yaw: 0, items: [{ itemId: "AshwinderEggs", count: 1 }], scope: "character", respawnSeconds: 60 });
     const bad = (lootables: unknown[], pattern: RegExp) => assert.throws(() => loadConfig(Hmp({ lootables }) as never, { env: {} as NodeJS.ProcessEnv }), pattern);
+    const model = "/Game/Gameplay/Interactive/Chests/Blueprints/BP_Chest_Hogwarts_Large.BP_Chest_Hogwarts_Large_C";
+    assert.strictEqual(loadConfig(Hmp({ lootables: [{ key: "a", model, position: { x: 0, y: 0, z: 0 } }] }) as never, { env: {} as NodeJS.ProcessEnv }).lootables[0].model, model);
+    bad([{ key: "a", model: "/Game/".padEnd(257, "x"), position: { x: 0, y: 0, z: 0 } }], /model must be a non-empty string up to 256 characters/);
     bad([{ key: "a", kind: "barrel", position: { x: 0, y: 0, z: 0 } }], /kind must be/);
     bad([{ key: "a b", position: { x: 0, y: 0, z: 0 } }], /key must be/);
     bad([{ key: "a", position: { x: 0, y: 0 } }], /position.z must be a number/);

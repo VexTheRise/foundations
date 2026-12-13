@@ -141,13 +141,14 @@ Currencies without a native cash item can still back accounts, transfers, payrol
 
 ```ts
 Banking.currencies.register({
-    id: "galleons",
+    id: "house-tokens",
     resource: "hmp-economy",
-    label: "Galleons",
-    symbol: "ⓖ",
+    label: "House tokens",
+    symbol: "HT",
 });
 ```
 
+`galleons` belongs to `hmp-banking` itself, so another resource cannot register that id.
 Register currencies before organizations or personal accounts that reference them. Currency
 definitions are presentation and exchange metadata; balances and ledger rows remain in MySQL.
 

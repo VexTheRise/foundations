@@ -46,6 +46,7 @@ Keep this file out of source control. Environment values override the file:
 
 | Variable | Purpose |
 |---|---|
+| `HMP_MYSQL_URL` | Connection URL. What it names (host, port, user, password, database) wins over the file, and the variables below win over it. |
 | `HMP_MYSQL_ENABLED` | Explicitly enable or disable the resource. |
 | `HMP_MYSQL_CONFIG` | Alternate JSON config path, relative to the server working directory. |
 | `HMP_MYSQL_HOST`, `HMP_MYSQL_PORT` | Server address. |
