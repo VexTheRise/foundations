@@ -90,6 +90,10 @@ assert.doesNotMatch(page, /<select\b/i);
 assert.match(page, /href="arcanum\/tokens\.css"/);
 assert.doesNotMatch(page, /reportValidity/);
 assert.match(page, /aria-describedby/);
+// An input dialog starts in its first field, and Enter submits it whatever the number of fields.
+assert.match(page, /\(field\|\|confirm\)\.focus\(\)/);
+assert.match(page, /payload\.allowCancel!==false,rows\[0\]\?\.target\)/);
+assert.match(page, /enter\.type="submit";enter\.hidden=true;form\.appendChild\(enter\)/);
 // The contest strip never takes the pointer and keeps still for players who ask for reduced motion.
 assert.match(page, /id="contest"/);
 assert.match(page, /#contest \{[^}]*pointer-events:none/);

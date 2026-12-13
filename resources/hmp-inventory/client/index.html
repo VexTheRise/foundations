@@ -52,12 +52,12 @@
     .card:after { content:""; position:absolute; inset:4px; border:1px solid rgba(201,162,90,.035); pointer-events:none; }
     .card:hover,.card.selected { border-color:rgba(201,162,90,.5); background:linear-gradient(145deg,rgba(201,162,90,.11),rgba(14,11,7,.82)); }
     .icon { width:52px; height:52px; object-fit:contain; display:block; margin:16px auto 10px; filter:drop-shadow(0 5px 9px #000); }
-    .name { font-family:var(--arc-font-display); font-size:var(--arc-text-xs); letter-spacing:.025em; line-height:1.35; text-align:center; }
+    .name { overflow-wrap:anywhere; font-family:var(--arc-font-display); font-size:var(--arc-text-xs); letter-spacing:.025em; line-height:1.35; text-align:center; }
     .amount { position:absolute; right:8px; bottom:7px; color:var(--arcanum-gold); font-family:var(--arc-font-mono); font-size:var(--arc-text-xs); font-weight:600; }
     .source { position:absolute; top:7px; left:8px; font-family:var(--arc-font-mono); font-size:var(--arc-text-xs); letter-spacing:.04em; color:var(--arcanum-muted); text-transform:uppercase; }
     aside { border-left:1px solid var(--arcanum-line); padding:25px; overflow:auto; background:var(--arcanum-panel-deep); }
     aside .hero { width:86px; height:86px; display:block; margin:12px auto 22px; object-fit:contain; }
-    aside h2 { margin:0 0 7px; font-family:var(--arc-font-display); font-weight:600; font-size:21px; letter-spacing:.03em; }
+    aside h2 { margin:0 0 7px; overflow-wrap:anywhere; font-family:var(--arc-font-display); font-weight:600; font-size:21px; letter-spacing:.03em; }
     aside p { color:var(--arcanum-muted); font-family:var(--arc-font-body); font-size:var(--arc-text-sm); line-height:1.55; }
     dl { margin:22px 0; font-family:var(--arc-font-mono); font-size:var(--arc-text-xs); line-height:1.9; }
     dt { float:left; clear:left; color:var(--arcanum-muted); text-transform:uppercase; letter-spacing:.1em; }
@@ -96,7 +96,9 @@
     function render(){document.querySelector("#title").textContent=data.title||"Inventory";document.querySelector("#slots").textContent=`${data.usedSlots||0} / ${data.container?.slots||0} slots`;document.querySelector("#weight").textContent=`${Number(data.weight||0).toFixed(1)} / ${Number(data.container?.maxWeight||0).toFixed(1)} weight`;renderTabs();renderGrid();renderDetail()}
     document.querySelector("#search").oninput=e=>{query=e.target.value.trim().toLowerCase();selected=null;renderGrid();renderDetail()};
     document.querySelector("#close").onclick=()=>send("close",{});document.querySelector("#refresh").onclick=()=>send("refresh",{});
-    window.addEventListener("model",event=>{data=event.detail||{items:[],container:{}};selected=null;render()});
+    const sameItem=(a,b)=>a.source===b.source&&a.slot===b.slot&&a.name===b.name&&a.holder===b.holder&&(a.variation||"")===(b.variation||"");
+    window.addEventListener("model",event=>{data=event.detail||{items:[],container:{}};selected=selected&&visible().find(item=>sameItem(item,selected))||null;render()});
+    window.addEventListener("keydown",event=>{if(event.key==="Escape"){event.preventDefault();send("close",{})}});
     send("ready");
     render();
   </script>

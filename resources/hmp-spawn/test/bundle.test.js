@@ -125,6 +125,18 @@ require(path.resolve(__dirname, "..", "dist", "client.js"));
 assert.ok(clientHandlers.has("hmp-spawn:open"));
 assert.ok(clientHandlers.has("hmp-spawn:complete"));
 assert.ok(webHandlers.has("select"));
+// The server takes one pick per opening, so a second click on the way to the teleport must not reach it and fail.
+const picks = () => emittedToServer.splice(0).map((entry) => JSON.parse(entry.payload).key);
+clientHandlers.get("hmp-spawn:open")({ locations: [] });
+webHandlers.get("select")({ key: "hogwarts" });
+webHandlers.get("select")({ key: "hogwarts" });
+assert.deepStrictEqual(picks(), ["hogwarts"], "a double click sent the pick twice");
+clientHandlers.get("hmp-spawn:failed")({ message: "No ground there." });
+webHandlers.get("select")({ key: "hogsmeade" });
+assert.deepStrictEqual(picks(), ["hogsmeade"], "a failed pick keeps the player from another");
+clientHandlers.get("hmp-spawn:open")({ locations: [] });
+webHandlers.get("select")({ key: "hogwarts" });
+assert.deepStrictEqual(picks(), ["hogwarts"]);
 assert.ok(fs.existsSync(path.resolve(__dirname, "..", "dist", "index.html")));
 rejectedSelectionReportsOnce().then(spawnPointsFollowConfig).then(() => console.log("hmp-spawn bundle contract passed"), (error) => {
     console.error(error);

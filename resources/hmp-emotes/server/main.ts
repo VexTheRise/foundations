@@ -102,9 +102,20 @@ Events.on("hmp:session:ready", (raw: unknown) => {
     const session = raw as HmpCoreSession<HmpEmotePlayer>;
     if (session?.player) run(session.player, () => service.ui.sync(session.player));
 });
-Events.on("hmp:groups:changed", () => {
+function groupChangePlayers(change: unknown): HmpEmotePlayer[] | undefined {
+    const value = change as { scope?: unknown; ownerId?: unknown; group?: { scope?: unknown } } | null;
+    const scope = value?.group?.scope ?? value?.scope;
+    const ownerId = Number(value?.ownerId);
+    if ((scope !== "account" && scope !== "character") || !Number.isSafeInteger(ownerId)) return undefined;
+    try {
+        return core.sessions.all()
+            .filter((session) => (scope === "account" ? session.account?.id : session.character?.id) === ownerId)
+            .map((session) => session.player);
+    } catch (_) { return undefined; }
+}
+Events.on("hmp:groups:changed", (change: unknown) => {
     // An editor's group decides what the menu offers and which favourites the wheel may hold.
-    for (const player of PlayerManager.getAll()) run(player, () => Promise.all([service.aliasRequest(player), service.wheelRequest(player)]));
+    for (const player of groupChangePlayers(change) ?? PlayerManager.getAll()) run(player, () => Promise.all([service.aliasRequest(player), service.wheelRequest(player)]));
 });
 Events.on("hmp:session:ended", (raw: unknown) => {
     const session = raw as HmpCoreSession<HmpEmotePlayer>;

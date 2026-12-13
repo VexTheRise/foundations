@@ -376,7 +376,7 @@ Events.on("emoteWheelSlotSelected", (selection: { slot: number; name: string }) 
     server("hmp-emotes:wheel-play", { slot, name: selection.name });
 });
 Events.on("hmp-emotes:open", showMenu);
-Events.on("hmp-emotes:close", hideMenu);
+Events.on("hmp-emotes:close", () => hideMenu());
 Events.on("hmp-emotes:stop", stopEmote);
 Events.on("hmp-emotes:play", (raw: unknown) => { const row = rowOf(raw); if (row) play(row); });
 Events.on("hmp-emotes:favorites", (raw: unknown) => { if (view >= 0) Web.emit(view, "em:favs", { paths: parse(raw).paths || [] }); });

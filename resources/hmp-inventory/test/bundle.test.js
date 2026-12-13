@@ -125,7 +125,12 @@ assert.strictEqual(createdViewUrl, "fw://resources/my-inventory-ui/dist/index.ht
 assert.strictEqual(destroyedViews, 1);
 assert.ok(webHandlers.has("use"));
 assert.ok(emittedToServer.some((event) => event.name === "hmp-inventory:ready"));
-assert.ok(fs.existsSync(path.resolve(__dirname, "..", "dist", "index.html")));
+const pagePath = path.resolve(__dirname, "..", "dist", "index.html");
+assert.ok(fs.existsSync(pagePath));
+const page = fs.readFileSync(pagePath, "utf8");
+assert.match(page, /event\.key==="Escape"\)\{event\.preventDefault\(\);send\("close"/, "Escape closes the screen");
+assert.match(page, /selected=selected&&visible\(\)\.find\(item=>sameItem\(item,selected\)\)\|\|null;render\(\)/, "a refresh keeps the selected item");
+new Function(page.match(/<script>([\s\S]*)<\/script>/)[1]);
 assert.ok(fs.existsSync(path.resolve(__dirname, "..", "dist", "icons", "potion.svg")));
 assert.ok(fs.existsSync(path.resolve(__dirname, "..", "dist", "arcanum", "fonts", "Cinzel-Variable.ttf")));
 assert.ok(fs.existsSync(path.resolve(__dirname, "..", "dist", "arcanum", "fonts", "Spectral-Regular.ttf")));

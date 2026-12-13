@@ -9,6 +9,7 @@ let visible = false;
 let controlLease: HmpControlLease | null = null;
 let model: unknown = null;
 let transition = false;
+let picked = false;
 
 function lock(locked: boolean): void {
     if (locked && !controlLease) controlLease = Input.controls.acquire({ resource: "hmp-spawn", id: "screen" });
@@ -26,7 +27,8 @@ function ensureView(): number {
         });
         Web.on(view, "select", (payload) => {
             const key = payload && typeof payload === "object" && "key" in payload ? payload.key : undefined;
-            if (transition || !key) return;
+            if (transition || picked || !key) return;
+            picked = true;
             Events.emitServer("hmp-spawn:select", JSON.stringify({ key: String(key) }));
         });
     }
@@ -36,6 +38,7 @@ function ensureView(): number {
 function show(payload: unknown): void {
     model = payload || model || {};
     transition = false;
+    picked = false;
     if (ensureView() < 0) {
         Game.notify("[spawn] The spawn screen is not ready yet.");
         return;
@@ -69,6 +72,7 @@ function finishTransition(): void {
 
 function failTransition(payload: unknown): void {
     transition = false;
+    picked = false;
     try { Camera.stopFade(); } catch (_) {}
     const message = payload && typeof payload === "object" && "message" in payload ? payload.message : undefined;
     Game.notify(`[spawn] ${String(message || "The destination could not be loaded.")}`);

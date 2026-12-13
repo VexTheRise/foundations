@@ -89,6 +89,28 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-emotes` refreshes only the players a group change is about. It answered every `hmp:groups:changed`
+  by reading the edit permission and the wheel favourites of each online player again and sending each
+  the whole alias list, so one promotion or house change cost queries for everyone online. The change
+  names the account or character it belongs to, and only its players are refreshed now, as `hmp-doors`
+  and `hmp-spells` already do. A change that names nobody still refreshes everyone.
+- `hmp-emotes` keeps a player's place in the emote menu when they star an emote or an alias changes. The
+  menu filtered its list again and went back to the top of some 11,000 rows each time. A menu closed by
+  the server, through the `ui.close` export, now takes its preview figure with it.
+- `hmp-inventory` closes on Escape and keeps the selected item when its screen refreshes. Escape did
+  nothing, and every refresh cleared the selection, so a player drinking several potions had to pick the
+  potion again after each one. The selection now stays while that item is still there, and a long item
+  name wraps instead of running over the next card.
+- `hmp-spawn` sends one pick per spawn screen. The page sent a pick for every click until the screen
+  closed, and since the server takes one per opening, the second click of a double-click came back as a
+  failure: the player read "No spawn selection is open" and the selector opened again over the teleport
+  that was already running. A pick that fails, or a screen that opens again, lets the player choose once
+  more.
+- `hmp-ui` opens an input dialog in its first field and submits it with Enter. The dialog focused its
+  submit button, so whatever a player typed first went nowhere and Enter sent the defaults, and Enter in
+  a dialog with two or more text fields did nothing. The first field now has the focus, with the text of
+  a one-line field selected, and Enter in any one-line field submits; in a text area it still starts a
+  new line.
 - `hmp-spells` and `hmp-doors` keep every grant made at the same time. A character's grants are one value
   that each call read, changed and wrote whole, so of two calls sent together one was lost although both
   answered `true`. The changes of one character now run one after another, the bonus loadouts of

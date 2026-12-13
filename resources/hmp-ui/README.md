@@ -54,6 +54,8 @@ if (values) console.log(values.price, values.note);
 optional `step` (also honoured by `number` fields) and a short `unit` label. Submitted values must land
 on a step from `min`.
 
+An input dialog opens in its first field, and Enter in any one-line field submits it.
+
 The dialog checks `required`, `min`, `max` and `step` before it submits. A field that fails shows the
 reason under it and takes focus, and the dialog stays open until the player fixes it. Off-screen CEF does
 not draw the browser's own validation bubble, so the page never relies on it.

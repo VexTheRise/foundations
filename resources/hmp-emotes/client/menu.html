@@ -317,6 +317,20 @@
         sendPreview();
       }
 
+      // Runs a change to the favourites or aliases and filters again without losing the row the player is on. A row
+      // the change itself moved is no landmark, so the first one on screen that stayed put holds the scroll position.
+      function keepPlace(change) {
+        const before = shown, current = shown[sel], top = list.scrollTop, was = favs;
+        change();
+        filter();
+        const place = new Map(shown.map((r, i) => [r, i]));
+        sel = place.get(current) ?? 0;
+        let at = Math.floor(top / ROW);
+        while (at < before.length && (!place.has(before[at]) || was.has(before[at].path) !== favs.has(before[at].path))) at++;
+        if (top > 0 && at < before.length) list.scrollTop = top + (place.get(before[at]) - at) * ROW;
+        paint();
+      }
+
       // Rebuilds only the rows inside the scroll window; row identity is the absolute index.
       function paint() {
         const first = Math.max(0, Math.floor(list.scrollTop / ROW) - OVERSCAN);
@@ -655,20 +669,20 @@
       // Re-filtered rather than repainted: the set changes the ORDER, not just the glyphs.
       window.addEventListener("em:aliases", (e) => {
         const d = e.detail || {};
-        aliases = {};
-        for (const [name, spec] of Object.entries(d.aliases || {})) {
-          const path = typeof spec === "string" ? spec : (spec && spec.path);
-          if (path) aliases[path] = name;
-        }
-        if (typeof d.canEdit === "boolean") canEdit = d.canEdit;
-        if (typeof d.allowAll === "boolean") allowAll = d.allowAll;
-        else if (typeof d.browseUnaliased === "boolean") allowAll = d.browseUnaliased;
-        filter();
+        keepPlace(() => {
+          aliases = {};
+          for (const [name, spec] of Object.entries(d.aliases || {})) {
+            const path = typeof spec === "string" ? spec : (spec && spec.path);
+            if (path) aliases[path] = name;
+          }
+          if (typeof d.canEdit === "boolean") canEdit = d.canEdit;
+          if (typeof d.allowAll === "boolean") allowAll = d.allowAll;
+          else if (typeof d.browseUnaliased === "boolean") allowAll = d.browseUnaliased;
+        });
       });
 
       window.addEventListener("em:favs", (e) => {
-        favs = new Set((e.detail && e.detail.paths) || []);
-        filter();
+        keepPlace(() => { favs = new Set((e.detail && e.detail.paths) || []); });
       });
 
       window.addEventListener("em:activities", (e) => {
