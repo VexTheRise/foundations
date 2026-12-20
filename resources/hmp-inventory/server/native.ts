@@ -1,3 +1,4 @@
+import crypto = require("node:crypto");
 import configModule = require("./config");
 import errorsModule = require("./errors");
 import type { HmpGearStats, HmpInventoryItemOptions, HmpItemDefinition, HmpNativeInventoryRow } from "../types";
@@ -115,6 +116,11 @@ function createNativeBridge(options: { repository: Repository; core: Core; logge
     // Players whose live rows may not be their character's: set by an attach until its replace lands, so a failed
     // load or replace never saves the previous character's (or the pre-join) rows. The value says whether we warned.
     const unattached = new Map<number, boolean>();
+    // A digest of each attached character's rows as the database holds them, so that a save of the same rows,
+    // which every autosave is for most players, is skipped instead of rewriting the whole inventory.
+    const stored = new Map<number, string>();
+    const digest = (rows: NativeRowInternal[]) => crypto.createHash("sha256").update(JSON.stringify(rows)).digest("base64");
+    const attached = (characterId: number) => [...active.values()].includes(characterId);
 
     function savable(player: Player): boolean {
         if (!unattached.has(player.id)) return true;
@@ -138,9 +144,13 @@ function createNativeBridge(options: { repository: Repository; core: Core; logge
             return tail;
         }
         const pending = { rows: sanitizeRows(rows) };
-        const next: Promise<HmpNativeInventoryRow[]> = (tail || Promise.resolve()).catch(() => {}).then(() => {
+        if (!tail && stored.get(characterId) === digest(pending.rows)) return Promise.resolve(pending.rows);
+        const next: Promise<HmpNativeInventoryRow[]> = (tail || Promise.resolve()).catch(() => {}).then(async () => {
             waiting.delete(characterId);
-            return repository.saveNative(characterId, pending.rows);
+            stored.delete(characterId);
+            const saved = await repository.saveNative(characterId, pending.rows);
+            if (attached(characterId)) stored.set(characterId, digest(pending.rows));
+            return saved;
         });
         waiting.set(characterId, pending);
         writes.set(characterId, next);
@@ -186,6 +196,7 @@ function createNativeBridge(options: { repository: Repository; core: Core; logge
             // The authoritative rows are this character's from here, whether or not the client confirms them.
             unattached.delete(player.id);
             active.set(player.id, Number(character.id));
+            stored.set(Number(character.id), digest(rows));
             await waitForApplied(player, replaced);
             return true;
         } finally { loading.delete(player.id); }
@@ -220,6 +231,8 @@ function createNativeBridge(options: { repository: Repository; core: Core; logge
         if (!player) return false;
         loading.delete(player.id);
         unattached.delete(player.id);
+        const characterId = active.get(player.id);
+        if (characterId !== undefined) stored.delete(characterId);
         return active.delete(player.id);
     }
 

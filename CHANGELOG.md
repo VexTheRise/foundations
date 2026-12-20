@@ -86,6 +86,14 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
   wave of logins cost queries for every player online at each one. A change that names an account or a
   character now re-resolves the sessions it names, as `hmp-blips` already does, and one that names nobody
   still re-resolves everyone.
+- `hmp-inventory` reads a character's container before it creates one. Opening or refreshing the screen,
+  `get`, `count`, `has` (which shops and the bank menu call) and every add, remove, move and use first ran
+  an `INSERT ... ON DUPLICATE KEY UPDATE` on the container, a write that waits for any transaction holding
+  the row, and then read it; the container already exists for any character that has loaded.
+- `hmp-inventory` skips a native save of the rows the database already holds. The autosave wrote every
+  online character's whole native inventory at once every 30 seconds, changed or not, and the queued
+  writes held up every other resource's queries; it now writes only the characters whose rows changed
+  since they were loaded or last saved. A write that fails is made again.
 
 ### Fixed
 

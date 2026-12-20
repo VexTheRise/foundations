@@ -61,8 +61,9 @@ function createInventory(options: {
         return { character: { id }, player: null };
     }
 
+    // Read first: creating the container is a write, and the container almost always exists already.
     async function ensureCharacter(character: Character): Promise<InventoryContainer> {
-        return repository.ensureContainer({
+        return await repository.getContainer(characterKey(character.id)) ?? repository.ensureContainer({
             key: characterKey(character.id),
             characterId: character.id,
             label: "Inventory",
