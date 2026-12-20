@@ -86,6 +86,7 @@ function createUiClient(options: UiClientOptions): HmpUiClient & {
     let contestVisible = false;
     let pendingContest: (HmpUiContest & { keyLabel?: string; version?: number }) | null = null;
     let contestVersion = 0;
+    let notificationVersion = 0;
     let retryCount = 0;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let transitionTimer: ReturnType<typeof setTimeout> | null = null;
@@ -125,12 +126,14 @@ function createUiClient(options: UiClientOptions): HmpUiClient & {
         web.on(view, "response", onPageResponse);
         web.on(view, "change", onPageChange);
         // The page is idle once its last toast has gone and its contest strip, if any, has closed. It names the last
-        // strip it had seen: an idle from a strip that timed out must not hide a newer one already on its way.
+        // toast and strip it had seen: an idle for those must not hide a newer one already on its way.
         web.on(view, "idle", (raw?: unknown) => {
-            notificationsVisible = false;
-            const seen = Number(parse(raw).contest);
+            const idle = parse(raw);
+            const toast = Number(idle.toast);
+            if (!Number.isFinite(toast) || toast >= notificationVersion) notificationsVisible = false;
+            const seen = Number(idle.contest);
             if (!Number.isFinite(seen) || seen >= contestVersion) contestVisible = false;
-            if (!active && !transitionTimer && !contestVisible) web.hideView(view);
+            if (!active && !transitionTimer && !notificationsVisible && !contestVisible) web.hideView(view);
         });
         return true;
     }
@@ -140,7 +143,7 @@ function createUiClient(options: UiClientOptions): HmpUiClient & {
         if (!ready) { notifications.push(notification); return; }
         notificationsVisible = true;
         web.showView(view);
-        web.emit(view, "notify", notification);
+        web.emit(view, "notify", { ...notification, version: ++notificationVersion });
     }
 
     function label(key: string): string {
@@ -260,8 +263,10 @@ function createUiClient(options: UiClientOptions): HmpUiClient & {
         cancelTransition();
         active = queue.shift() || null;
         if (!active) return;
-        web.showView(view);
         const shouldFocus = active.type !== "progress" || (active.payload as HmpUiProgress).canCancel === true;
+        // A progress the player cannot cancel leaves them their controls, even when it follows a dialog that had them.
+        if (!shouldFocus) releaseFocus();
+        web.showView(view);
         if (shouldFocus && !focused) {
             controlLease = options.input?.controls.acquire({ resource: "hmp-ui", id: "dialog" }) || null;
             web.focusView(view);

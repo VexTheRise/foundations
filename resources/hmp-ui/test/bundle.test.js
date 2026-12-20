@@ -102,7 +102,10 @@ assert.match(page, /addEventListener\("contest"/);
 // The strip sits under the dialog overlay, and the page's idle names the last strip it saw.
 assert.match(page, /#contest \{[^}]*z-index:5;/);
 assert.match(page, /#overlay \{[^}]*z-index:10;/);
-assert.match(page, /send\("idle",\{contest:contestSeen\}\)/);
+// Both ways the page goes idle (last toast gone, strip closed) name the newest toast and strip it saw.
+assert.strictEqual(page.match(/send\("idle",\{contest:contestSeen,toast:toastSeen\}\)/g)?.length, 2);
+assert.doesNotMatch(page, /send\("idle",\{contest:contestSeen\}\)/);
+assert.match(page, /toastSeen=Math\.max\(toastSeen,Number\(payload\.version\)\)/);
 const inlineScript = page.match(/<script>([\s\S]*)<\/script>/)?.[1];
 assert.ok(inlineScript);
 new Function(inlineScript);

@@ -312,6 +312,58 @@ test("client bridges chained server menus without dropping the backdrop or focus
     assert.strictEqual(pageEvents.filter((event) => event.name === "clear").length, 1);
 });
 
+test("client gives the controls back for an uncancellable progress chained after a menu", () => {
+    const handlers = new Map<string, (payload?: unknown) => unknown>();
+    const pageEvents: Array<{ name: string; payload: unknown }> = [];
+    const timers = new Map<number, () => void>();
+    let nextTimer = 0;
+    const view = { shown: false, focused: false };
+    let held = 0;
+    let leases = 0;
+    const setTimer = ((callback: () => void) => { timers.set(++nextTimer, callback); return nextTimer as unknown as ReturnType<typeof setTimeout>; }) as typeof setTimeout;
+    const clearTimer = ((timer: ReturnType<typeof setTimeout>) => { timers.delete(timer as unknown as number); }) as typeof clearTimeout;
+    // As the host's Web builtin: hiding a view also blurs it.
+    const web = {
+        createView: () => 6,
+        destroyView: () => true,
+        showView: () => { view.shown = true; return true; },
+        hideView: () => { view.shown = false; view.focused = false; return true; },
+        focusView: () => { view.focused = true; return true; },
+        emit: (_view: number, name: string, payload?: unknown) => { pageEvents.push({ name, payload }); return true; },
+        on: (_view: number, name: string, listener: (payload?: unknown) => unknown) => handlers.set(name, listener),
+    };
+    const ui = createUiClient({
+        web,
+        events: { emitServer: () => true },
+        input: { controls: { acquire() { leases++; held++; return { release() { held--; return true; } }; } } },
+        transitionGraceMs: 160,
+        setTimer,
+        clearTimer,
+    });
+    const menu = (id: string) => ({ id, type: "context", payload: { title: "Cauldron", options: [{ id: "brew", title: "Brew" }] } });
+
+    // hmp-interact: a pick from a menu, answered by a progress one round trip later, inside the handoff window.
+    ui.receiveRequest(menu("remote:menu"));
+    handlers.get("ready")?.();
+    assert.deepStrictEqual([view.focused, held], [true, 1]);
+    handlers.get("response")?.({ id: "remote:menu", result: "brew" });
+    ui.receiveRequest({ id: "remote:brew", type: "progress", payload: { label: "Brewing", duration: 15000 } });
+    assert.strictEqual((pageEvents.at(-1)?.payload as { id: string }).id, "remote:brew");
+    assert.deepStrictEqual({ shown: view.shown, focused: view.focused, held }, { shown: true, focused: false, held: 0 });
+    assert.strictEqual(timers.size, 0);
+    handlers.get("response")?.({ id: "remote:brew", result: true });
+    assert.deepStrictEqual({ shown: view.shown, focused: view.focused, held }, { shown: false, focused: false, held: 0 });
+
+    // A progress the player may cancel still takes over the menu's focus without a gap.
+    ui.receiveRequest(menu("remote:menu-2"));
+    handlers.get("response")?.({ id: "remote:menu-2", result: "brew" });
+    ui.receiveRequest({ id: "remote:cancellable", type: "progress", payload: { label: "Brewing", duration: 15000, canCancel: true } });
+    assert.deepStrictEqual({ shown: view.shown, focused: view.focused, held, leases }, { shown: true, focused: true, held: 1, leases: 2 });
+    handlers.get("response")?.({ id: "remote:cancellable", result: false });
+    [...timers.values()][0]();
+    assert.deepStrictEqual({ shown: view.shown, focused: view.focused, held }, { shown: false, focused: false, held: 0 });
+});
+
 test("client validates local live edits and forwards remote ones untouched", async () => {
     const handlers = new Map<string, (payload?: unknown) => unknown>();
     const pageEvents: Array<{ name: string; payload: unknown }> = [];
@@ -372,6 +424,34 @@ test("client notifications remain unfocused and hide after the page reports idle
     assert.strictEqual(focused, 0);
     handlers.get("idle")?.();
     assert.strictEqual(hidden, 1);
+});
+
+test("client keeps a toast on screen when the page's idle for the previous one arrives after it", () => {
+    const handlers = new Map<string, (payload?: unknown) => unknown>();
+    const page: Array<{ name: string; payload: unknown }> = [];
+    let shown = false;
+    let hidden = 0;
+    const web = {
+        createView: () => 3, destroyView: () => true,
+        showView: () => { shown = true; return true; }, hideView: () => { shown = false; hidden++; return true; }, focusView: () => true,
+        emit: (_view: number, name: string, payload?: unknown) => { page.push({ name, payload }); return true; },
+        on: (_view: number, name: string, listener: (payload?: unknown) => unknown) => handlers.set(name, listener),
+    };
+    const ui = createUiClient({ web, events: { emitServer: () => true } });
+    ui.notify("First");
+    handlers.get("ready")?.();
+    assert.strictEqual((page.at(-1)?.payload as { version?: number }).version, 1);
+    // The page's last toast left and its idle is on the way when the next toast is sent.
+    ui.notify("Second");
+    assert.strictEqual((page.at(-1)?.payload as { version?: number }).version, 2);
+    handlers.get("idle")?.(JSON.stringify({ contest: 0, toast: 1 }));
+    assert.deepStrictEqual({ shown, hidden, visible: ui.status().notificationsVisible }, { shown: true, hidden: 0, visible: true });
+    handlers.get("idle")?.(JSON.stringify({ contest: 0, toast: 2 }));
+    assert.deepStrictEqual({ shown, hidden, visible: ui.status().notificationsVisible }, { shown: false, hidden: 1, visible: false });
+    // A replaced page that names no toast is taken at its word, as before.
+    ui.notify("Third");
+    handlers.get("idle")?.();
+    assert.deepStrictEqual({ shown, hidden }, { shown: false, hidden: 2 });
 });
 
 test("contest strips are normalized, server-sent and closed with null", () => {
