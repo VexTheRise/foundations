@@ -104,8 +104,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
         catch (_) { return null; }
     }
 
-    function matchesContext(player: P, definition: HmpInteractionDefinition<P>): boolean {
-        const location = locationContext(player);
+    function matchesContext(definition: HmpInteractionDefinition<P>, location: ReturnType<typeof locationContext>): boolean {
         if (location === null) return false;
         if (!definition.areaId && !definition.regionId) return true;
         if (!location) return false;
@@ -157,6 +156,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
     function snapshot(player: P) {
         const virtualWorld = Number(player.virtualWorld || 0);
         const outlines = outlined.has(player.id);
+        const location = locationContext(player);
         return {
             revision,
             ...(outlines ? { outlines } : {}),
@@ -164,7 +164,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
             ...(messages.standUp === DEFAULT_MESSAGES.standUp ? {} : { standUp: messages.standUp }),
             interactions: [...interactions.values()]
                 .filter((definition) => definition.virtualWorld === undefined || definition.virtualWorld === virtualWorld)
-                .filter((definition) => followable(definition) && canRide(player, definition) && matchesContext(player, definition))
+                .filter((definition) => followable(definition) && canRide(player, definition) && matchesContext(definition, location))
                 .filter((definition) => !(definition.entity?.kind === "player" && definition.entity.id === Number(player.id)))
                 .map((definition) => outlines ? { ...publicZone(definition), radius: definition.radius } : publicZone(definition)),
         };
@@ -185,8 +185,26 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
         return next;
     }
 
+    // Registration is synchronous. Send only the final static registry from a burst of changes.
+    // Seats and moving prompts need the snapshot before their seat and proximity messages.
+    let pendingBroadcast: ReturnType<typeof setImmediate> | undefined;
     function broadcast(): void {
-        for (const player of dependencies.players()) emit(player, "hmp-interact:snapshot", snapshot(player));
+        if (pendingBroadcast) clearImmediate(pendingBroadcast);
+        pendingBroadcast = undefined;
+        if (stopped) return;
+        for (const player of dependencies.players()) {
+            try { emit(player, "hmp-interact:snapshot", snapshot(player)); }
+            catch (error) { logger.warn("[hmp-interact] could not build snapshot", error); }
+        }
+    }
+
+    function registryChanged(definition: HmpInteractionDefinition<P>, previous?: HmpInteractionDefinition<P>): void {
+        if (definition.seat || definition.entity || previous?.seat || previous?.entity) return broadcast();
+        if (!pendingBroadcast) pendingBroadcast = setImmediate(() => {
+            pendingBroadcast = undefined;
+            try { broadcast(); }
+            catch (error) { logger.error("[hmp-interact] registry broadcast failed", error); }
+        });
     }
 
     function owns(definition: HmpInteractionDefinition<P> | undefined): boolean {
@@ -268,7 +286,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
         interactions.set(definition.id, definition);
         revision++;
         scheduleEntities();
-        broadcast();
+        registryChanged(definition, existing);
         let registered = true;
         return () => {
             if (!registered || interactions.get(definition.id) !== definition) return false;
@@ -290,7 +308,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
         scheduleEntities();
         for (const key of [...cooldowns.keys()]) if (key.includes(`:${id}:`)) cooldowns.delete(key);
         revision++;
-        broadcast();
+        registryChanged(definition);
         return true;
     }
 
@@ -332,7 +350,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
     function inRange(player: P, definition: HmpInteractionDefinition<P>): number | null {
         if (!player.position || ![player.position.x, player.position.y, player.position.z].every((value) => Number.isFinite(Number(value)))) return null;
         if (definition.virtualWorld !== undefined && Number(player.virtualWorld || 0) !== definition.virtualWorld) return null;
-        if (!canRide(player, definition) || !matchesContext(player, definition)) return null;
+        if (!canRide(player, definition) || !matchesContext(definition, locationContext(player))) return null;
         // A moving interaction is measured from where its entity is on the server now, never from the client.
         const anchor = anchorOf(player, definition);
         if (!anchor) return null;
@@ -622,7 +640,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
             const virtualWorld = Number(player.virtualWorld || 0);
             for (const definition of followed) {
                 if (definition.virtualWorld !== undefined && definition.virtualWorld !== virtualWorld) continue;
-                if (!player.position || !canRide(player, definition) || !matchesContext(player, definition)) continue;
+                if (!player.position || !canRide(player, definition) || !matchesContext(definition, locationContext(player))) continue;
                 const anchor = anchorOf(player, definition);
                 if (!anchor) continue;
                 const measured = distance(player.position, anchor);
@@ -669,6 +687,8 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
     function stop(): number {
         if (stopped) return 0;
         stopped = true;
+        if (pendingBroadcast) clearImmediate(pendingBroadcast);
+        pendingBroadcast = undefined;
         scheduleEntities();
         const count = interactions.size;
         for (const definition of interactions.values()) {

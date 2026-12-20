@@ -40,7 +40,9 @@ unregister();
 ```
 
 Registration IDs are globally unique. Re-registering an ID from the same resource replaces it;
-another resource cannot take ownership of it.
+another resource cannot take ownership of it. Server changes take effect immediately. Static zone
+changes in the same event-loop turn share a final snapshot. Seat and moving interaction changes
+send immediately, as does an explicit `sync(player)`.
 
 ## Menus, items and progress
 
