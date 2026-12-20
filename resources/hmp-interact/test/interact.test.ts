@@ -28,6 +28,7 @@ function setup(host: "1.10" | "1.11" = "1.11") {
         messages: [],
         emit(event, payload) { this.messages.push({ event, payload }); },
     });
+    let characterId = 12;
     const first = player(7);
     const second = player(8);
     const groups = new Set(["student"]);
@@ -46,7 +47,7 @@ function setup(host: "1.10" | "1.11" = "1.11") {
     let failedCreates = 0;
     const service = createInteractService<TestPlayer>({
         core: {
-            characters: { active: () => ({ id: 12, name: "Poppy" }) },
+            characters: { active: () => ({ id: characterId, name: "Poppy" }) },
             groups: { has: async (_candidate: TestPlayer | number, key: string) => groups.has(key) },
         } as never,
         inventory: {
@@ -92,9 +93,33 @@ function setup(host: "1.10" | "1.11" = "1.11") {
         choose(value: string | null) { menuChoice = value; },
         completeProgress(value: boolean) { progressResult = value; },
         advance(milliseconds: number) { clock += milliseconds; },
+        switchCharacter() { characterId++; },
         failNextWorldCreate() { failedCreates = 1; },
     };
 }
+
+test("discards a late permission result after disconnect, movement or character switch", async () => {
+    for (const change of ["disconnect", "move", "switch"]) {
+        const state = setup();
+        let calls = 0;
+        let used = false;
+        let finish!: (ok: boolean) => void;
+        state.service.register({
+            id: "counter", label: "Trade", resource: "test", position: { x: 0, y: 0, z: 0 },
+            requirements: { allow: async () => ++calls === 1 || new Promise<boolean>((resolve) => { finish = resolve; }) },
+            handler() { used = true; },
+        });
+        const pending = state.service.trigger(state.first, "counter");
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        if (change === "disconnect") state.service.disconnect(state.first);
+        if (change === "move") state.first.position.x = 2000;
+        if (change === "switch") state.switchCharacter();
+        finish(true);
+        assert.equal(await pending, false, change);
+        assert.equal(used, false);
+        assert.equal(state.service.status().activePlayers, 0);
+    }
+});
 
 test("normalizes bounded interaction definitions and rejects ambiguous options", () => {
     const normalized = normalizeInteraction({

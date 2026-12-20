@@ -12,6 +12,11 @@ import type { InteractCharacter, InteractCharacters, InteractDependencies, Inter
 const { clean, normalizeInteraction, publicZone } = normalizeModule;
 const { DEFAULT_MESSAGES, fillMessage, normalizeMessages } = messagesModule;
 
+interface InteractionFlow {
+    handlerSince: number | null;
+    characterId: number | undefined;
+}
+
 interface GateResult {
     ok: boolean;
     reason: string;
@@ -62,7 +67,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
     const startedAt = now();
     const entityPrompts = dependencies.entityPrompts !== false && Boolean(dependencies.entities);
     const interactions = new Map<string, HmpInteractionDefinition<P>>();
-    const activePlayers = new Map<number, { handlerSince: number | null }>();
+    const activePlayers = new Map<number, InteractionFlow>();
     const lockedInteractions = new Set<string>();
     const cooldowns = new Map<string, number>();
     const lastTriggers = new Map<number, number>();
@@ -489,17 +494,27 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
         return false;
     }
 
-    async function execute(player: P, definition: HmpInteractionDefinition<P>, option: HmpInteractionOption<P> | null, flow: { handlerSince: number | null }): Promise<boolean> {
+    // A gate may finish after a disconnect, character change or replacement of the zone.
+    function currentFlow(player: P, definition: HmpInteractionDefinition<P>, flow: InteractionFlow): boolean {
+        return !stopped && activePlayers.get(Number(player.id)) === flow && interactions.get(definition.id) === definition
+            && core.characters.active(player)?.id === flow.characterId;
+    }
+
+    async function execute(player: P, definition: HmpInteractionDefinition<P>, option: HmpInteractionOption<P> | null, flow: InteractionFlow): Promise<boolean> {
         const owner = playerId(player);
-        if (stopped || interactions.get(definition.id) !== definition) return false;
+        if (!currentFlow(player, definition, flow)) return false;
         const measured = inRange(player, definition);
         if (measured === null) return false;
         const context = contextFor(player, definition, option);
         context.distance = measured;
         const topGate = await gate(definition.requirements, context);
+        if (!currentFlow(player, definition, flow)) return false;
         if (!topGate.ok) { ui.notify(player, { description: topGate.reason, tone: "warning" }); return false; }
-        const optionGate = await gate(option?.requirements, context);
-        if (!optionGate.ok) { ui.notify(player, { description: optionGate.reason, tone: "warning" }); return false; }
+        if (option?.requirements) {
+            const optionGate = await gate(option.requirements, context);
+            if (!currentFlow(player, definition, flow)) return false;
+            if (!optionGate.ok) { ui.notify(player, { description: optionGate.reason, tone: "warning" }); return false; }
+        }
         const key = cooldownKey(owner, definition, option);
         const remaining = (cooldowns.get(key) || 0) - now();
         if (remaining > 0) {
@@ -521,13 +536,14 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
                     canCancel: progress.canCancel,
                     cancelLabel: progress.cancelLabel,
                 });
-                if (!completed || stopped || interactions.get(definition.id) !== definition || inRange(player, definition) === null) return false;
+                if (!completed || !currentFlow(player, definition, flow) || inRange(player, definition) === null) return false;
                 const repeatedTopGate = await gate(definition.requirements, contextFor(player, definition, option));
+                if (!currentFlow(player, definition, flow)) return false;
                 const repeatedOptionGate = await gate(option?.requirements, contextFor(player, definition, option));
-                if (!repeatedTopGate.ok || !repeatedOptionGate.ok) return false;
+                if (!repeatedTopGate.ok || !repeatedOptionGate.ok || !currentFlow(player, definition, flow)) return false;
             }
             const handler = option?.handler || definition.handler;
-            if ((!handler && !definition.seat) || stopped || interactions.get(definition.id) !== definition) return false;
+            if ((!handler && !definition.seat) || inRange(player, definition) === null) return false;
             flow.handlerSince = now();
             if (handler) await handler(contextFor(player, definition, option));
             if (definition.seat && !sit(player, definition)) return false;
@@ -559,14 +575,16 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
             ui.notify(player, { description: messages.unavailable, tone: "warning" });
             return false;
         }
-        const flow = { handlerSince: null as number | null };
+        const initial = contextFor(player, definition, null);
+        const flow: InteractionFlow = { handlerSince: null, characterId: initial.character?.id };
         activePlayers.set(owner, flow);
         try {
-            const initial = contextFor(player, definition, null);
             const initialGate = await gate(definition.requirements, initial);
+            if (!currentFlow(player, definition, flow)) return false;
             if (!initialGate.ok) { ui.notify(player, { description: initialGate.reason, tone: "warning" }); return false; }
             if (!definition.options?.length) return await execute(player, definition, null, flow);
             const evaluated = await Promise.all(definition.options.map(async (option) => ({ option, gate: await gate(option.requirements, contextFor(player, definition, option)) })));
+            if (!currentFlow(player, definition, flow)) return false;
             const selectedId = await ui.context(player, {
                 title: definition.label,
                 description: definition.description,
