@@ -69,7 +69,6 @@ export interface ProgressionRepository {
     reward(reference: string, tx?: HmpMySQLTransaction, lock?: boolean): Promise<HmpProgressionRewardTransaction | null>;
     beginReward(draft: RewardDraft): Promise<{ created: boolean; transaction: HmpProgressionRewardTransaction }>;
     applyReward(reference: string, maximumExperience: number): Promise<{ applied: boolean; transaction: HmpProgressionRewardTransaction }>;
-    failReward(reference: string, error: string): Promise<HmpProgressionRewardTransaction>;
     rewardHistory(characterId: number, limit: number): Promise<HmpProgressionRewardTransaction[]>;
     pendingRewards(limit: number): Promise<HmpProgressionRewardTransaction[]>;
     acknowledge(characterId: number, revision: number, level: number, talentPoints: number): Promise<HmpProgressionProfile>;

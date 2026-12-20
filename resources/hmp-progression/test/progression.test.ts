@@ -1,4 +1,5 @@
 import assert = require("node:assert/strict");
+import repositoryModule = require("../server/repository");
 import serviceModule = require("../server/service");
 import type { HmpManagedTalent, HmpProgressionProfile, HmpProgressionRewardTransaction } from "../types";
 import type { Player, ProgressionRepository, RewardDraft, TalentMutation } from "../server/internal";
@@ -34,12 +35,15 @@ const repository: ProgressionRepository = {
         if (transaction.status === "completed") return { applied: false, transaction };
         const profile = getProfile(transaction.characterId);
         const next = transaction.operation === "set" ? transaction.amount : profile.experiencePoints + transaction.amount;
-        if (next < 0 || next > maximum) throw new Error("experience out of range");
+        if (next < 0 || next > maximum) {
+            transaction.status = "failed";
+            transaction.error = "experience out of range";
+            return { applied: false, transaction };
+        }
         transaction.balanceBefore = profile.experiencePoints; transaction.balanceAfter = next; transaction.status = "completed"; transaction.completedAt = "now";
         profile.experiencePoints = next; profile.revision++;
         return { applied: true, transaction };
     },
-    failReward: async (reference, error) => { const transaction = rewards.get(reference)!; transaction.status = "failed"; transaction.error = error; return transaction; },
     rewardHistory: async (id) => [...rewards.values()].filter((entry) => entry.characterId === id),
     pendingRewards: async () => [...rewards.values()].filter((entry) => entry.status === "pending"),
     acknowledge: async (id, revision, level, talentPoints) => { const profile = getProfile(id); if (profile.revision === revision) { profile.level = level; profile.talentPoints = talentPoints; profile.appliedRevision = revision; } return { ...profile }; },
@@ -86,8 +90,53 @@ const service = createProgressionService({
 });
 
 async function run(): Promise<void> {
+    // A profile writer must take the exclusive lock before reading the balance.
+    const statements: string[] = [];
+    const tx = {
+        update: async (sql: string) => { statements.push(sql); return 0; },
+        single: async (sql: string) => {
+            statements.push(sql);
+            return { character_id: 42, experience_points: 10, native_level: 1, talent_points: 2, revision: 1, applied_revision: 0 };
+        },
+    };
+    const storage = repositoryModule.createRepository({
+        ...tx, transaction: (work: (client: typeof tx) => Promise<unknown>) => work(tx),
+    } as never);
+    await storage.setTalentPoints(42, 2);
+    assert.match(statements[0], /ON DUPLICATE KEY UPDATE character_id = character_id/);
+    assert.match(statements[1], /FOR UPDATE/);
+    statements.length = 0;
+    await storage.profile(42);
+    assert.match(statements[0], /INSERT IGNORE/);
+    assert.doesNotMatch(statements[1], /FOR UPDATE/);
+
     await service.start();
     const options = { reference: "quest:first", resource: "hmp-activities", reason: "quest reward" };
+    const apply = repository.applyReward;
+    const retry = { ...options, reference: "quest:retry" };
+    repository.applyReward = async () => { throw new Error("connection lost"); };
+    await assert.rejects(service.progression.add(77, 25, retry), /connection lost/);
+    assert.equal((await service.progression.transaction(retry.reference))?.status, "pending");
+    assert.equal(service.status().pendingTransactions, 1);
+    await assert.rejects(service.progression.add(77, 26, retry), /different operation/);
+    repository.applyReward = apply;
+    assert.equal((await service.progression.recover(retry.reference)).balanceAfter, 25);
+    await service.progression.add(77, 25, retry);
+    assert.equal(getProfile(77).experiencePoints, 25);
+
+    const uncertain = { ...options, reference: "quest:commit" };
+    repository.applyReward = async (...args) => { await apply(...args); throw new Error("commit response lost"); };
+    await assert.rejects(service.progression.add(77, 5, uncertain), /commit response lost/);
+    repository.applyReward = apply;
+    assert.equal((await service.progression.recover(uncertain.reference)).balanceAfter, 30);
+    assert.equal(getProfile(77).revision, 2);
+
+    const invalid = { ...options, reference: "quest:invalid" };
+    await assert.rejects(service.progression.add(77, -31, invalid), /out of range/);
+    assert.equal((await service.progression.transaction(invalid.reference))?.status, "failed");
+    await assert.rejects(service.progression.recover(invalid.reference), /out of range/);
+    assert.equal(getProfile(77).revision, 2);
+
     const first = await service.progression.add(player, 100, options);
     assert.equal(first.balanceAfter, 100);
     assert.equal((await service.progression.add(player, 100, options)).id, first.id, "same reference replays safely");

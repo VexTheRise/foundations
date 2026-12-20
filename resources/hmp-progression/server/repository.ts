@@ -65,11 +65,12 @@ function mapTalent(row: TalentRow): HmpManagedTalent {
 function createRepository(database: Database): ProgressionRepository {
     if (!database || typeof database.transaction !== "function") throw new TypeError("database API is required");
 
-    async function ensureProfile(tx: HmpMySQLTransaction, characterId: number): Promise<void> {
-        await tx.update("INSERT IGNORE INTO hmp_progression_profiles (character_id) VALUES (?)", [characterId]);
-    }
     async function profile(characterId: number, tx: HmpMySQLTransaction = database, lock = false): Promise<HmpProgressionProfile> {
-        await ensureProfile(tx, characterId);
+        // INSERT IGNORE on an existing row takes a shared lock. Two writers upgrading it
+        // at FOR UPDATE can deadlock. Take the exclusive lock from the start for writes.
+        await tx.update(lock
+            ? "INSERT INTO hmp_progression_profiles (character_id) VALUES (?) ON DUPLICATE KEY UPDATE character_id = character_id"
+            : "INSERT IGNORE INTO hmp_progression_profiles (character_id) VALUES (?)", [characterId]);
         const row = await tx.single<ProfileRow>(`SELECT * FROM hmp_progression_profiles WHERE character_id = ?${lock ? " FOR UPDATE" : ""}`, [characterId]);
         if (!row) throw new Error(`progression profile for character ${characterId} could not be initialized`);
         return mapProfile(row);
@@ -97,17 +98,16 @@ function createRepository(database: Database): ProgressionRepository {
             if (transaction.status === "failed") throw new Error(`progression reward '${referenceId}' failed: ${transaction.error}`);
             const current = await profile(transaction.characterId, tx, true);
             const next = transaction.operation === "set" ? transaction.amount : current.experiencePoints + transaction.amount;
-            if (!Number.isSafeInteger(next) || next < 0 || next > maximumExperience) throw new Error(`experience balance must remain between 0 and ${maximumExperience}`);
+            if (!Number.isSafeInteger(next) || next < 0 || next > maximumExperience) {
+                // Only a definitive refusal consumes the reference. Record it while both rows are locked.
+                const error = `experience balance must remain between 0 and ${maximumExperience}`;
+                await tx.update("UPDATE hmp_progression_rewards SET status = 'failed', error_text = ?, completed_at = CURRENT_TIMESTAMP WHERE reference_id = ? AND status = 'pending'", [error, referenceId]);
+                return { applied: false, transaction: (await reward(referenceId, tx, true))! };
+            }
             await tx.update("UPDATE hmp_progression_profiles SET experience_points = ?, revision = revision + 1 WHERE character_id = ?", [next, transaction.characterId]);
             await tx.update("UPDATE hmp_progression_rewards SET status = 'completed', balance_before = ?, balance_after = ?, completed_at = CURRENT_TIMESTAMP WHERE reference_id = ?", [current.experiencePoints, next, referenceId]);
             return { applied: true, transaction: (await reward(referenceId, tx, true))! };
         });
-    }
-    async function failReward(referenceId: string, error: string): Promise<HmpProgressionRewardTransaction> {
-        await database.update("UPDATE hmp_progression_rewards SET status = 'failed', error_text = ?, completed_at = CURRENT_TIMESTAMP WHERE reference_id = ? AND status = 'pending'", [String(error || "unknown error").slice(0, 191), referenceId]);
-        const transaction = await reward(referenceId);
-        if (!transaction) throw new Error(`progression reward '${referenceId}' was not found`);
-        return transaction;
     }
     async function rewardHistory(characterId: number, limit: number): Promise<HmpProgressionRewardTransaction[]> {
         return (await database.query<RewardRow[]>(`SELECT * FROM hmp_progression_rewards WHERE character_id = ? ORDER BY id DESC LIMIT ${limit}`, [characterId])).map(mapReward);
@@ -251,7 +251,7 @@ function createRepository(database: Database): ProgressionRepository {
 
     return Object.freeze({
         migrate: (migrations: HmpMySQLMigration[]) => database.migrate("hmp-progression", migrations),
-        profile, reward, beginReward, applyReward, failReward, rewardHistory, pendingRewards, acknowledge,
+        profile, reward, beginReward, applyReward, rewardHistory, pendingRewards, acknowledge,
         talents, talent, mutateTalent, purchaseTalent, resetTalents, setTalentPoints,
         flooFlames, lightFlooFlames, dimFlooFlames, fieldGuide, saveFieldGuide,
         saveRows, writeSaveRow, beacons, completeBeacon,

@@ -126,21 +126,28 @@ function createProgressionService(dependencies: ProgressionDependencies): Progre
         }
     }
 
+    async function settle(existing: HmpProgressionRewardTransaction) {
+        // A transaction error may even mean a lost commit response. Never overwrite the durable outcome.
+        let result = { applied: false, transaction: existing };
+        if (existing.status === "pending") {
+            try { result = await repository.applyReward(existing.reference, config.maximumExperience); }
+            catch (error) {
+                try { pendingTransactions = (await repository.pendingRewards(200)).length; }
+                catch { /* Preserve the original transaction error while the database is unavailable. */ }
+                throw error;
+            }
+        }
+        pendingTransactions = (await repository.pendingRewards(200)).length;
+        if (result.transaction.status === "failed") throw new Error(`Progression reward '${existing.reference}' failed: ${result.transaction.error}`);
+        return result;
+    }
+
     async function mutate(target: Player | number, operation: "add" | "set", amount: number, options: HmpProgressionMutationOptions<Player>): Promise<HmpProgressionRewardTransaction> {
         await start();
         const expected = draft(target, operation, amount, options);
         const begun = await repository.beginReward(expected);
         assertReplay(begun.transaction, expected);
-        if (begun.transaction.status === "failed") throw new Error(`Progression reward '${expected.reference}' failed: ${begun.transaction.error}`);
-        let applied = false;
-        let transaction: HmpProgressionRewardTransaction = begun.transaction;
-        try { if (begun.transaction.status !== "completed") ({ applied, transaction } = await repository.applyReward(expected.reference, config.maximumExperience)); }
-        catch (error) {
-            if (begun.transaction.status === "pending") await repository.failReward(expected.reference, messageOf(error));
-            pendingTransactions = (await repository.pendingRewards(200)).length;
-            throw error;
-        }
-        pendingTransactions = (await repository.pendingRewards(200)).length;
+        const { applied, transaction } = await settle(begun.transaction);
         const synced = onlinePlayer(expected.characterId);
         const profile = synced ? await sync(synced) : await repository.profile(expected.characterId);
         const player = synced && onlinePlayer(expected.characterId);
@@ -275,9 +282,7 @@ function createProgressionService(dependencies: ProgressionDependencies): Progre
         const id = reference(rawReference);
         const existing = await repository.reward(id);
         if (!existing) throw new Error(`Progression reward '${id}' does not exist`);
-        if (existing.status === "failed") throw new Error(`Progression reward '${id}' failed: ${existing.error}`);
-        const { applied, transaction } = existing.status === "completed" ? { applied: false, transaction: existing } : await repository.applyReward(id, config.maximumExperience);
-        pendingTransactions = (await repository.pendingRewards(200)).length;
+        const { applied, transaction } = await settle(existing);
         const synced = onlinePlayer(transaction.characterId);
         const profile = synced ? await sync(synced) : await repository.profile(transaction.characterId);
         const player = synced && onlinePlayer(transaction.characterId);

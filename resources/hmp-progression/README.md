@@ -27,7 +27,7 @@ from the same kills are unaffected. Award durable kill experience from a server 
 - `progression.set(target, points, options)` — atomically set absolute XP.
 - `progression.setLevel(onlinePlayer, level, options)` — resolve that save's native level boundary and
   set XP to it.
-- `progression.transaction(reference)`, `history`, `pending`, and `recover` — inspect/recover rewards.
+- `progression.transaction(reference)`, `history`, `pending`, and `recover` — inspect/recover rewards. After a database error, check the original reference. A pending reward can be recovered or retried with that same reference. A committed reward replays without another adjustment. An out-of-range balance is a terminal failure.
 - `progression.sync(player)` — resend the complete native snapshot.
 - `talents.list(target, includeRevoked?)` — list Foundations-managed talent state.
 - `talents.grant`, `purchase`, `revoke`, and `reset` — manage durable talent entitlements.
