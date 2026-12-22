@@ -364,6 +364,12 @@ async function run(): Promise<void> {
         release(null);
         await first;
 
+        // An answer hmp-ui refuses closes the menu with a notice, and the next open works.
+        ui.context = async () => { throw new Error("context option was not offered"); };
+        notes.length = 0;
+        await menu.open(kim);
+        assert.deepStrictEqual(notes.map((note) => [note.tone, note.description]), [["error", "context option was not offered"]]);
+
         // An empty bag still shows a menu, with a placeholder.
         ui.context = async (_player, menuShown) => { shown.push(menuShown); return null; };
         await service.bag.take(kim, "m2");

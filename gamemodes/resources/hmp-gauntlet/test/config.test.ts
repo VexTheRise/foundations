@@ -1,5 +1,5 @@
 import assert = require("node:assert");
-import { DEFAULT_CONFIG, normalizeConfig } from "../server/config";
+import { DEFAULT_CONFIG, normalizeConfig, presetOf } from "../server/config";
 
 const defaults = normalizeConfig(undefined);
 assert.deepStrictEqual(defaults.presets, DEFAULT_CONFIG.presets);
@@ -16,6 +16,10 @@ assert.deepStrictEqual(presets.presets.insane, { ...DEFAULT_CONFIG.presets.norma
 assert.ok(!("junk" in presets.presets));
 assert.strictEqual(presets.defaultPreset, "insane");
 assert.strictEqual(normalizeConfig({ defaultPreset: "missing" }).defaultPreset, "normal");
+
+// A preset is one the config names, not any word an object answers to.
+assert.strictEqual(presetOf(presets, "insane"), presets.presets.insane);
+for (const name of ["constructor", "toString", "__proto__", "missing", 7, undefined]) assert.strictEqual(presetOf(presets, name), undefined);
 
 const lists = normalizeConfig({
     bosses: [{ id: " Ranrak ", baseHp: -5 }, { id: "" }, { baseHp: 100 }, "Troll"],

@@ -158,9 +158,7 @@ router.register(config.command, {
 });
 
 const editorGuard = async ({ player }: { player: HmpEmotePlayer }) => {
-    const groups = config.editorGroups;
-    return (await Promise.all(groups.map((group) => core.groups.has(player, group.key, group.minimumGrade || 0)))).some(Boolean)
-        || "You do not have permission to use emote diagnostics.";
+    return await core.groups.staff(player, config.editorGroups) || "You do not have permission to use emote diagnostics.";
 };
 router.register("playability", { usage: "/playability <classPath> [FullBody|PartialBody]", guard: editorGuard }, (context) => {
     context.player.emit("hmp-emotes:play-ability", JSON.stringify({ path: context.args[0] || "", channel: context.args[1] || "FullBody" }));

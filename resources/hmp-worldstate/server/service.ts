@@ -58,7 +58,7 @@ function createWorldStateService<P extends HmpWorldStatePlayer>(dependencies: Wo
             catch (error) { logger?.warn(`world-state subscriber for '${name}' failed: ${error instanceof Error ? error.message : String(error)}`); }
         }
         if (record.options.broadcast === false) return;
-        const payload: ChangePayload = { system: name, key: change.key, value: change.deleted ? null : change.value, by: change.updatedByAccountId };
+        const payload: ChangePayload = { system: name, key: change.key, value: change.deleted ? null : change.value };
         const raw = JSON.stringify(payload);
         for (const player of dependencies.players()) player.emit("hmp-worldstate:change", raw);
     }

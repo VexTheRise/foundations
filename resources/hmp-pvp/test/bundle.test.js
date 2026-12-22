@@ -7,7 +7,7 @@ const player = { id: 1, nickname: "Smoke", emit: (name, payload) => emitted.push
 let nativePolicy = null;
 global.Exports = { register: (name, value) => exportsMap.set(name, value) };
 global.Imports = { get: (name) => name === "hmp-core"
-  ? { groups: { has: async () => true } }
+  ? { groups: { has: async () => true, staff: async () => true } }
   : { logger: { create: () => ({ info() {}, warn() {}, error() {} }) }, config: { load: (_p, o) => o.defaults } } };
 global.PlayerManager = { getAll: () => [player], getById: (id) => id === player.id ? player : null };
 let rules = { who: "none" };

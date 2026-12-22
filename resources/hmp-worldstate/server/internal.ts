@@ -59,7 +59,6 @@ export interface ChangePayload {
     system: string;
     key: string;
     value: string | null;
-    by: number | null;
 }
 
 export type EntryList = HmpWorldStateEntry[];

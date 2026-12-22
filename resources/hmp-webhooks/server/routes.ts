@@ -34,6 +34,8 @@ function nameList(value: unknown): string {
     }).join(", ");
 }
 
+const SPELL_ALERT_INTERVAL_MS = 30_000;
+
 function allowed(config: WebhookRouteConfig, value: unknown, caseInsensitive = false): boolean {
     if (!config.only.length) return true;
     const candidate = String(value ?? "");
@@ -83,12 +85,19 @@ function registerRoutes(options: RouteOptions): void {
         send(routes.activities.destination, message);
     });
 
+    // When each caster's alert for a spell last went out. A cast report is the caster's own word, at their own pace.
+    const alerted = new Map<string, number>();
     if (routes.spells.enabled) events.on("hmp:spells:cast", (raw: unknown) => {
         if (!raw || typeof raw !== "object") return;
         const payload = raw as Record<string, unknown>;
         if (!allowed(routes.spells, payload.name, true)) return;
         const player = payload.player && typeof payload.player === "object" ? payload.player as Record<string, unknown> : null;
         const character = payload.character && typeof payload.character === "object" ? payload.character as Record<string, unknown> : null;
+        const at = Date.parse(String(payload.receivedAt)) || Date.now();
+        const caster = `${player?.id}:${String(payload.name).toLowerCase()}`;
+        if (at - (alerted.get(caster) ?? -SPELL_ALERT_INTERVAL_MS) < SPELL_ALERT_INTERVAL_MS) return;
+        for (const [key, last] of alerted) if (at - last >= SPELL_ALERT_INTERVAL_MS) alerted.delete(key);
+        alerted.set(caster, at);
         const who = text(character?.name ?? player?.nickname, "someone");
         const name = text(payload.name, "Unknown spell");
         send(routes.spells.destination, {

@@ -16,7 +16,7 @@ const database = {
     ready: async () => true, migrate: async () => ({}), update: async () => 1,
     query: async () => [{ lootable_key: "courtyard-chest", character_id: 0, account_id: null, taken_at: Date.now(), respawn_at: Date.now() + 60000 }],
 };
-const core = { accounts: { getByPlayer: () => ({ id: 1 }) }, characters: { active: () => ({ id: 7 }) }, groups: { has: async () => true } };
+const core = { accounts: { getByPlayer: () => ({ id: 1 }) }, characters: { active: () => ({ id: 7 }) }, groups: { has: async () => true, staff: async () => true } };
 const lootables = [
     { key: "courtyard-chest", kind: "chest", position: { x: 1, y: 2, z: 3 }, items: [{ itemId: "AshwinderEggs", count: 2 }], scope: "shared", respawnSeconds: 600 },
     { key: "courtyard-eggs", kind: "foragable", position: { x: 4, y: 5, z: 6 }, items: [{ itemId: "AshwinderEggs", count: 1 }], respawnSeconds: 60 },

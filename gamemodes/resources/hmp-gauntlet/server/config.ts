@@ -101,6 +101,11 @@ function interaction(value: unknown): InteractionConfig {
     };
 }
 
+/** The preset of that name, when the config has one. */
+export function presetOf(config: GauntletConfig, name: unknown): DifficultyPreset | undefined {
+    return typeof name === "string" && Object.hasOwn(config.presets, name) ? config.presets[name] : undefined;
+}
+
 /** Normalize an optional data/hmp-gauntlet.json override without trusting its runtime shape. */
 export function normalizeConfig(value: unknown): GauntletConfig {
     const source = record(value) || {};

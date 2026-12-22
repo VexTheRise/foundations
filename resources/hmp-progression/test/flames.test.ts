@@ -1,5 +1,6 @@
 import assert = require("node:assert/strict");
 import flamesModule = require("../server/flames");
+import repositoryModule = require("../server/repository");
 import type { Player, ProgressionRepository } from "../server/internal";
 
 const { createFlooFlames } = flamesModule;
@@ -130,7 +131,34 @@ async function disabled(): Promise<void> {
     await assert.rejects(service.api.set(42, "FT_HW_CentralTower"), /flooFlames is off/);
 }
 
+async function bounded(): Promise<void> {
+    // A connection reports a bounded number of flames, and a character keeps a bounded number.
+    const { service, active, flames } = harness();
+    const player = makePlayer(1);
+    active.set(player, 42);
+    await service.characterLoaded(player);
+    for (let index = 0; index < 600; index++) await service.unlocked(player, { destinationId: `FT_Report_${index}` });
+    assert.equal(flames(42).size, 512);
+    await service.unlocked(player, { destinationId: "FT_Report_3" });
+    assert.equal(flames(42).size, 512, "a flame already known is still taken");
+
+    const statements: string[] = [];
+    let held = 511;
+    const tx = {
+        update: async (sql: string) => { statements.push(sql); return 1; },
+        single: async (sql: string) => /COUNT/.test(sql) ? { total: held } : { character_id: 42, experience_points: 0, native_level: 1, talent_points: 0, revision: 0, applied_revision: 0 },
+    };
+    const storage = repositoryModule.createRepository({ ...tx, transaction: (work: (client: typeof tx) => Promise<unknown>) => work(tx) } as never);
+    const inserts = () => statements.filter((sql) => /INSERT IGNORE INTO hmp_progression_floo_flames/.test(sql)).length;
+    assert.equal(await storage.lightFlooFlames(42, ["FT_A"], 512), 1);
+    held = 512;
+    assert.equal(await storage.lightFlooFlames(42, ["FT_B"], 512), 0);
+    assert.equal(inserts(), 1, "a full character takes no new flame from a report");
+    assert.equal(await storage.lightFlooFlames(42, ["FT_B"]), 1, "the export is not held to the report's limit");
+}
+
 async function run(): Promise<void> {
+    await bounded();
     await newHost();
     await olderHost();
     await disabled();

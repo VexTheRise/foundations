@@ -122,9 +122,7 @@ async function commonRoomCommand(context: { args: string[]; player: HmpWorldStat
 }
 
 async function isAdmin(player: HmpWorldStatePlayer): Promise<boolean> {
-    if (!config.adminGroups.length) return false;
-    const checks = await Promise.all(config.adminGroups.map((group) => core.groups.has(player, group.key, group.minimumGrade || 0)));
-    return checks.some(Boolean);
+    return core.groups.staff(player, config.adminGroups);
 }
 
 if (config.enableCommands) {

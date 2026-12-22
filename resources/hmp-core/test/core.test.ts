@@ -130,6 +130,7 @@ function setup(overrides: Partial<CoreConfig> = {}, onEmit?: (name: string) => P
             duplicateSessionMinimumGrade: 1,
             kickDuplicateSession: false,
             identityOrder: ["accountId", "steamId", "discordId", "hardwareId", "epicId"],
+            requireVerifiedStaff: true,
             ...overrides,
         },
     });
@@ -892,6 +893,26 @@ test("gives verified trust only for the host's proven account ID", async () => {
     const again = await core.connect(asserted);
     assert.strictEqual(again?.account.id, session?.account.id);
     assert.deepStrictEqual(again?.principal, { provider: "client-steam", subject: "100", trust: "asserted" });
+
+    // Staff rights go with the proven ID: the same account and group, but not for the asserted session.
+    await core.groups.setAccount(session!.account.id, "admin", 2);
+    const rules = [{ key: "helper" }, { key: "Admin", minimumGrade: 2 }];
+    assert.strictEqual(await core.groups.has(asserted, "admin", 2), true);
+    assert.strictEqual(await core.groups.staff(asserted, rules), false);
+    await core.disconnect(asserted);
+    await core.connect(proven);
+    assert.strictEqual(await core.groups.staff(proven, rules), true);
+    assert.strictEqual(await core.groups.staff(proven, [{ key: "admin", minimumGrade: 3 }]), false);
+    assert.strictEqual(await core.groups.staff(proven, []), false);
+});
+
+test("lets an asserted session hold staff rights where the server turns the proof off", async () => {
+    const { core } = setup({ requireVerifiedStaff: false });
+    await core.start();
+    const asserted = player(1, "Poppy", { steamId: "100" });
+    const session = await core.connect(asserted);
+    await core.groups.setAccount(session!.account.id, "admin", 1);
+    assert.strictEqual(await core.groups.staff(asserted, [{ key: "admin", minimumGrade: 1 }]), true);
 });
 
 test("does not hand a player who proves an account ID the account they made before it", async () => {

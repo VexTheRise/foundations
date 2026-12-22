@@ -68,7 +68,7 @@ The configuration can independently route:
 
 - `hmp-gauntlet:complete` results;
 - `hmp:activities:completed`, filtered by activity ID (the example selects `duel:standard`);
-- `hmp:spells:cast`, filtered by spell name.
+- `hmp:spells:cast`, filtered by spell name, one alert per caster and spell in 30 seconds.
 
 Spell casts are explicitly labeled as client-reported advisory events. They are useful as activity
 notifications but are not authoritative moderation or audit evidence. An empty `only` list accepts all

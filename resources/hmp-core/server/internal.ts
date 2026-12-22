@@ -20,6 +20,8 @@ export interface CoreConfig extends Record<string, unknown> {
     duplicateSessionMinimumGrade: number;
     kickDuplicateSession: boolean;
     identityOrder: string[];
+    /** Staff rights need the host's proven account ID. */
+    requireVerifiedStaff: boolean;
     tickets: CoreTicketsConfig;
 }
 

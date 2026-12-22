@@ -129,9 +129,7 @@ function createEmoteService<P extends HmpEmotePlayer>(dependencies: EmoteDepende
     }
 
     async function canEdit(player: P): Promise<boolean> {
-        if (!config.editorGroups.length) return false;
-        const checks = await Promise.all(config.editorGroups.map((group) => core.groups.has(player, group.key, group.minimumGrade || 0)));
-        return checks.some(Boolean);
+        return core.groups.staff(player, config.editorGroups);
     }
 
     async function requireEditor(player: P): Promise<void> {

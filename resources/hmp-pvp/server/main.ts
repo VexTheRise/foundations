@@ -107,14 +107,7 @@ Events.on("resourceStop", (name?: string) => {
 });
 
 async function isAdmin(player: HogwartsMpPlayer): Promise<boolean> {
-    const checks = await Promise.all(
-        configured.adminGroups.map((group) => core.groups.has(
-            player,
-            String(group.key).toLowerCase(),
-            Number(group.minimumGrade) || 0,
-        )),
-    );
-    return checks.some(Boolean);
+    return core.groups.staff(player, configured.adminGroups);
 }
 
 function announce(message: string): void {

@@ -12,7 +12,7 @@ const database = {
 };
 const core = {
     accounts: { getByPlayer: () => ({ id: 1 }) },
-    groups: { has: async () => true },
+    groups: { has: async () => true, staff: async () => true },
     metadata: { getAccount: async () => [], setAccount: async (_id, _key, value) => value },
 };
 global.Exports = { register: (name, value) => serverExports.set(name, value) };

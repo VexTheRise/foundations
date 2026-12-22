@@ -11,7 +11,7 @@ const player = { id: 1, nickname: "Smoke", emit() {}, sendChat: (message) => rep
 const core = {
     sessions: { isReady: () => true },
     characters: { active: () => null },
-    groups: { effective: async () => [], has: async () => true },
+    groups: { effective: async () => [], has: async () => true, staff: async () => true },
     metadata: { getCharacter: async () => [], setCharacter: async (_id, _key, value) => value },
 };
 global.Exports = { register: (name, value) => serverExports.set(name, value) };

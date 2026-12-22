@@ -42,7 +42,7 @@ const resource = createInventoryResource({
     database, repository, registry, inventory, transfers, native, core, events: Events, config, migrations, logger,
     listPlayers: () => PlayerManager.getAll(),
 });
-const startingItems = createStartingItemsGrant(config.startingItems, { inventory, ready: resource.ready, logger });
+const startingItems = createStartingItemsGrant(config.startingItems, { inventory, ready: resource.ready, logger, kitsPerDay: () => core.characters.limit() });
 const actions = Hmp.rateLimit.create<number>({ limit: 6, windowMs: 2000 });
 
 for (const name of ["items", "inventory", "containers", "transfers", "native", "ui", "status"] as const) Exports.register(name, resource[name]);

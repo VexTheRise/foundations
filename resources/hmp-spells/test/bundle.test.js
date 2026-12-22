@@ -23,7 +23,7 @@ const player = { id: 1, nickname: "Smoke", emit(name, payload) { serverReplies.p
 const core = {
     sessions: { isReady: () => true },
     characters: { active: () => activeCharacter },
-    groups: { effective: async () => [], has: async () => true },
+    groups: { effective: async () => [], has: async () => true, staff: async () => true },
     metadata: {
         getCharacter: async (id, key) => metadata.get(`${id}:${key}`),
         setCharacter: async (id, key, value) => { metadata.set(`${id}:${key}`, value); return value; },

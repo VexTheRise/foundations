@@ -50,7 +50,7 @@ const services = {
     "hmp-core": {
         characters: { active: (player) => ({ id: (typeof player === "number" ? player : player.id) * 10, name: `Character ${typeof player === "number" ? player : player.id}` }) },
         metadata: { getCharacter: async () => undefined, setCharacter: async (_id, _key, value) => value },
-        groups: { has: async (player, group) => player.id === 1 && group === "admin" },
+        groups: { staff: async (player, rules) => player.id === 1 && rules[0].key === "admin" },
     },
     "hmp-activities": activities,
     "hmp-worldstate": {

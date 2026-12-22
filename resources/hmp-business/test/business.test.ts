@@ -29,7 +29,7 @@ test("opens the business console from the bare command while keeping fallbacks a
     const player = { id: 77, nickname: "Manager", position: { x: 0, y: 0, z: 0 } } as unknown as Player;
     const opened: Array<string | undefined> = [];
     const service = { businesses: { managed: async () => [{ id: "pippins" }] } } as unknown as BusinessService;
-    const core = { groups: { has: async () => false } } as unknown as Core;
+    const core = { groups: { staff: async () => false } } as unknown as Core;
     const config = { enabled: true, command: "business", adminGroups: [{ key: "admin", minimumGrade: 1 }] } as CommandConfig;
     const logger = { info() {}, warn() {}, error() {} } as Logger;
     registerCommands({ router, service, core, config, logger, open: async (_player, businessId) => { opened.push(businessId); return true; } });
@@ -390,7 +390,7 @@ test("keeps an administrator's unlimited offer unlimited when a manager edits it
     const manager = { ...state.josh, emit: (name: string, payload: string) => { if (name === "hmp-business:error") errors.push(JSON.parse(payload).message); } } as Player;
     const screen = createBusinessScreen({
         service: state.service,
-        core: { characters: { active: () => ({ id: 12 }) }, groups: { has: async () => false } } as never,
+        core: { characters: { active: () => ({ id: 12 }) }, groups: { staff: async () => false } } as never,
         inventory: { items: { list: () => [] } } as never,
         banking: { currencies: { get: () => null, list: () => [] } } as never,
         jobs: { jobs: { get: () => null, list: () => [] }, employment: { employees: async () => [] }, duty: { list: () => [] } } as never,

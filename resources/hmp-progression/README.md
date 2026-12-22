@@ -1,13 +1,14 @@
 # hmp-progression
 
-`hmp-progression` owns character-scoped experience, the last game-confirmed level, talent points,
+`hmp-progression` owns character-scoped experience, the level it gives, talent points,
 Foundations-managed talents, and a replay-safe reward ledger. MySQL is authoritative; the client
 reconciler applies an absolute snapshot through Hogwarts Legacy's native progression and talent APIs.
 
 The resource does not accept unsolicited client XP. A modified client can still alter its local
 single-player simulation, but it cannot award itself durable Foundations XP or invent a managed talent.
-Native level and talent-point reports are accepted only for the exact character, revision, and XP
-snapshot the server issued. Server gameplay should use this resource's profile for gates.
+The level is worked out from the stored XP with the game's own level table, and each level from 5 up
+adds one talent point, once. A native report only confirms that the exact character, revision, and XP
+snapshot the server issued was applied. Server gameplay should use this resource's profile for gates.
 
 ### Known limitation: kill experience does not persist
 
@@ -25,8 +26,8 @@ from the same kills are unaffected. Award durable kill experience from a server 
 - `progression.get(target)` — get or initialize a character profile.
 - `progression.add(target, signedPoints, options)` — atomically adjust XP.
 - `progression.set(target, points, options)` — atomically set absolute XP.
-- `progression.setLevel(onlinePlayer, level, options)` — resolve that save's native level boundary and
-  set XP to it.
+- `progression.setLevel(onlinePlayer, level, options)` — set XP to the start of that level in the game's
+  level table.
 - `progression.transaction(reference)`, `history`, `pending`, and `recover` — inspect/recover rewards. After a database error, check the original reference. A pending reward can be recovered or retried with that same reference. A committed reward replays without another adjustment. An out-of-range balance is a terminal failure.
 - `progression.sync(player)` — resend the complete native snapshot.
 - `talents.list(target, includeRevoked?)` — list Foundations-managed talent state.

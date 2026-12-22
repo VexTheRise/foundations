@@ -7,11 +7,19 @@ interface StartingItemsDeps {
     inventory: InventoryService;
     ready: () => Promise<unknown>;
     logger: Logger;
+    /** How many characters' starting items one account is given in 24 hours. */
+    kitsPerDay: () => number;
+    now?: () => number;
 }
+
+const DAY_MS = 86_400_000;
 
 function createStartingItemsGrant(entries: StartingItemEntry[], deps: StartingItemsDeps) {
     const configured = entries.map((entry) => ({ ...entry }));
     const pending = new Set<number>();
+    const now = deps.now || Date.now;
+    // When each account's characters were last given their starting items.
+    const given = new Map<number, number[]>();
 
     function created(payload: CharacterPayload): boolean {
         const characterId = Number(payload?.character?.id);
@@ -30,6 +38,13 @@ function createStartingItemsGrant(entries: StartingItemEntry[], deps: StartingIt
         // per-item failure is logged and skipped rather than retried on the next login
         // (which would duplicate every item granted before the failing one).
         pending.delete(characterId);
+        const accountId = Number(payload.session.account.id);
+        const recent = (given.get(accountId) || []).filter((at) => now() - at < DAY_MS);
+        if (recent.length >= deps.kitsPerDay()) {
+            deps.logger.warn(`Character #${characterId} starts without starting items: account #${accountId} was given ${recent.length} sets in the last 24 hours`);
+            return false;
+        }
+        given.set(accountId, [...recent, now()]);
         for (const entry of configured) {
             try {
                 await deps.inventory.api.add(player, entry.name, entry.amount, {

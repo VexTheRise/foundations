@@ -24,9 +24,7 @@ function createBusinessScreen(dependencies: ScreenDependencies) {
     const open = new Map<number, string | null>();
 
     async function isAdmin(player: Player): Promise<boolean> {
-        if (!adminGroups.length) return false;
-        const grants = await Promise.all(adminGroups.map((group) => core.groups.has(player, group.key, group.minimumGrade)));
-        return grants.some(Boolean);
+        return core.groups.staff(player, adminGroups);
     }
 
     function actor(player: Player, admin: boolean, reason: unknown): HmpBusinessMutationOptions<Player> {

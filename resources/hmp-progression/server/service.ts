@@ -1,4 +1,5 @@
 import normalizeModule = require("../shared/normalize");
+import levelsModule = require("../shared/levels");
 import type {
     HmpProgressionMutationOptions,
     HmpProgressionRewardTransaction,
@@ -7,6 +8,7 @@ import type {
 import type { Player, ProgressionDependencies, ProgressionService, RewardDraft, TalentMutation } from "./internal";
 
 const { clean, positiveId, nonNegative, signed, limit, reference, talentId, metadata } = normalizeModule;
+const { MAXIMUM_LEVEL, levelStart } = levelsModule;
 const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
 interface NativePending {
@@ -96,6 +98,7 @@ function createProgressionService(dependencies: ProgressionDependencies): Progre
     async function sync(player: Player) {
         await start();
         const character = activeCharacter(player);
+        await repository.payLevels(character.id, config.maximumTalentPoints);
         const profile = await repository.profile(character.id);
         const talents = await repository.talents(character.id, true);
         player.emit!("hmp-progression:sync", JSON.stringify({
@@ -186,12 +189,9 @@ function createProgressionService(dependencies: ProgressionDependencies): Progre
         if (Number(payload.characterId) !== character.id) return;
         const revision = nonNegative(payload.revision, "native revision");
         const points = nonNegative(payload.experiencePoints, "native experience", config.maximumExperience);
-        const level = nonNegative(payload.level, "native level", 40);
-        const talentPoints = nonNegative(payload.talentPoints, "native talent points", config.maximumTalentPoints);
-        if (level < 1) return;
         const current = await repository.profile(character.id);
         if (revision !== current.revision || points !== current.experiencePoints) return;
-        const profile = await repository.acknowledge(character.id, revision, level, talentPoints);
+        const profile = await repository.acknowledge(character.id, revision);
         // Nothing to report if the player disconnected while the database answered.
         const online = onlinePlayer(character.id);
         if (!online || Number(online.id) !== id) return;
@@ -209,12 +209,9 @@ function createProgressionService(dependencies: ProgressionDependencies): Progre
     }
 
     async function setLevel(target: Player, rawLevel: number, options: HmpProgressionMutationOptions<Player>) {
-        const level = nonNegative(rawLevel, "level", 40);
-        if (level < 1) throw new TypeError("level must be between 1 and 40");
-        const result = await requestNative(target, "levelBounds", { level });
-        if (result.ok !== true || !result.bounds || typeof result.bounds !== "object") throw new Error(String(result.detail || `The game could not resolve level ${level}`));
-        const points = nonNegative((result.bounds as Record<string, unknown>).start, "level start", config.maximumExperience);
-        return mutate(target, "set", points, options);
+        const level = nonNegative(rawLevel, "level", MAXIMUM_LEVEL);
+        if (level < 1) throw new TypeError(`level must be between 1 and ${MAXIMUM_LEVEL}`);
+        return mutate(target, "set", levelStart(level), options);
     }
 
     async function grantTalent(target: Player | number, rawTalentId: string, rawLevel: number | undefined, options: HmpTalentMutationOptions<Player>) {

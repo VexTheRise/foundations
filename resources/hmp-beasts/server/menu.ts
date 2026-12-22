@@ -138,9 +138,7 @@ function createBeastMenu<P extends HmpBeastPlayer>(deps: {
             try {
                 let page = 0;
                 for (;;) {
-                    let beasts: HmpStoredBeast[];
-                    try { beasts = await bag.list(player); }
-                    catch (error) { fail(player, error); return; }
+                    const beasts = await bag.list(player);
                     beasts.sort((a, b) => speciesLabel(a.species).localeCompare(speciesLabel(b.species)) || a.caughtAt - b.caughtAt);
                     page = Math.min(page, Math.max(0, Math.ceil(beasts.length / PAGE_SIZE) - 1));
                     const choice = await pickBeast(player, beasts, page);
@@ -150,6 +148,8 @@ function createBeastMenu<P extends HmpBeastPlayer>(deps: {
                     const beast = beasts.find((entry) => `beast:${entry.uid}` === choice);
                     if (beast && !await act(player, beast)) return;
                 }
+            } catch (error) {
+                fail(player, error);
             } finally {
                 open.delete(player.id);
             }

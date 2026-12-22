@@ -59,8 +59,7 @@ Events.on("resourceStop", (name?: string) => {
 });
 
 async function isAdmin(player: Player): Promise<boolean> {
-    if (!config.adminGroups.length) return false;
-    return (await Promise.all(config.adminGroups.map((group) => core.groups.has(player, group.key, group.minimumGrade)))).some(Boolean);
+    return core.groups.staff(player, config.adminGroups);
 }
 
 let commandSequence = 0;

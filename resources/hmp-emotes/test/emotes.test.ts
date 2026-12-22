@@ -31,7 +31,7 @@ async function run(): Promise<void> {
     const player = { id: 7, nickname: "Editor", emit(name: string, payload?: unknown) { emitted.push({ name, payload }); }, sendChat() {} };
     const core = {
         accounts: { getByPlayer: () => ({ id: 11, displayName: "Editor", createdAt: "", lastSeenAt: "" }) },
-        groups: { has: async (_player: unknown, key: string) => key === "admin" },
+        groups: { staff: async (_player: unknown, rules: Array<{ key: string }>) => rules.some((rule) => rule.key === "admin") },
         metadata: {
             getAccount: async (_id: number, key: string) => metadata.get(key),
             setAccount: async (_id: number, key: string, value: unknown) => { metadata.set(key, value); return value; },
@@ -109,7 +109,7 @@ async function playerActivities(): Promise<void> {
     const service = createEmoteService<HmpEmotePlayer>({
         database: {} as never,
         repository: { start: async () => {}, list: async () => [], put: async () => {} } as never,
-        core: { groups: { has: async () => false }, accounts: { getByPlayer: () => null } } as never,
+        core: { groups: { staff: async () => false }, accounts: { getByPlayer: () => null } } as never,
         config: {
             command: "emote", enabled: true, allowAll: false, maxFavorites: 2, maxAliases: 10,
             editorGroups: [], ui: { url: "fw://resources/hmp-emotes/dist/menu.html" }, aliases: {},
@@ -153,7 +153,7 @@ async function retriedStart(): Promise<void> {
     const service = serviceModule.createEmoteService<HmpEmotePlayer>({
         database: {} as never,
         repository: { start: async () => { if (failStarts-- > 0) throw new Error("hmp-mysql is not ready"); }, list: async () => [], put: async () => {} } as never,
-        core: { groups: { has: async () => false }, accounts: { getByPlayer: () => null } } as never,
+        core: { groups: { staff: async () => false }, accounts: { getByPlayer: () => null } } as never,
         config: {
             command: "emote", enabled: true, allowAll: false, maxFavorites: 2, maxAliases: 10,
             editorGroups: [], ui: { url: "fw://resources/hmp-emotes/dist/menu.html" }, aliases: {}, activities: [],
@@ -181,7 +181,7 @@ async function emoteWheel(): Promise<void> {
         repository: { start: async () => {}, list: async () => rows, put: async (record: HmpEmoteAliasRecord) => { rows.push({ ...record, source: "database" }); } } as never,
         core: {
             accounts: { getByPlayer: (who: { id: number }) => ({ id: who.id * 10 }) },
-            groups: { has: async (who: { id: number }) => editors.has(who.id) },
+            groups: { staff: async (who: { id: number }) => editors.has(who.id) },
             metadata: { getAccount: async (id: number) => favorites.get(id / 10) || [], setAccount: async (id: number, _key: string, value: string[]) => { favorites.set(id / 10, value); return value; } },
         } as never,
         config: {

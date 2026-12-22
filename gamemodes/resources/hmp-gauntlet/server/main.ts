@@ -13,7 +13,7 @@ import type {
     Vector3Like,
 } from "../shared/types";
 import type { HmpGauntletBucket, HmpGauntletCompletion } from "../types";
-import { normalizeConfig } from "./config";
+import { normalizeConfig, presetOf } from "./config";
 import { handOff } from "./owners";
 
 const RESOURCE = "hmp-gauntlet";
@@ -135,7 +135,7 @@ function bucketOf(count: number): Bucket {
 }
 
 function isStandardConfig(cfg: ResolvedRunConfig): boolean {
-    const preset = CONFIG.presets[cfg.preset];
+    const preset = presetOf(CONFIG, cfg.preset);
     if (!preset) return false;
     if (cfg.waves !== preset.waves || cfg.baseSpawns !== preset.baseSpawns
         || cfg.spawnGrowth !== preset.spawnGrowth || cfg.bossEvery !== preset.bossEvery) return false;
@@ -146,9 +146,7 @@ function isStandardConfig(cfg: ResolvedRunConfig): boolean {
 
 function resolveConfig(value: unknown): ResolvedRunConfig {
     const raw = asRecord(value);
-    const requestedPreset = typeof raw.preset === "string" && CONFIG.presets[raw.preset]
-        ? raw.preset
-        : CONFIG.defaultPreset;
+    const requestedPreset = presetOf(CONFIG, raw.preset) ? raw.preset as string : CONFIG.defaultPreset;
     const preset = CONFIG.presets[requestedPreset];
     const clamp = (candidate: unknown, minimum: number, maximum: number, fallback: number): number => {
         const parsed = Number(candidate);
@@ -586,7 +584,7 @@ Events.onClient(`${RESOURCE}:start`, (player: HogwartsMpPlayer, data: unknown) =
 
 function showLeaderboard(player: GauntletPlayer, presetArgument?: string): void {
     const preset = (presetArgument || CONFIG.defaultPreset).toLowerCase();
-    if (!CONFIG.presets[preset]) {
+    if (!presetOf(CONFIG, preset)) {
         player.sendChat(`[GAUNTLET] unknown preset '${preset}' — ${Object.keys(CONFIG.presets).join(", ")}`);
         return;
     }

@@ -600,6 +600,12 @@ function createCore(options: CoreOptions) {
             if (!Number.isSafeInteger(grade)) throw fail("HMP_CORE_INVALID_GRADE", "Minimum group grade must be an integer");
             return (await effectiveGroups(player)).some((group) => group.key === normalizeKey(key, "group key") && group.grade >= grade);
         },
+        // Rights over other players: any of the groups, held by a player the host proved to be the account's owner.
+        async staff(player: Player | number, rules: ReadonlyArray<{ key: string; minimumGrade?: number }>) {
+            if (config.requireVerifiedStaff && getSession(player)?.principal.trust !== "verified") return false;
+            const held = await effectiveGroups(player);
+            return rules.some((rule) => held.some((group) => group.key === normalizeKey(rule.key, "group key") && group.grade >= (Number(rule.minimumGrade) || 0)));
+        },
         setAccount: (id: number, key: string, grade: number, metadata?: Record<string, unknown>) => setGroup("account", id, key, grade, metadata),
         setCharacter: (id: number, key: string, grade: number, metadata?: Record<string, unknown>) => setGroup("character", id, key, grade, metadata),
         removeAccount: (id: number, key: string) => removeGroup("account", id, key),

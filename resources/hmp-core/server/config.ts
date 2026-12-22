@@ -12,6 +12,7 @@ function loadConfig(Hmp: HmpLibServer<Player>, options: { env?: NodeJS.ProcessEn
         duplicateSessionMinimumGrade: 1,
         kickDuplicateSession: false,
         identityOrder: ["accountId", "steamId", "discordId", "hardwareId", "epicId"],
+        requireVerifiedStaff: true,
         tickets: { required: false, rejectMessage: "Join this server from its website.", repeatSeconds: 120 },
     };
     const config = Hmp.config.load<CoreConfig>(env.HMP_CORE_CONFIG || "data/hmp-core.json", { cwd, defaults });
@@ -26,6 +27,7 @@ function loadConfig(Hmp: HmpLibServer<Player>, options: { env?: NodeJS.ProcessEn
     }
     if (env.HMP_CORE_KICK_DUPLICATE) config.kickDuplicateSession = Hmp.config.env.boolean(env.HMP_CORE_KICK_DUPLICATE);
     if (env.HMP_CORE_IDENTITY_ORDER) config.identityOrder = env.HMP_CORE_IDENTITY_ORDER.split(",").map((value) => value.trim()).filter(Boolean);
+    config.requireVerifiedStaff = env.HMP_CORE_REQUIRE_VERIFIED_STAFF === undefined ? config.requireVerifiedStaff !== false : Hmp.config.env.boolean(env.HMP_CORE_REQUIRE_VERIFIED_STAFF, true);
     const tickets = config.tickets && typeof config.tickets === "object" && !Array.isArray(config.tickets) ? config.tickets : defaults.tickets;
     config.tickets = {
         required: env.HMP_CORE_REQUIRE_TICKET === undefined ? tickets.required === true : Hmp.config.env.boolean(env.HMP_CORE_REQUIRE_TICKET, false),

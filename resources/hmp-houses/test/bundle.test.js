@@ -16,7 +16,7 @@ const database = {
 const core = {
     characters: { active: () => null },
     sessions: { all: () => [] },
-    groups: { has: async () => true, listCharacter: async () => [], setCharacter: async () => ({}), removeCharacter: async () => false },
+    groups: { has: async () => true, staff: async () => true, listCharacter: async () => [], setCharacter: async () => ({}), removeCharacter: async () => false },
 };
 global.Exports = { register: (name, value) => exportsMap.set(name, value) };
 global.Imports = { get: (name) => {

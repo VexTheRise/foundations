@@ -1,6 +1,9 @@
 import type { HmpMySQLMigration, HmpMySQLTransaction } from "../../hmp-mysql/types";
 import type { HmpManagedTalent, HmpProgressionProfile, HmpProgressionRewardTransaction } from "../types";
 import type { Database, GameSaveRow, ProgressionRepository, RewardDraft, TalentMutation } from "./internal";
+import levelsModule = require("../shared/levels");
+
+const { levelFor, talentPointsBetween } = levelsModule;
 
 interface ProfileRow {
     character_id: number | string; experience_points: number | string; native_level: number | string;
@@ -34,7 +37,7 @@ function mapProfile(row: ProfileRow): HmpProgressionProfile {
     return {
         characterId: integer(row.character_id, "progression character id"),
         experiencePoints: integer(row.experience_points, "experience points"),
-        level: integer(row.native_level, "native level"),
+        level: levelFor(integer(row.experience_points, "experience points")),
         talentPoints: integer(row.talent_points, "talent points"),
         revision: integer(row.revision, "progression revision"),
         appliedRevision: integer(row.applied_revision, "applied progression revision"),
@@ -115,12 +118,25 @@ function createRepository(database: Database): ProgressionRepository {
     async function pendingRewards(limit: number): Promise<HmpProgressionRewardTransaction[]> {
         return (await database.query<RewardRow[]>(`SELECT * FROM hmp_progression_rewards WHERE status = 'pending' ORDER BY id LIMIT ${limit}`)).map(mapReward);
     }
-    async function acknowledge(characterId: number, revision: number, level: number, talentPoints: number): Promise<HmpProgressionProfile> {
+    async function acknowledge(characterId: number, revision: number): Promise<HmpProgressionProfile> {
         await database.update(
-            "UPDATE hmp_progression_profiles SET native_level = ?, talent_points = ?, applied_revision = ? WHERE character_id = ? AND revision = ? AND applied_revision <= ?",
-            [level, talentPoints, revision, characterId, revision, revision],
+            "UPDATE hmp_progression_profiles SET applied_revision = ? WHERE character_id = ? AND revision = ? AND applied_revision <= ?",
+            [revision, characterId, revision, revision],
         );
         return profile(characterId);
+    }
+    // native_level holds the highest level whose talent points are already in talent_points.
+    async function payLevels(characterId: number, maximumTalentPoints: number): Promise<void> {
+        const unpaid = (row: ProfileRow | null): row is ProfileRow => !!row && levelFor(integer(row.experience_points, "experience points")) > integer(row.native_level, "paid level");
+        const select = "SELECT * FROM hmp_progression_profiles WHERE character_id = ?";
+        if (!unpaid(await database.single<ProfileRow>(select, [characterId]))) return;
+        await database.transaction(async (tx) => {
+            const row = await tx.single<ProfileRow>(`${select} FOR UPDATE`, [characterId]);
+            if (!unpaid(row)) return;
+            const level = levelFor(integer(row.experience_points, "experience points"));
+            const points = Math.min(maximumTalentPoints, integer(row.talent_points, "talent points") + talentPointsBetween(integer(row.native_level, "paid level"), level));
+            await tx.update("UPDATE hmp_progression_profiles SET talent_points = ?, native_level = ?, revision = revision + 1 WHERE character_id = ?", [points, level, characterId]);
+        });
     }
     async function talents(characterId: number, includeRevoked: boolean): Promise<HmpManagedTalent[]> {
         const rows = await database.query<TalentRow[]>(`SELECT * FROM hmp_progression_talents WHERE character_id = ?${includeRevoked ? "" : " AND status = 'owned'"} ORDER BY talent_id`, [characterId]);
@@ -181,12 +197,19 @@ function createRepository(database: Database): ProgressionRepository {
         const rows = await database.query<Array<{ destination_id: string }>>("SELECT destination_id FROM hmp_progression_floo_flames WHERE character_id = ? ORDER BY destination_id", [characterId]);
         return rows.map((row) => row.destination_id);
     }
-    async function lightFlooFlames(characterId: number, ids: string[]): Promise<number> {
+    async function lightFlooFlames(characterId: number, ids: string[], limit?: number): Promise<number> {
         if (!ids.length) return 0;
-        return database.update(
+        const light = (tx: HmpMySQLTransaction) => tx.update(
             `INSERT IGNORE INTO hmp_progression_floo_flames (character_id, destination_id) VALUES ${ids.map(() => "(?, ?)").join(", ")}`,
             ids.flatMap((id) => [characterId, id]),
         );
+        if (limit === undefined) return light(database);
+        return database.transaction(async (tx) => {
+            // The profile lock serialises a character's writes, so the cap holds.
+            await profile(characterId, tx, true);
+            const held = await tx.single<{ total: number | string }>("SELECT COUNT(*) AS total FROM hmp_progression_floo_flames WHERE character_id = ?", [characterId]);
+            return integer(held?.total ?? 0, "Floo flame count") + ids.length > limit ? 0 : light(tx);
+        });
     }
     async function dimFlooFlames(characterId: number, ids: string[]): Promise<number> {
         if (!ids.length) return 0;
@@ -251,7 +274,7 @@ function createRepository(database: Database): ProgressionRepository {
 
     return Object.freeze({
         migrate: (migrations: HmpMySQLMigration[]) => database.migrate("hmp-progression", migrations),
-        profile, reward, beginReward, applyReward, rewardHistory, pendingRewards, acknowledge,
+        profile, reward, beginReward, applyReward, rewardHistory, pendingRewards, acknowledge, payLevels,
         talents, talent, mutateTalent, purchaseTalent, resetTalents, setTalentPoints,
         flooFlames, lightFlooFlames, dimFlooFlames, fieldGuide, saveFieldGuide,
         saveRows, writeSaveRow, beacons, completeBeacon,

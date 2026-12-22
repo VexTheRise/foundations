@@ -4,6 +4,8 @@ import type { FlooFlameDependencies, FlooFlames, Player } from "./internal";
 const { positiveId, flameId } = normalizeModule;
 const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error);
 const key = (id: string): string => id.toLowerCase();
+// Well over the flames the game has. A connection's reports and a character's saved flames stop here.
+const REPORTED_FLAME_LIMIT = 512;
 
 /** A flame lit in a player's game this connection, and the character it was lit for (null: none selected). */
 interface ShownFlame { id: string; characterId: number | null }
@@ -64,10 +66,12 @@ function createFlooFlames(dependencies: FlooFlameDependencies): FlooFlames {
         try { id = flameId(unlock && typeof unlock === "object" ? (unlock as { destinationId?: unknown }).destinationId : undefined); }
         catch { return; }
         const character = core.characters.active(player);
-        shownFor(player).set(key(id), { id, characterId: character?.id ?? null });
+        const flames = shownFor(player);
+        if (!flames.has(key(id)) && flames.size >= REPORTED_FLAME_LIMIT) return;
+        flames.set(key(id), { id, characterId: character?.id ?? null });
         if (!character) return;
         await ready();
-        await repository.lightFlooFlames(character.id, [id]);
+        await repository.lightFlooFlames(character.id, [id], REPORTED_FLAME_LIMIT);
     }
 
     function disconnect(player: Player): void {

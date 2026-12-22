@@ -46,7 +46,8 @@ const repository: ProgressionRepository = {
     },
     rewardHistory: async (id) => [...rewards.values()].filter((entry) => entry.characterId === id),
     pendingRewards: async () => [...rewards.values()].filter((entry) => entry.status === "pending"),
-    acknowledge: async (id, revision, level, talentPoints) => { const profile = getProfile(id); if (profile.revision === revision) { profile.level = level; profile.talentPoints = talentPoints; profile.appliedRevision = revision; } return { ...profile }; },
+    acknowledge: async (id, revision) => { const profile = getProfile(id); if (profile.revision === revision) profile.appliedRevision = revision; return { ...profile }; },
+    payLevels: async () => {},
     talents: async (id, includeRevoked) => [...managed.values()].filter((entry) => entry.characterId === id && (includeRevoked || entry.status === "owned")),
     talent: async (id, talentId) => managed.get(`${id}:${talentId}`) || null,
     mutateTalent: async (mutation: TalentMutation) => {
@@ -110,6 +111,27 @@ async function run(): Promise<void> {
     assert.match(statements[0], /INSERT IGNORE/);
     assert.doesNotMatch(statements[1], /FOR UPDATE/);
 
+    // The level comes from the experience, and each level from 5 up pays one talent point, once.
+    assert.equal((await storage.profile(42)).level, 1);
+    const saved = { character_id: 42, experience_points: 3515, native_level: 1, talent_points: 2, revision: 1, applied_revision: 0 };
+    const writes: unknown[][] = [];
+    const ledger = repositoryModule.createRepository({
+        update: async (sql: string, values: unknown[]) => { if (/SET talent_points/.test(sql)) writes.push(values); return 1; },
+        single: async () => saved,
+        transaction(work: (client: unknown) => Promise<unknown>) { return work(this); },
+    } as never);
+    assert.equal((await ledger.profile(42)).level, 7);
+    await ledger.payLevels(42, 100);
+    assert.deepEqual(writes, [[5, 7, 42]], "levels 5, 6 and 7 pay three points on top of the two held");
+    // A character saved before this, whose level was already paid, keeps its points as they are.
+    writes.length = 0;
+    Object.assign(saved, { native_level: 7, talent_points: 9 });
+    await ledger.payLevels(42, 100);
+    assert.deepEqual(writes, []);
+    Object.assign(saved, { experience_points: 74000, native_level: 38, talent_points: 99 });
+    await ledger.payLevels(42, 100);
+    assert.deepEqual(writes, [[100, 40, 42]], "the pool stops at the configured maximum");
+
     await service.start();
     const options = { reference: "quest:first", resource: "hmp-activities", reason: "quest reward" };
     const apply = repository.applyReward;
@@ -147,15 +169,25 @@ async function run(): Promise<void> {
 
     await service.nativeReport(player, { characterId: 42, revision: 1, experiencePoints: 999, level: 40, talentPoints: 10 });
     assert.equal((await service.progression.get(player)).appliedRevision, 0, "a mismatched native balance cannot acknowledge the revision");
-    await service.nativeReport(player, { characterId: 42, revision: 1, experiencePoints: 100, level: 3, talentPoints: 2 });
+    // A report confirms the snapshot was applied. The level and the talent points stay the server's own.
+    await service.nativeReport(player, { characterId: 42, revision: 1, experiencePoints: 100, level: 40, talentPoints: 10 });
     assert.deepEqual(await service.progression.get(player), { ...getProfile(42) });
-    assert.equal((await service.progression.get(player)).level, 3);
+    assert.equal(getProfile(42).appliedRevision, 1);
+    assert.equal(getProfile(42).level, 1);
+    assert.equal(getProfile(42).talentPoints, 0);
+
+    // A level is set from the server's own table, and the client is not asked where it starts.
+    const requestsBefore = playerEvents.filter((entry) => entry.name === "hmp-progression:request").length;
+    assert.equal((await service.progression.setLevel(player, 2, { reference: "admin:level", resource: "test" })).balanceAfter, 500);
+    assert.equal(playerEvents.filter((entry) => entry.name === "hmp-progression:request").length, requestsBefore);
+    await service.progression.set(player, 100, { reference: "admin:level-back", resource: "test" });
+    await service.nativeReport(player, { characterId: 42, revision: 3, experiencePoints: 100, level: 1, talentPoints: 0 });
 
     // A player who disconnects while the report awaits the database is not handed to listeners.
     const acknowledge = repository.acknowledge;
     repository.acknowledge = async (...args: Parameters<typeof acknowledge>) => { online = false; return acknowledge(...args); };
     const before = emitted.length;
-    await service.nativeReport(player, { characterId: 42, revision: 1, experiencePoints: 100, level: 3, talentPoints: 2 });
+    await service.nativeReport(player, { characterId: 42, revision: 3, experiencePoints: 100, level: 1, talentPoints: 0 });
     assert.equal(emitted.slice(before).some((entry) => entry.name === "hmp:progression:synchronized"), false);
     repository.acknowledge = acknowledge;
     online = true;
@@ -165,7 +197,7 @@ async function run(): Promise<void> {
     const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
     process.on("unhandledRejection", onUnhandled);
     rejectEmits = true;
-    await service.nativeReport(player, { characterId: 42, revision: 1, experiencePoints: 100, level: 3, talentPoints: 2 });
+    await service.nativeReport(player, { characterId: 42, revision: 3, experiencePoints: 100, level: 1, talentPoints: 0 });
     await new Promise((resolve) => setImmediate(resolve));
     rejectEmits = false;
     process.off("unhandledRejection", onUnhandled);

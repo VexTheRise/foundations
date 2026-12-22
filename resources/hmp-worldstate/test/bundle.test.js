@@ -15,7 +15,7 @@ const database = {
 };
 const entranceCalls = [];
 global.World = { setCommonRoomEntrance: (house, state) => { entranceCalls.push(`${house} ${state}`); return true; } };
-const core = { accounts: { getByPlayer: () => ({ id: 1 }) }, groups: { has: async () => true } };
+const core = { accounts: { getByPlayer: () => ({ id: 1 }) }, groups: { has: async () => true, staff: async () => true } };
 global.Exports = { register: (name, value) => serverExports.set(name, value) };
 global.Imports = { get: (name) => {
     if (name === "hmp-mysql") return database;
@@ -86,7 +86,7 @@ assert.ok(commands.has("worldstate"));
     assert.deepStrictEqual([...clientExports.keys()], ["status", "state", "breakables"]);
     assert.deepStrictEqual(clientEmits.map((event) => event.name), ["hmp-worldstate:ready"]);
     clientHandlers.get("hmp-worldstate:sync")(JSON.stringify({ systems: { breakables: [["42", "broken"]] } }));
-    clientHandlers.get("hmp-worldstate:change")(JSON.stringify({ system: "breakables", key: "7", value: "repaired", by: 1 }));
+    clientHandlers.get("hmp-worldstate:change")(JSON.stringify({ system: "breakables", key: "7", value: "repaired" }));
     clientHandlers.get("breakableState")(9, "broken", "BP_Statue_C");
     assert.deepStrictEqual(nativeCalls, ["clear", "apply 1", "set 7 repaired"]);
     assert.strictEqual(clientEmits.at(-1).name, "hmp-worldstate:breakable");

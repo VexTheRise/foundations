@@ -43,7 +43,9 @@ Players can open the bundled UI with `/inventory` or `/hmpinv`. A future input/w
 
 ## Starting items
 
-`startingItems` is granted once per character, the first time it loads after being created.
+`startingItems` is granted once per character, the first time it loads after being created. One account
+is given as many sets in 24 hours as it may hold characters (`maxCharacters` of `hmp-core`); a character
+made beyond that starts without them.
 Existing characters are never touched, so adding an entry later does not hand it out
 retroactively. Each entry is a bare item name or an object:
 

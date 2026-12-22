@@ -69,12 +69,7 @@ function handleRequest(rawPayload: unknown): void {
     let detail = "";
     let extra: Record<string, unknown> = {};
     try {
-        if (operation === "levelBounds") {
-            const bounds = Progression.getLevelBounds(Number(payload.level));
-            ok = bounds !== null;
-            extra = { bounds };
-            if (!ok) detail = "the requested level has no experience bounds";
-        } else if (operation === "purchase") {
+        if (operation === "purchase") {
             if (!Talents.available()) throw new Error("the talent tree is not ready");
             const id = String(payload.talentId || "");
             ok = Talents.has(id) || Talents.purchase(id);

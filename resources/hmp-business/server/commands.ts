@@ -54,9 +54,7 @@ function registerCommands(dependencies: CommandDependencies): () => boolean {
     const { router, service, core, config, logger, open } = dependencies;
 
     async function isAdmin(player: Player): Promise<boolean> {
-        if (!config.adminGroups.length) return false;
-        const results = await Promise.all(config.adminGroups.map((group) => core.groups.has(player, group.key, group.minimumGrade)));
-        return results.some(Boolean);
+        return core.groups.staff(player, config.adminGroups);
     }
 
     function actorOptions(context: Context, reason: string) {

@@ -156,6 +156,15 @@ async function run(): Promise<void> {
         participants: [{ playerId: 1, nickname: "Smoke", character: "Harry" }],
     });
     assert.strictEqual(routed.length, 3);
+    // One caster repeating one spell raises one alert in 30 seconds; another caster still raises their own.
+    const cast = (id: number, name: string, receivedAt: string) => handlers.get("hmp:spells:cast")?.({ name, player: { id, nickname: `#${id}` }, advisory: true, receivedAt });
+    for (let index = 0; index < 50; index++) cast(4, "Crucio", "2026-09-05T12:00:10.000Z");
+    cast(5, "Crucio", "2026-09-05T12:00:10.000Z");
+    assert.strictEqual(routed.length, 5);
+    cast(4, "crucio", "2026-09-05T12:00:39.000Z");
+    assert.strictEqual(routed.length, 5);
+    cast(4, "Crucio", "2026-09-05T12:00:40.000Z");
+    assert.strictEqual(routed.length, 6);
     assert.match(routed[0].message.fields?.[2].value || "", /Harry \(Smoke\)/);
     assert.match(routed[1].message.footer || "", /advisory/);
     assert.strictEqual(routed[2].message.title, "🏆 Gauntlet cleared");

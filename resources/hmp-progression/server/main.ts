@@ -69,8 +69,7 @@ Events.onClient("hmp-progression:native-result", (player: Player, payload: unkno
 Events.on("resourceStop", (name?: string) => { if (!name || name === "hmp-progression") void service.stop().catch((error) => logger.error(`Shutdown failed: ${messageOf(error)}`)); });
 
 async function isAdmin(player: Player): Promise<boolean> {
-    if (!config.adminGroups.length) return false;
-    return (await Promise.all(config.adminGroups.map((group) => core.groups.has(player, group.key, group.minimumGrade)))).some(Boolean);
+    return core.groups.staff(player, config.adminGroups);
 }
 
 let commandSequence = 0;

@@ -69,7 +69,7 @@ function showDraft(player: RacingPlayer): void {
 }
 
 async function canEdit(player: RacingPlayer): Promise<boolean> {
-    try { return await Core.groups.has(player, CONFIG.editorGroup, CONFIG.editorGrade); }
+    try { return await Core.groups.staff(player, [{ key: CONFIG.editorGroup, minimumGrade: CONFIG.editorGrade }]); }
     catch (_) { return false; }
 }
 

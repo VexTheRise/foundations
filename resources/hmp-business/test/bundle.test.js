@@ -31,7 +31,7 @@ global.Imports = { get: (name) => {
         input: { controls: { acquire: () => ({ release: () => true }) } },
     };
     if (name === "hmp-mysql") return database;
-    if (name === "hmp-core") return { characters: { active: () => ({ id: 1 }) }, groups: { has: async () => true } };
+    if (name === "hmp-core") return { characters: { active: () => ({ id: 1 }) }, groups: { has: async () => true, staff: async () => true } };
     if (name === "hmp-inventory") return { items: { get: () => null, list: () => [] }, inventory: { count: async () => 0, has: async () => false, add: async (_p, _n, amount) => amount, remove: async (_p, _n, amount) => amount } };
     if (name === "hmp-interact") return { register: () => () => true };
     if (name === "hmp-ui") return { notify: () => true, context: async () => null, input: async () => null, alert: async () => null, close: () => true };

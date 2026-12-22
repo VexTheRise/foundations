@@ -155,6 +155,7 @@ Create `data/hmp-core.json` in the server working directory when overrides are n
   "duplicateSessionMinimumGrade": 1,
   "kickDuplicateSession": false,
   "identityOrder": ["accountId", "steamId", "discordId", "hardwareId", "epicId"],
+  "requireVerifiedStaff": true,
   "tickets": {
     "required": false,
     "rejectMessage": "Join this server from its website.",
@@ -169,8 +170,13 @@ characters independently, and one character cannot be active in two sessions at 
 
 `HMP_CORE_CONFIG`, `HMP_CORE_MAX_CHARACTERS`, `HMP_CORE_AUTO_SELECT_SINGLE`,
 `HMP_CORE_DUPLICATE_SESSION`, `HMP_CORE_DUPLICATE_GROUP`, `HMP_CORE_DUPLICATE_MIN_GRADE`,
-`HMP_CORE_KICK_DUPLICATE`, `HMP_CORE_IDENTITY_ORDER` and `HMP_CORE_REQUIRE_TICKET` provide environment
-overrides.
+`HMP_CORE_KICK_DUPLICATE`, `HMP_CORE_IDENTITY_ORDER`, `HMP_CORE_REQUIRE_VERIFIED_STAFF` and
+`HMP_CORE_REQUIRE_TICKET` provide environment overrides.
+
+`groups.staff(player, rules)` is the check for rights over other players, such as a resource's
+`adminGroups`. It is true when the player holds one of the groups and, with `requireVerifiedStaff` (the
+default), the session's identity is the host's proven account ID. `groups.has` stays the check for what
+only concerns the player's own account, such as a job or a house.
 
 ## Lifecycle events
 

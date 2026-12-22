@@ -12,7 +12,7 @@ const database = {
     update: async (sql) => sql.includes("INSERT IGNORE INTO hmp_progression_profiles") ? 1 : 0,
 };
 const core = {
-    characters: { active: () => null }, sessions: { all: () => [] }, groups: { has: async () => true },
+    characters: { active: () => null }, sessions: { all: () => [] }, groups: { has: async () => true, staff: async () => true },
 };
 global.Exports = { register: (name, value) => exportsMap.set(name, value) };
 global.Imports = { get: (name) => {

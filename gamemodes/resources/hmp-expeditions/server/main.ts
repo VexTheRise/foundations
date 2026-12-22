@@ -77,7 +77,7 @@ function describe(expedition: HmpExpedition): string {
 
 async function editCommand(player: ExpeditionPlayer, args: string[], reply: (message: string) => void): Promise<void> {
     let allowed = false;
-    try { allowed = await Core.groups.has(player, CONFIG.editorGroup, CONFIG.editorGrade); } catch (_) { allowed = false; }
+    try { allowed = await Core.groups.staff(player, [{ key: CONFIG.editorGroup, minimumGrade: CONFIG.editorGrade }]); } catch (_) { allowed = false; }
     if (!allowed) { reply("Only expedition editors may do that"); return; }
     const verb = (args[0] || "").toLowerCase();
     const who = player as EditorPlayer;

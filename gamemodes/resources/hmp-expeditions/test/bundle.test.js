@@ -42,7 +42,7 @@ const services = {
     },
     "hmp-core": {
         characters: { active: (player) => ({ id: player.id * 10, name: `C${player.id}` }) },
-        groups: { has: async (player) => player.id === 1 },
+        groups: { staff: async (player) => player.id === 1 },
     },
     "hmp-activities": activities,
     "hmp-npcs": {

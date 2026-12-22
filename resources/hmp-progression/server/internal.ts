@@ -71,7 +71,8 @@ export interface ProgressionRepository {
     applyReward(reference: string, maximumExperience: number): Promise<{ applied: boolean; transaction: HmpProgressionRewardTransaction }>;
     rewardHistory(characterId: number, limit: number): Promise<HmpProgressionRewardTransaction[]>;
     pendingRewards(limit: number): Promise<HmpProgressionRewardTransaction[]>;
-    acknowledge(characterId: number, revision: number, level: number, talentPoints: number): Promise<HmpProgressionProfile>;
+    acknowledge(characterId: number, revision: number): Promise<HmpProgressionProfile>;
+    payLevels(characterId: number, maximumTalentPoints: number): Promise<void>;
     talents(characterId: number, includeRevoked: boolean): Promise<HmpManagedTalent[]>;
     talent(characterId: number, talentId: string, tx?: HmpMySQLTransaction, lock?: boolean): Promise<HmpManagedTalent | null>;
     mutateTalent(mutation: TalentMutation): Promise<HmpManagedTalent>;
@@ -79,7 +80,8 @@ export interface ProgressionRepository {
     resetTalents(characterId: number, mutation: Omit<TalentMutation, "characterId" | "talentId" | "level" | "status" | "acquisition">): Promise<number>;
     setTalentPoints(characterId: number, points: number): Promise<HmpProgressionProfile>;
     flooFlames(characterId: number): Promise<string[]>;
-    lightFlooFlames(characterId: number, ids: string[]): Promise<number>;
+    /** With a limit, nothing is added once the character would hold more flames than that. */
+    lightFlooFlames(characterId: number, ids: string[], limit?: number): Promise<number>;
     dimFlooFlames(characterId: number, ids: string[]): Promise<number>;
     fieldGuide(characterId: number): Promise<string | null>;
     saveFieldGuide(characterId: number, snapshotJson: string): Promise<void>;

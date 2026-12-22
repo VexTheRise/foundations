@@ -88,9 +88,7 @@ Events.on("resourceStart", (name?: string) => {
 });
 
 async function isAdmin(player: HmpLootPlayer): Promise<boolean> {
-    if (!config.adminGroups.length) return false;
-    const checks = await Promise.all(config.adminGroups.map((group) => core.groups.has(player, group.key, group.minimumGrade || 0)));
-    return checks.some(Boolean);
+    return core.groups.staff(player, config.adminGroups);
 }
 
 if (config.enableCommands) {

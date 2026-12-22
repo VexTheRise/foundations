@@ -136,6 +136,7 @@ test("grants only a newly-created character, once, after its inventory is loaded
       inventory: service,
       ready: () => Promise.resolve(),
       logger: silentLogger,
+      kitsPerDay: () => 4,
     },
   );
   const created = payload(12);
@@ -167,6 +168,7 @@ test("an unknown item is logged and skipped without blocking the rest of the gra
     {
       inventory: service,
       ready: () => Promise.resolve(),
+      kitsPerDay: () => 4,
       logger: {
         ...silentLogger,
         warn: (message: unknown) => {
@@ -199,6 +201,7 @@ test("a failed readiness check keeps the grant pending for a later load", async 
           ? Promise.resolve()
           : Promise.reject(new Error("hmp-mysql is not ready")),
       logger: silentLogger,
+      kitsPerDay: () => 4,
     },
   );
   const created = payload(12);
@@ -223,6 +226,7 @@ test("a deleted character drops its pending grant", () => {
       inventory: service,
       ready: () => Promise.resolve(),
       logger: silentLogger,
+      kitsPerDay: () => 4,
     },
   );
   const created = payload(12);
@@ -230,4 +234,27 @@ test("a deleted character drops its pending grant", () => {
   assert.strictEqual(grant.pending(12), true);
   assert.strictEqual(grant.deleted(created), true);
   assert.strictEqual(grant.pending(12), false);
+});
+
+test("an account takes as many starting kits in a day as it may hold characters", async () => {
+  const { service, added } = fakeInventory();
+  let now = 1_000_000;
+  const grant = createStartingItemsGrant([{ name: "housebroom", amount: 1 }], {
+    inventory: service,
+    ready: async () => {},
+    logger: silentLogger,
+    kitsPerDay: () => 2,
+    now: () => now,
+  });
+  for (const characterId of [1, 2, 3]) {
+    grant.created(payload(characterId));
+    await grant.loaded(payload(characterId));
+    grant.deleted(payload(characterId));
+  }
+  assert.strictEqual(added.length, 2, "the third character made that day starts without the kit");
+  assert.strictEqual(grant.pending(3), false);
+  now += 86_400_000;
+  grant.created(payload(4));
+  assert.strictEqual(await grant.loaded(payload(4)), true);
+  assert.strictEqual(added.length, 3);
 });

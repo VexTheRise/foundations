@@ -12,6 +12,7 @@
     "hardwareId",
     "epicId"
   ],
+  "requireVerifiedStaff": true,
   "tickets": {
     "required": false,
     "rejectMessage": "Join this server from its website.",

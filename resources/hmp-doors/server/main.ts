@@ -75,9 +75,7 @@ Events.on("gateSolved", (player: HmpDoorPlayer, gate: GateSolve) => { doors.gate
 Events.on("resourceStop", (name?: string) => { if (!name || name === "hmp-doors") doors.stop(); });
 
 async function isAdmin(player: HmpDoorPlayer): Promise<boolean> {
-    if (!config.adminGroups.length) return false;
-    const checks = await Promise.all(config.adminGroups.map((group) => core.groups.has(player, group.key, group.minimumGrade || 0)));
-    return checks.some(Boolean);
+    return core.groups.staff(player, config.adminGroups);
 }
 
 if (config.enableCommands) Events.on("chatCommand", (player: HmpDoorPlayer, _message: unknown, rawCommand: unknown, rawArgs: unknown) => {
