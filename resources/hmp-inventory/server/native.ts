@@ -236,14 +236,20 @@ function createNativeBridge(options: { repository: Repository; core: Core; logge
         return active.delete(player.id);
     }
 
+    // The host's rows hold a change from the moment its callback returns, and they are what gets saved. The
+    // acknowledgement only says the player's game shows it, so a change that goes unconfirmed still happened.
+    async function shown(player: Player, method: NativeMethod, result: HogwartsMpNativeInventoryResult): Promise<void> {
+        try { await waitForApplied(player, result); }
+        catch (error) { logger.warn(`#${player.id}'s game did not confirm the ${method} at revision ${Number(result?.revision)}: ${messageOf(error)}`); }
+    }
+
     async function give(player: Player, definition: HmpItemDefinition<Player> | null, amount: number, options: HmpInventoryItemOptions = {}): Promise<number> {
         if (!definition?.nativeId) throw new TypeError("a native-backed item definition is required");
         const nativeOptions: HogwartsMpNativeItemOptions = {};
         if (options.variation) nativeOptions.variation = String(options.variation).slice(0, 96);
         if (options.identified === true) nativeOptions.identified = true;
         if (definition.unique) nativeOptions.unique = true;
-        const result = await callbackCall(player, "give", definition.nativeId, amount, nativeOptions);
-        await waitForApplied(player, result);
+        await shown(player, "give", await callbackCall(player, "give", definition.nativeId, amount, nativeOptions));
         return amount;
     }
 
@@ -251,8 +257,7 @@ function createNativeBridge(options: { repository: Repository; core: Core; logge
         if (!definition?.nativeId) throw new TypeError("a native-backed item definition is required");
         const nativeOptions: HogwartsMpNativeItemOptions = {};
         if (options.variation) nativeOptions.variation = String(options.variation).slice(0, 96);
-        const result = await callbackCall(player, "remove", definition.nativeId, amount, nativeOptions);
-        await waitForApplied(player, result);
+        await shown(player, "remove", await callbackCall(player, "remove", definition.nativeId, amount, nativeOptions));
         return amount;
     }
 
@@ -260,8 +265,7 @@ function createNativeBridge(options: { repository: Repository; core: Core; logge
         if (!definition?.nativeId) throw new TypeError("a native-backed item definition is required");
         const nativeOptions: Pick<HogwartsMpNativeItemOptions, "variation"> = {};
         if (options.variation) nativeOptions.variation = String(options.variation).slice(0, 96);
-        const result = await callbackCall(player, "use", definition.nativeId, nativeOptions);
-        await waitForApplied(player, result);
+        await shown(player, "use", await callbackCall(player, "use", definition.nativeId, nativeOptions));
         return true;
     }
 

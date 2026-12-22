@@ -447,6 +447,32 @@ test("native snapshots restore per character and save through Foundations", asyn
     assert.deepStrictEqual(saved.at(-1), { characterId: 9, rows: [] });
 });
 
+test("a give, remove or use the host committed counts whether or not the client confirms it", async () => {
+    const warnings: string[] = [];
+    let revision = 1;
+    const committed = (callback?: (error: null, result: { revision: number; rows: number }) => void) => { revision++; callback?.(null, { revision, rows: 0 }); };
+    const inventory = {
+        get revision() { return revision; },
+        give(_itemId: string, _amount: number, _options: unknown, callback?: (error: null, result: { revision: number; rows: number }) => void) { committed(callback); },
+        remove(_itemId: string, _amount: number, _options: unknown, callback?: (error: null, result: { revision: number; rows: number }) => void) { committed(callback); },
+        use(_itemId: string, _options: unknown, callback?: (error: null, result: { revision: number; rows: number }) => void) { committed(callback); },
+        waitForRevision: async () => { throw Object.assign(new Error("Player disconnected before the requested inventory revision settled"), { code: "PLAYER_DISCONNECTED" }); },
+    };
+    const player = { id: 7, nickname: "Imelda", position: { x: 0, y: 0, z: 0 }, emit() {}, teleport: () => 0, inventory } as unknown as Player;
+    const bridge = createNativeBridge({ repository: {} as Repository, core: {} as Core, logger: { info: () => true, warn: (message: string) => { warnings.push(message); return true; }, error: () => true } });
+    const galleons = { name: "galleons", label: "Galleons", native: true, nativeId: "Galleons" } as never;
+
+    assert.strictEqual(await bridge.give(player, galleons, 500), 500);
+    assert.strictEqual(await bridge.remove(player, galleons, 200), 200);
+    assert.strictEqual(await bridge.use(player, galleons), true);
+    assert.strictEqual(warnings.length, 3);
+    assert.match(warnings[0], /#7.*give.*revision 2/);
+
+    // A change the host itself refuses is still an error: nothing was committed.
+    inventory.give = (_itemId, _amount, _options, callback) => { (callback as unknown as (error: Error, result: null) => void)(new Error("stack limit"), null); };
+    await assert.rejects(bridge.give(player, galleons, 1), /stack limit/);
+});
+
 test("a worn item's appearance override survives a save and restore, and a non-GearID is dropped alone", async () => {
     const replaced: HmpNativeInventoryRow[][] = [];
     const saved: HmpNativeInventoryRow[][] = [];
