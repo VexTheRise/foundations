@@ -112,13 +112,14 @@ function createNativeBridge(options: { repository: Repository; core: Core; logge
     const loading = new Set<number>();
     const writes = new Map<number, Promise<HmpNativeInventoryRow[]>>();
     // A save still waiting its turn is the last in its chain, so it takes newer rows instead of queueing another.
-    const waiting = new Map<number, { rows: NativeRowInternal[] }>();
+    const waiting = new Map<number, { rows: NativeRowInternal[]; revision?: unknown }>();
     // Players whose live rows may not be their character's: set by an attach until its replace lands, so a failed
     // load or replace never saves the previous character's (or the pre-join) rows. The value says whether we warned.
     const unattached = new Map<number, boolean>();
     // A digest of each attached character's rows as the database holds them, so that a save of the same rows,
-    // which every autosave is for most players, is skipped instead of rewriting the whole inventory.
-    const stored = new Map<number, string>();
+    // which every autosave is for most players, is skipped instead of rewriting the whole inventory. The host's
+    // revision moves with every change, so at the one last saved the rows are not even read.
+    const stored = new Map<number, { digest: string; revision?: unknown }>();
     const digest = (rows: NativeRowInternal[]) => crypto.createHash("sha256").update(JSON.stringify(rows)).digest("base64");
     const attached = (characterId: number) => [...active.values()].includes(characterId);
 
@@ -136,20 +137,25 @@ function createNativeBridge(options: { repository: Repository; core: Core; logge
         catch (_) { return []; }
     }
 
-    function queueSave(characterId: number, rows: unknown): Promise<HmpNativeInventoryRow[]> {
+    function queueSave(characterId: number, rows: unknown, revision?: unknown): Promise<HmpNativeInventoryRow[]> {
         const queued = waiting.get(characterId);
         const tail = writes.get(characterId);
         if (queued && tail) {
             queued.rows = sanitizeRows(rows);
+            queued.revision = revision;
             return tail;
         }
-        const pending = { rows: sanitizeRows(rows) };
-        if (!tail && stored.get(characterId) === digest(pending.rows)) return Promise.resolve(pending.rows);
+        const pending = { rows: sanitizeRows(rows), revision };
+        const held = stored.get(characterId);
+        if (!tail && held?.digest === digest(pending.rows)) {
+            held.revision = revision;
+            return Promise.resolve(pending.rows);
+        }
         const next: Promise<HmpNativeInventoryRow[]> = (tail || Promise.resolve()).catch(() => {}).then(async () => {
             waiting.delete(characterId);
             stored.delete(characterId);
             const saved = await repository.saveNative(characterId, pending.rows);
-            if (attached(characterId)) stored.set(characterId, digest(pending.rows));
+            if (attached(characterId)) stored.set(characterId, { digest: digest(pending.rows), revision: pending.revision });
             return saved;
         });
         waiting.set(characterId, pending);
@@ -196,7 +202,7 @@ function createNativeBridge(options: { repository: Repository; core: Core; logge
             // The authoritative rows are this character's from here, whether or not the client confirms them.
             unattached.delete(player.id);
             active.set(player.id, Number(character.id));
-            stored.set(Number(character.id), digest(rows));
+            stored.set(Number(character.id), { digest: digest(rows) });
             await waitForApplied(player, replaced);
             return true;
         } finally { loading.delete(player.id); }
@@ -205,16 +211,18 @@ function createNativeBridge(options: { repository: Repository; core: Core; logge
     async function save(player: Player, character?: Character | null): Promise<boolean> {
         const characterId = Number(character?.id ?? active.get(player?.id));
         if (!player || !Number.isSafeInteger(characterId) || characterId <= 0) return false;
-        if (player.inventory?.revision === 0 || !savable(player)) return false;
-        await queueSave(characterId, list(player));
+        const revision = player.inventory?.revision;
+        if (revision === 0 || !savable(player)) return false;
+        if (revision !== undefined && stored.get(characterId)?.revision === revision) return true;
+        await queueSave(characterId, list(player), revision);
         return true;
     }
 
-    async function onUpdated(player: Player, rows: unknown): Promise<boolean> {
+    async function onUpdated(player: Player, rows: unknown, revision?: unknown): Promise<boolean> {
         if (!player || loading.has(player.id) || !savable(player)) return false;
         const characterId = active.get(player.id) ?? core.characters.active(player)?.id;
         if (!characterId) return false;
-        await queueSave(Number(characterId), rows);
+        await queueSave(Number(characterId), rows, revision);
         return true;
     }
 

@@ -732,7 +732,7 @@ declare global {
         /** Client: a challenge record changed, at most once per record per frame; not raised by a restore. */
         on(eventName: "fieldGuideChallengeChanged", listener: (challenge: HogwartsMpFieldGuideChallenge) => unknown): void;
         on(eventName: "playerConnect" | "playerDisconnect" | "worldReady", listener: (player: HogwartsMpPlayer) => unknown): void;
-        on(eventName: "playerInventoryUpdated", listener: (player: HogwartsMpPlayer, rows: unknown) => unknown): void;
+        on(eventName: "playerInventoryUpdated", listener: (player: HogwartsMpPlayer, rows: unknown, revision: number) => unknown): void;
         on(eventName: "playerGearChanged", listener: (player: HogwartsMpPlayer) => unknown): void;
         on(eventName: "playerAppearanceChanged", listener: (player: HogwartsMpPlayer, look: HogwartsMpLook, revision: number) => unknown): void;
         on(eventName: "playerTeleportComplete", listener: (player: HogwartsMpPlayer, requestId: number, status: number, completion: HogwartsMpTeleportCompletion) => unknown): void;

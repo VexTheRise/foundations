@@ -56,9 +56,9 @@ Events.on("hmp:character:loaded", (payload: unknown) => {
 });
 Events.on("hmp:character:deleted", (payload: unknown) => startingItems.deleted(payload as CharacterPayload));
 Events.on("hmp:session:ended", (session: unknown) => resource.disconnect((session as HmpCoreSession<Player>).player));
-Events.on("playerInventoryUpdated", (player: unknown, rows: unknown) => {
+Events.on("playerInventoryUpdated", (player: unknown, rows: unknown, revision: unknown) => {
     const updated = player as Player;
-    resource.onNativeUpdated(updated, rows).catch((error: unknown) => logger.warn(`Could not persist native inventory: ${messageOf(error)}`));
+    resource.onNativeUpdated(updated, rows, revision).catch((error: unknown) => logger.warn(`Could not persist native inventory: ${messageOf(error)}`));
     if (updated && resource.ui.isOpen(updated)) resource.ui.refresh(updated).catch((error: unknown) => logger.warn(`Could not refresh inventory: ${messageOf(error)}`));
 });
 Events.on("playerInventoryChanged", (player: unknown) => resource.onNativeChanged(player as Player).catch((error: unknown) => logger.warn(`Could not persist native inventory: ${messageOf(error)}`)));

@@ -111,6 +111,9 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
   online character's whole native inventory at once every 30 seconds, changed or not, and the queued
   writes held up every other resource's queries; it now writes only the characters whose rows changed
   since they were loaded or last saved. A write that fails is made again.
+- `hmp-inventory` no longer reads a native inventory whose revision is the one last saved. Every autosave
+  still read all rows of every online character in one go, and on a full server every other resource waited
+  behind it.
 
 ### Fixed
 

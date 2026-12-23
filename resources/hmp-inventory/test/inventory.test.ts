@@ -635,16 +635,18 @@ function changedReportHarness(options: { saveNative?: (characterId: number, rows
     let replaceError: Error | null = null;
     let waitError: Error | null = null;
     let revision = 0;
+    let live: HmpNativeInventoryRow[] = [];
+    let reads = 0;
     const inventory = {
-        rows: [] as HmpNativeInventoryRow[],
+        get rows() { return live; },
+        set rows(rows: HmpNativeInventoryRow[]) { live = rows; revision++; }, // the host's moves with every change
         get revision() { return revision; },
         replace(rows: HmpNativeInventoryRow[], callback?: (error: Error | null, result: { revision: number; rows: number } | null) => void) {
             if (replaceError) return callback?.(replaceError, null);
             inventory.rows = clone(rows);
-            revision++;
             callback?.(null, { revision, rows: rows.length });
         },
-        list: () => clone(inventory.rows),
+        list: () => { reads++; return clone(inventory.rows); },
         waitForRevision: async (applied: number) => {
             if (waitError) throw waitError;
             return { items: clone(inventory.rows), sequence: 1, appliedRevision: applied, applyErrors: [] };
@@ -661,6 +663,7 @@ function changedReportHarness(options: { saveNative?: (characterId: number, rows
     const bridge = createNativeBridge({ repository, core, logger });
     return {
         bridge, inventory, player, saved, warnings, release,
+        reads: () => reads,
         setRevision: (value: number) => { revision = value; },
         setCharacter: (value: { id: number } | null) => { character = value; },
         setLoad: (next: () => Promise<HmpNativeInventoryRow[]>) => { load = next; },
@@ -692,8 +695,8 @@ test("gear changed in game menus is saved from the authoritative rows when the c
     ]);
 
     // The host clears a leaving player's inventory before anything else hears about it.
-    setRevision(0);
     inventory.rows = [];
+    setRevision(0);
     assert.strictEqual(await bridge.onChanged(player), false);
     assert.strictEqual(saved.length, 2);
 
@@ -791,6 +794,43 @@ test("a save of the rows the database already holds writes nothing", async () =>
     inventory.rows = [potion(3)];
     await bridge.onChanged(player);
     assert.deepStrictEqual(saved, [{ characterId: 9, rows: [potion(2)] }, { characterId: 9, rows: [potion(3)] }], "rows the database no longer holds are written, though it held them once");
+});
+
+test("rows at the revision last saved are not read again, and a failed write or a new character forgets it", async () => {
+    let fail = false;
+    const writes: number[] = [];
+    const { bridge, inventory, player, reads, release } = changedReportHarness({
+        saveNative: async (_characterId, rows) => {
+            if (fail) throw new Error("database unavailable");
+            writes.push(rows[0].count);
+            return rows;
+        },
+    });
+    const potion = (count: number) => ({ itemId: "WoundCleaning", holder: "HealthPotionStorage", count, kind: "item" as const });
+    release([potion(3)]);
+    await bridge.attach(player, { id: 9 });
+    await bridge.save(player, { id: 9 });
+    await bridge.save(player, { id: 9 });
+    assert.strictEqual(reads(), 1, "the rows the host made of the loaded ones are read once");
+
+    inventory.rows = [potion(2)];
+    await bridge.onUpdated(player, inventory.rows, inventory.revision);
+    await bridge.save(player, { id: 9 });
+    assert.strictEqual(reads(), 1, "an update brings its rows, so the autosave behind it reads nothing");
+    assert.deepStrictEqual(writes, [2]);
+
+    inventory.rows = [potion(1)];
+    fail = true;
+    await assert.rejects(bridge.onUpdated(player, inventory.rows, inventory.revision), /database unavailable/);
+    fail = false;
+    await bridge.save(player, { id: 9 });
+    assert.strictEqual(reads(), 2);
+    assert.deepStrictEqual(writes, [2, 1], "the autosave makes up for the write that failed");
+
+    bridge.detach(player);
+    await bridge.attach(player, { id: 9 });
+    await bridge.save(player, { id: 9 });
+    assert.strictEqual(reads(), 3, "a character loaded again starts over");
 });
 
 test("a native write that failed is made again for the same rows", async () => {
