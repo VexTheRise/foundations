@@ -5,6 +5,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-24
+
 ### Added
 
 - ArcaneMP `1.17` and `1.18` support. Every new call is feature-detected, so an older host keeps the
@@ -77,6 +79,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Changed
 
+- Set the pack, all thirty resources, all five gamemodes, and internal dependency pins to lockstep version
+  `0.14.0`.
 - `hmp-core` batches concurrent group reads by table in groups of up to 100 owners. Every new check
   still reads the database. A temporary connection error from another resource triggers bounded
   retries for the shared read, even when the error arrives as a plain object. Writes are never retried.
@@ -1716,6 +1720,7 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 - The initial admin resource focuses on moderation and corrective operations; spectate, noclip, and
   god mode are not included.
 
+[0.14.0]: https://github.com/arcane-mp/foundations/releases/tag/v0.14.0
 [0.13.0]: https://github.com/arcane-mp/foundations/releases/tag/v0.13.0
 [0.12.0]: https://github.com/hogwarts-mp/foundations/releases/tag/v0.12.0
 [0.11.1]: https://github.com/hogwarts-mp/foundations/releases/tag/v0.11.1
