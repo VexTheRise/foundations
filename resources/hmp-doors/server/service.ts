@@ -139,11 +139,27 @@ function createDoorService<P extends HmpDoorPlayer>(dependencies: DoorDependenci
         heldPicks = [];
     }
 
+    // A player id can survive both a character switch and a reconnect while a read is pending.
+    function ownerCheck(player: P) {
+        const session = core.sessions.get(player);
+        const key = session?.sessionId ?? session?.connectedAt;
+        const id = activeCharacter(player)?.id;
+        return () => {
+            if (stopped || !key) return false;
+            const current = core.sessions.get(player);
+            if (!current) return false;
+            return (current.sessionId ?? current.connectedAt) === key && activeCharacter(player)?.id === id;
+        };
+    }
+
     async function unlockRequested(player: P, door: DoorUnlockRequest): Promise<boolean> {
         const selector = typeof door?.selector === "string" ? door.selector : "";
         const conditions = picks.get(selector);
         if (stopped || !conditions || !heldPicks.includes(selector) || !core.sessions.isReady(player)) return false;
-        if (!conditions.includes(true) && !mayPick(conditions, await core.groups.effective(player))) return false;
+        if (!conditions.includes(true)) {
+            const current = ownerCheck(player);
+            if (!mayPick(conditions, await core.groups.effective(player)) || !current()) return false;
+        }
         return !stopped && dependencies.doors?.allowUnlock?.(player, selector) === true;
     }
 
@@ -248,27 +264,30 @@ function createDoorService<P extends HmpDoorPlayer>(dependencies: DoorDependenci
         return [...new Set(stored.map(String).map((name) => name.trim()).filter((name) => name && name.length <= 200))].sort();
     }
 
-    async function write(player: P, values: string[]): Promise<void> {
-        const character = activeCharacter(player);
-        if (!character) throw new Error("No character is active");
-        await core.metadata.setCharacter(character.id, METADATA_KEY, [...new Set(values)].sort());
-    }
-
     async function resolve(player: P): Promise<HmpDoorResolution<P>> {
         if (stopped) throw new Error("hmp-doors is stopped");
         const [groups, grants] = await Promise.all([core.groups.effective(player), list(player)]);
         return { player, character: activeCharacter(player), groups, grants, policy: evaluateRules(config.rules, groups, grants, config.gateSchedule === "freeze") };
     }
 
+    const syncing = new Map<number, () => boolean>();
     // hmp-core creates the session only after an awaited database round-trip, so playerConnect always
     // arrives first. hmp:session:ready re-syncs moments later, so treat a session-less player as
     // not-yet rather than as the failure it would otherwise be logged as.
     async function sync(player: P) {
-        if (!core.sessions.isReady(player)) return null;
-        const resolution = await resolve(player);
-        player.emit("hmp-doors:policy", JSON.stringify(resolution.policy));
-        synced.add(Number(player.id));
-        return resolution.policy;
+        const id = Number(player.id);
+        if (!core.sessions.isReady(player)) { syncing.delete(id); return null; }
+        const current = ownerCheck(player);
+        syncing.set(id, current);
+        try {
+            const resolution = await resolve(player);
+            if (syncing.get(id) !== current || !current()) return null;
+            player.emit("hmp-doors:policy", JSON.stringify(resolution.policy));
+            synced.add(id);
+            return resolution.policy;
+        } finally {
+            if (syncing.get(id) === current) syncing.delete(id);
+        }
     }
 
     async function syncAll(): Promise<number> {
@@ -277,12 +296,19 @@ function createDoorService<P extends HmpDoorPlayer>(dependencies: DoorDependenci
     }
 
     // A character's grants are one value read, changed and written whole, so its changes run one after another.
-    function change<T>(player: P, work: () => Promise<T>): Promise<T> {
+    function change<T>(player: P, work: (save: (values: string[]) => Promise<void>) => Promise<T>): Promise<T> {
         const id = activeCharacter(player)?.id;
-        if (id === undefined) return work();
+        const current = ownerCheck(player);
+        async function save(values: string[]): Promise<void> {
+            if (id === undefined) throw new Error("No character is active");
+            if (!current()) throw new Error("The character changed before its grants were saved");
+            await core.metadata.setCharacter(id, METADATA_KEY, [...new Set(values)].sort());
+            if (current()) await sync(player);
+        }
+        if (id === undefined) return work(save);
         const result = (changes.get(id) || Promise.resolve()).then(() => {
-            if (activeCharacter(player)?.id !== id) throw new Error("The character changed before its grants were saved");
-            return work();
+            if (!current()) throw new Error("The character changed before its grants were saved");
+            return work(save);
         });
         const settled = result.then(() => undefined, () => undefined);
         changes.set(id, settled);
@@ -292,33 +318,30 @@ function createDoorService<P extends HmpDoorPlayer>(dependencies: DoorDependenci
 
     async function grant(player: P, rawName: string): Promise<boolean> {
         const name = cleanDoorName(rawName);
-        return change(player, async () => {
+        return change(player, async (save) => {
             const values = await list(player);
             if (values.includes(name)) return false;
             values.push(name);
-            await write(player, values);
-            await sync(player);
+            await save(values);
             return true;
         });
     }
 
     async function revoke(player: P, rawName: string): Promise<boolean> {
         const name = cleanDoorName(rawName);
-        return change(player, async () => {
+        return change(player, async (save) => {
             const values = await list(player);
             if (!values.includes(name)) return false;
-            await write(player, values.filter((entry) => entry !== name));
-            await sync(player);
+            await save(values.filter((entry) => entry !== name));
             return true;
         });
     }
 
     async function clear(player: P): Promise<number> {
-        return change(player, async () => {
+        return change(player, async (save) => {
             const values = await list(player);
             if (!values.length) return 0;
-            await write(player, []);
-            await sync(player);
+            await save([]);
             return values.length;
         });
     }
@@ -333,6 +356,7 @@ function createDoorService<P extends HmpDoorPlayer>(dependencies: DoorDependenci
         stop: () => {
             if (!stopped && typeof hostShareUnlocks === "boolean") dependencies.doors?.setShareUnlocks?.(hostShareUnlocks);
             stopped = true;
+            syncing.clear();
             synced.clear();
             releaseLockLevels();
             releasePickableLocks();

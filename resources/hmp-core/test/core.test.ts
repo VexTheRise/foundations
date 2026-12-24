@@ -1056,3 +1056,16 @@ test("does not load a character whose delete is running", async () => {
     assert.ok(!emitted.some((event) => event.name === "hmp:character:loaded"), "a deleted character was loaded");
     assert.strictEqual(core.characters.active(owner), null);
 });
+
+test("session ids survive value copies and change on reconnect", async () => {
+    const { core } = setup();
+    await core.start();
+    const who = player(7, "Test", { steamId: "100" });
+    const first = await core.connect(who);
+    assert.ok(first?.sessionId);
+    assert.equal(core.sessions.get(who)?.sessionId, first.sessionId);
+    await core.disconnect(who);
+    const second = await core.connect(who);
+    assert.ok(second?.sessionId);
+    assert.notEqual(second.sessionId, first.sessionId);
+});

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type {
     HmpCore,
     HmpCoreAccount,
@@ -301,6 +302,7 @@ function createCore(options: CoreOptions) {
                 account,
                 principal,
                 character: null,
+                sessionId: randomUUID(),
                 connectedAt: new Date().toISOString(),
             };
             sessionsByPlayer.set(id, session);

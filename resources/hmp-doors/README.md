@@ -231,7 +231,8 @@ Server exports:
 - `policy.resolve(player)` returns the active character, groups, grants, and resolved policy.
 - `policy.sync(player)` and `policy.syncAll()` recompute and push complete client policies. `sync`
   returns `null` and `syncAll` skips a player with no `hmp-core` session yet; `hmp:session:ready`
-  syncs them moments later.
+  syncs them moments later. A sync also returns `null` if a newer sync supersedes it or the session
+  or active character changes before it finishes.
 - `grants.list/grant/revoke/clear(player, doorName?)` manage character-scoped physical-door exceptions.
 - `status()` reports rule, synchronization, and lifecycle state.
 

@@ -9,7 +9,7 @@ const lockRule = { priority: 100, action: "lock", doors: ["BP_Smoke_Door"], lock
 const replies = [];
 const player = { id: 1, nickname: "Smoke", emit() {}, sendChat: (message) => replies.push(message) };
 const core = {
-    sessions: { isReady: () => true },
+    sessions: { isReady: () => true, get: () => ({ sessionId: "smoke" }) },
     characters: { active: () => null },
     groups: { effective: async () => [], has: async () => true, staff: async () => true },
     metadata: { getCharacter: async () => [], setCharacter: async (_id, _key, value) => value },

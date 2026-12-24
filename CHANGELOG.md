@@ -117,6 +117,9 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-doors` keeps grant changes with the character that requested them and drops outdated policy
+  replies and lock-picking checks when the player disconnects or changes character. A new
+  `hmp-core` session ID distinguishes reconnects even when resources receive copies of the session.
 - `hmp-emotes` keeps every favourite a player stars or unstars in quick succession. A change
   could read the list before the last one was saved, and its save then undid that one.
 - `hmp-emotes` lets an editor rename a server alias when the list already holds `maxAliases`. The rename was

@@ -43,6 +43,8 @@ export interface HmpCoreSession<P extends HmpCorePlayer = HmpCorePlayer> {
     account: HmpCoreAccount;
     principal: HmpCorePrincipal;
     character: HmpCoreCharacter | null;
+    /** Stable across resource copies, new on reconnect. Absent on older cores. */
+    readonly sessionId?: string;
     connectedAt: string;
 }
 
