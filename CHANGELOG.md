@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-express` keeps a new run on schedule when the previous train's `trainEnded` event arrives late.
+  The new train could otherwise get stuck at its first stop.
+
 ## [0.14.0] - 2026-12-24
 
 ### Added

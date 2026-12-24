@@ -218,6 +218,38 @@ bad({ year: 0 }, /year must be an integer/);
 }
 
 {
+    // The host reports the previous train's end after the new run has started.
+    const train = fakeTrain();
+    const { service, fire } = harness({ stops: [{ at: "hogsmeade" }] }, train);
+    assert.strictEqual(service.train.spawn(), true);
+    assert.strictEqual(service.train.despawn(), true);
+    assert.strictEqual(service.train.run(), true);
+    train.flush(service);
+    assert.strictEqual(service.status().run?.stop, "hogsmeade", "the new run survives the old trainEnded");
+    train.arrive();
+    train.flush(service);
+    fire();
+    assert.strictEqual(service.train.get()?.departing, true);
+    train.arrive();
+    train.flush(service);
+    assert.strictEqual(service.status().run, null, "the new train's own end still counts");
+}
+
+{
+    // A pending halt also belongs to the previous train, not the first stop on the next run.
+    const train = fakeTrain();
+    const { service, timers } = harness({ stops: [{ at: "hogsmeade" }] }, train);
+    assert.strictEqual(service.train.run(), true);
+    assert.strictEqual(service.train.halt({ decel: Infinity }), true);
+    assert.strictEqual(service.train.despawn(), true);
+    assert.strictEqual(service.train.run(), true);
+    train.flush(service);
+    assert.strictEqual(timers.length, 0, "the new train is still moving");
+    service.stop();
+    assert.strictEqual(service.train.get()?.spawned, false, "the new train belongs to the resource");
+}
+
+{
     // A train another script spawned stays when the resource stops.
     const train = fakeTrain();
     const { service } = harness({}, train);
