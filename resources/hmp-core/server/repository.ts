@@ -1,6 +1,9 @@
 import type { HmpCoreAccount, HmpCoreCharacter, HmpCoreGroup, HmpCorePrincipal } from "../types";
 import type { HmpMySQLTransaction } from "../../hmp-mysql/types";
 import type { Database, IdentityResult, Repository, Scope } from "./internal";
+import sharedReadModule = require("./shared-read");
+
+const { createSharedReadSender } = sharedReadModule;
 
 interface AccountRow {
     id: number | string;
@@ -21,7 +24,10 @@ interface CharacterRow {
     updated_at: string | Date;
     deleted_at: string | Date | null;
 }
-interface GroupRow { group_key: string; grade: number | string; metadata_json: unknown }
+interface GroupRow { owner_id: number | string; group_key: string; grade: number | string; metadata_json: unknown }
+interface GroupRead { owners: Set<number>; rows: Promise<Map<number, GroupRow[]>> }
+
+const OWNERS_PER_GROUP_READ = 100;
 
 function parseJson<T>(value: unknown, fallback: T): T {
     if (value === null || value === undefined || value === "") return fallback;
@@ -68,6 +74,45 @@ function groupRow(row: GroupRow, scope: Scope): HmpCoreGroup {
 
 function createRepository(database: Database): Repository {
     if (!database || typeof database.query !== "function") throw new TypeError("database API is required");
+
+    // Resources check several groups at once, and for many players at once. Reads asked for in one turn of the event loop
+    // share a query that is sent after the last of them, so every caller still gets what is stored after its own call.
+    // Nothing is kept for later reads: a removed group must stop counting at once.
+    function groupReader(scope: Scope): (ownerId: number) => Promise<HmpCoreGroup[]> {
+        const table = scope === "account" ? "hmp_account_groups" : "hmp_character_groups";
+        const column = scope === "account" ? "account_id" : "character_id";
+        const sendSharedRead = createSharedReadSender();
+        let open: GroupRead | null = null;
+
+        async function read(owners: Set<number>): Promise<Map<number, GroupRow[]>> {
+            await new Promise<void>((resolve) => { setImmediate(resolve); });
+            if (open?.owners === owners) open = null;
+            const rows = await sendSharedRead(async () => database.query<GroupRow[]>(
+                `SELECT ${column} AS owner_id, group_key, grade, metadata_json FROM ${table} WHERE ${column} IN (?)`,
+                [[...owners]],
+            ));
+            const byOwner = new Map<number, GroupRow[]>();
+            for (const row of rows) {
+                const owner = Number(row.owner_id);
+                const owned = byOwner.get(owner);
+                if (owned) owned.push(row);
+                else byOwner.set(owner, [row]);
+            }
+            return byOwner;
+        }
+
+        return async (ownerId) => {
+            if (!open || (open.owners.size >= OWNERS_PER_GROUP_READ && !open.owners.has(ownerId))) {
+                const owners = new Set<number>();
+                open = { owners, rows: read(owners) };
+            }
+            open.owners.add(ownerId);
+            return ((await open.rows).get(ownerId) ?? []).map((row) => groupRow(row, scope));
+        };
+    }
+
+    const listAccountGroups = groupReader("account");
+    const listCharacterGroups = groupReader("character");
 
     async function findIdentity(provider: string, subject: string): Promise<IdentityResult | null> {
         const row = await database.single<AccountRow>(
@@ -183,16 +228,6 @@ function createRepository(database: Database): Repository {
             "UPDATE hmp_characters SET status = 'deleted', deleted_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'active'",
             [id],
         )) > 0;
-    }
-
-    async function listAccountGroups(accountId: number): Promise<HmpCoreGroup[]> {
-        const rows = await database.query<GroupRow[]>("SELECT group_key, grade, metadata_json FROM hmp_account_groups WHERE account_id = ?", [accountId]);
-        return rows.map((row) => groupRow(row, "account"));
-    }
-
-    async function listCharacterGroups(characterId: number): Promise<HmpCoreGroup[]> {
-        const rows = await database.query<GroupRow[]>("SELECT group_key, grade, metadata_json FROM hmp_character_groups WHERE character_id = ?", [characterId]);
-        return rows.map((row) => groupRow(row, "character"));
     }
 
     async function setGroup(scope: Scope, ownerId: number, key: string, grade: number, metadata: Record<string, unknown>): Promise<HmpCoreGroup> {

@@ -77,6 +77,9 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Changed
 
+- `hmp-core` batches concurrent group reads by table in groups of up to 100 owners. Every new check
+  still reads the database. A temporary connection error from another resource triggers bounded
+  retries for the shared read, even when the error arrives as a plain object. Writes are never retried.
 - `hmp-inventory` gives one account as many `startingItems` sets in 24 hours as it may hold characters
   (`maxCharacters` of `hmp-core`). A character made beyond that starts without them, and the log says so.
 - `hmp-worldstate` no longer sends the account ID of whoever changed an entry to every client with

@@ -1,5 +1,6 @@
 import assert = require("node:assert");
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
+import { runInNewContext } from "node:vm";
 import coreModule = require("../server/core");
 import repositoryModule = require("../server/repository");
 import schemaModule = require("../server/schema");
@@ -644,6 +645,374 @@ test("repository refuses to transfer an existing identity", async () => {
         (error) => hasCode(error, "HMP_CORE_IDENTITY_CONFLICT"),
     );
     assert.strictEqual(calls.length, 0);
+});
+
+// The two group tables behind the real repository. A query sees what is stored when it is sent; `hold` keeps its answer
+// back until released, and `fail` makes it fail. `errors` fail the next queries, one each.
+function groupDatabase() {
+    const stored: Record<Scope, Map<number, Map<string, number>>> = { account: new Map(), character: new Map() };
+    const sent: Array<{ scope: Scope; owners: number[]; release: () => void; lose: (error: unknown) => void }> = [];
+    const writes: string[] = [];
+    const errors: unknown[] = [];
+    const state = { hold: false, fail: null as null | "reject" | "throw" };
+    const give = (scope: Scope, ownerId: number, key: string, grade = 0) => {
+        stored[scope].set(ownerId, (stored[scope].get(ownerId) || new Map<string, number>()).set(key, grade));
+    };
+    const database = {
+        query(sql: string, values: Array<number | number[]>) {
+            if (state.fail === "throw") throw new Error("hmp-mysql is stopped");
+            if (state.fail === "reject") return Promise.reject(new Error("connection lost"));
+            const scope: Scope = sql.includes("hmp_account_groups") ? "account" : "character";
+            const owners = values.flat();
+            // MySQL keeps no order between owners, and hmp-mysql returns BIGINT columns as strings.
+            const rows = [...owners].reverse().flatMap((owner) => [...(stored[scope].get(owner) || [])]
+                .map(([key, grade]) => ({ owner_id: String(owner), group_key: key, grade: String(grade), metadata_json: "{\"by\":\"test\"}" })));
+            return new Promise((resolve, reject) => {
+                sent.push({ scope, owners, release: () => resolve(rows), lose: reject });
+                if (errors.length) reject(errors.shift());
+                else if (!state.hold) resolve(rows);
+            });
+        },
+        async update(sql: string, [ownerId, key]: [number, string]) {
+            writes.push(sql);
+            if (errors.length) throw errors.shift();
+            return stored[sql.includes("hmp_account_groups") ? "account" : "character"].get(ownerId)?.delete(key) ? 1 : 0;
+        },
+    } as unknown as Database;
+    return { repository: createRepository(database), sent, writes, errors, state, give };
+}
+
+const databaseError = (code: string) => Object.assign(new Error(code), { code });
+
+// Runs timers for the given time, with the reads and answers they lead to.
+async function pass(context: TestContext, milliseconds: number): Promise<void> {
+    for (let elapsed = 0; elapsed <= milliseconds; elapsed += 10) {
+        if (elapsed) context.mock.timers.tick(10);
+        for (let turn = 0; turn < 3; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    }
+}
+
+test("shares one query between group reads asked for together", async () => {
+    const { repository, sent, give } = groupDatabase();
+    give("account", 1, "admin", 2);
+    give("account", 2, "staff", 1);
+    give("character", 1, "house:ravenclaw");
+    const [first, again, second, none, character] = await Promise.all([
+        repository.listAccountGroups(1),
+        repository.listAccountGroups(1),
+        repository.listAccountGroups(2),
+        repository.listAccountGroups(3),
+        repository.listCharacterGroups(1),
+    ]);
+
+    assert.deepStrictEqual(sent.map(({ scope, owners }) => ({ scope, owners })), [{ scope: "account", owners: [1, 2, 3] }, { scope: "character", owners: [1] }]);
+    assert.deepStrictEqual(first, [{ scope: "account", key: "admin", grade: 2, metadata: { by: "test" } }]);
+    assert.deepStrictEqual(second, [{ scope: "account", key: "staff", grade: 1, metadata: { by: "test" } }]);
+    assert.deepStrictEqual(none, []);
+    assert.deepStrictEqual(character, [{ scope: "character", key: "house:ravenclaw", grade: 0, metadata: { by: "test" } }]);
+
+    first[0].metadata.by = "a caller";
+    first.length = 0;
+    assert.deepStrictEqual(again, [{ scope: "account", key: "admin", grade: 2, metadata: { by: "test" } }], "callers share one result object");
+});
+
+test("shares a group read between calls whose microtasks run in between", async () => {
+    // The framework drains hmp-core's microtasks after every call another resource makes into it.
+    const { repository, sent, give } = groupDatabase();
+    give("account", 1, "admin");
+    const reads = [];
+    for (let call = 0; call < 3; call += 1) {
+        reads.push(repository.listAccountGroups(1));
+        await new Promise<void>((resolve) => process.nextTick(resolve));
+    }
+    assert.deepStrictEqual((await Promise.all(reads)).map((list) => list.length), [1, 1, 1]);
+    assert.strictEqual(sent.length, 1);
+});
+
+test("splits a group read for many owners", async () => {
+    const { repository, sent, give } = groupDatabase();
+    const owners = Array.from({ length: 250 }, (_, index) => index + 1);
+    for (const owner of owners) give("character", owner, `job:${owner}`);
+    const groups = await Promise.all([...owners, ...owners].map((owner) => repository.listCharacterGroups(owner)));
+    assert.deepStrictEqual(groups.map((list) => list.map((group) => group.key)), [...owners, ...owners].map((owner) => [`job:${owner}`]));
+    assert.ok(sent.every((query) => query.owners.length <= 100), "a query reads more than 100 owners");
+    assert.ok(sent.length <= 6, `${sent.length} queries for 500 reads`);
+});
+
+test("a group read never reuses an answer from before a removal", async () => {
+    const { repository, sent, state, give } = groupDatabase();
+    give("character", 1, "staff");
+    state.hold = true;
+    const before = repository.listCharacterGroups(1);
+    await until(() => sent.length === 1, "the first read");
+    assert.strictEqual(await repository.removeGroup("character", 1, "staff"), true);
+    const after = repository.listCharacterGroups(1);
+    await until(() => sent.length === 2, "a read of its own after the removal");
+    sent[1].release();
+    assert.deepStrictEqual(await after, []);
+    sent[0].release();
+    assert.strictEqual((await before).length, 1);
+
+    state.hold = false;
+    give("character", 1, "staff");
+    assert.strictEqual((await repository.listCharacterGroups(1)).length, 1, "an old answer was kept");
+});
+
+test("a failed group read fails every caller and the next one reads again", async () => {
+    const { repository, state, give } = groupDatabase();
+    give("account", 1, "admin");
+    for (const fail of ["reject", "throw"] as const) {
+        state.fail = fail;
+        const outcomes = await Promise.allSettled([repository.listAccountGroups(1), repository.listAccountGroups(1), repository.listAccountGroups(2)]);
+        assert.deepStrictEqual(outcomes.map((outcome) => outcome.status), ["rejected", "rejected", "rejected"], fail);
+        state.fail = null;
+        assert.strictEqual((await repository.listAccountGroups(1)).length, 1, `${fail}: the next read`);
+    }
+});
+
+test("sends a shared group read again once for all its callers when a connection is lost", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const { repository, sent, errors, give } = groupDatabase();
+    for (let owner = 1; owner <= 50; owner += 1) give("account", owner, "staff");
+    for (const code of ["PROTOCOL_CONNECTION_LOST", "ECONNRESET", "ECONNREFUSED", "EPIPE", "ER_CON_COUNT_ERROR", "ER_SERVER_SHUTDOWN", "ER_QUERY_INTERRUPTED"]) {
+        sent.length = 0;
+        errors.push(databaseError(code));
+        const reads = Promise.all(Array.from({ length: 200 }, (_, index) => repository.listAccountGroups(1 + index % 50)));
+        await pass(context, 10);
+        assert.strictEqual(sent.length, 2, `${code}: one query and one retry for 200 callers`);
+        assert.ok((await reads).every((groups) => groups.length === 1), code);
+    }
+});
+
+test("retries a shared group read for plain and cross-realm connection errors", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const { repository, sent, errors, give } = groupDatabase();
+    const foreign: unknown = runInNewContext('Object.assign(new Error("reset"), { code: "ECONNRESET" })');
+    assert.ok(!(foreign instanceof Error));
+    give("account", 1, "staff");
+    for (const error of [{ code: "ECONNRESET", message: "reset" }, foreign]) {
+        sent.length = 0;
+        errors.push(error);
+        const reads = Promise.allSettled([repository.listAccountGroups(1), repository.listAccountGroups(1)]);
+        await pass(context, 10);
+        assert.strictEqual(sent.length, 2, "one retry for both callers");
+        for (const result of await reads) {
+            assert.ok(result.status === "fulfilled");
+            assert.strictEqual(result.value[0].key, "staff");
+        }
+    }
+});
+
+test("rejects permanent or unrecognized group read errors unchanged without retrying", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const { repository, sent, errors } = groupDatabase();
+    for (const error of [
+        null, undefined, "ECONNRESET", { message: "ECONNRESET" },
+        { code: ["ECONNRESET"] }, { code: "ER_ACCESS_DENIED_ERROR" },
+    ]) {
+        sent.length = 0;
+        errors.push(error);
+        const read = Promise.allSettled([repository.listCharacterGroups(1)]);
+        await pass(context, 10);
+        const [result] = await read;
+        assert.ok(result.status === "rejected");
+        assert.strictEqual(result.reason, error);
+        assert.strictEqual(sent.length, 1);
+    }
+});
+
+test("gives up a group read after a few retries and starts afresh for the next one", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const { repository, sent, errors, give } = groupDatabase();
+    give("account", 1, "admin");
+    errors.push(...Array.from({ length: 5 }, () => databaseError("ECONNREFUSED")));
+    const outcome = repository.listAccountGroups(1).then(() => "answered", codeOf);
+    await pass(context, 480);
+    assert.strictEqual(sent.length, 4);
+    await pass(context, 60);
+    assert.strictEqual(sent.length, 5);
+    assert.strictEqual(await outcome, "ECONNREFUSED");
+    await pass(context, 10_000);
+    assert.strictEqual(sent.length, 5, "a read that failed is still being sent");
+    const next = repository.listAccountGroups(1);
+    await pass(context, 0);
+    assert.strictEqual((await next).length, 1);
+});
+
+test("stops sending a group read again when its failures take long themselves", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const { repository, sent, state } = groupDatabase();
+    state.hold = true;
+    const outcome = repository.listAccountGroups(1).then(() => "answered", codeOf);
+    for (let failure = 0; failure < 3; failure += 1) {
+        await pass(context, 600);
+        sent.at(-1)?.lose(databaseError("ECONNRESET"));
+    }
+    await pass(context, 0);
+    assert.strictEqual(await outcome, "ECONNRESET");
+    assert.strictEqual(sent.length, 3, "a retry was sent more than a second after the first failure");
+});
+
+test("never sends a group read again for an error that stays", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const { repository, sent, errors } = groupDatabase();
+    for (const code of ["ER_NO_SUCH_TABLE", "ER_PARSE_ERROR", "ER_ACCESS_DENIED_ERROR", "HMP_MYSQL_CLOSED", "ETIMEDOUT"]) {
+        sent.length = 0;
+        errors.push(databaseError(code));
+        const outcomes = Promise.all([1, 2, 3].map((owner) => repository.listAccountGroups(owner).then(() => "answered", codeOf)));
+        await pass(context, 3000);
+        assert.deepStrictEqual(await outcomes, [code, code, code]);
+        assert.strictEqual(sent.length, 1, code);
+    }
+});
+
+test("a group removed while its read is sent again is not reported", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const { repository, sent, state, give } = groupDatabase();
+    give("character", 1, "staff");
+    state.hold = true;
+    const read = repository.listCharacterGroups(1);
+    await pass(context, 0);
+    sent[0].lose(databaseError("PROTOCOL_CONNECTION_LOST"));
+    assert.strictEqual(await repository.removeGroup("character", 1, "staff"), true);
+    state.hold = false;
+    await pass(context, 10);
+    assert.deepStrictEqual(await read, []);
+});
+
+test("repeats at most one unanswered group read at a time", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const { repository, sent, state, give } = groupDatabase();
+    for (const owner of [1, 2, 3]) give("account", owner, "staff");
+    state.hold = true;
+    const reads: Array<Promise<HmpCoreGroup[]>> = [];
+    for (const owner of [1, 2, 3]) {
+        reads.push(repository.listAccountGroups(owner));
+        await pass(context, 0);
+    }
+    await pass(context, 1990);
+    assert.strictEqual(sent.length, 3, "repeated too early");
+    await pass(context, 60_000);
+    assert.strictEqual(sent.length, 4, "unanswered repeats pile up");
+
+    state.hold = false;
+    sent[3].release();
+    await pass(context, 6000);
+    assert.deepStrictEqual((await Promise.all(reads)).map((groups) => groups.length), [1, 1, 1]);
+    assert.strictEqual(sent.length, 6, "one repeat for each read");
+    await pass(context, 10_000);
+    assert.strictEqual(sent.length, 6);
+});
+
+test("a late answer changes nothing once the repeated group read was answered", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    for (const late of ["answer", "failure"]) {
+        const { repository, sent, state, give } = groupDatabase();
+        give("account", 1, "admin");
+        state.hold = true;
+        const read = repository.listAccountGroups(1);
+        await pass(context, 0);
+        assert.strictEqual(await repository.removeGroup("account", 1, "admin"), true);
+        await pass(context, 2000);
+        assert.strictEqual(sent.length, 2);
+        sent[1].release();
+        assert.deepStrictEqual(await read, []);
+
+        state.hold = false;
+        if (late === "answer") sent[0].release();
+        else sent[0].lose(databaseError("PROTOCOL_CONNECTION_LOST"));
+        await pass(context, 1000);
+        assert.strictEqual(sent.length, 2, "a read nobody waits for was sent again");
+        const next = repository.listAccountGroups(1);
+        await pass(context, 0);
+        assert.deepStrictEqual(await next, [], "the late answer was kept");
+    }
+});
+
+test("waits for the first group read when the repeated one fails", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const { repository, sent, state, give } = groupDatabase();
+    give("account", 1, "admin");
+    state.hold = true;
+    const read = repository.listAccountGroups(1);
+    await pass(context, 2000);
+    sent[1].lose(databaseError("ECONNREFUSED"));
+    await pass(context, 5000);
+    assert.strictEqual(sent.length, 2);
+    sent[0].release();
+    assert.strictEqual((await read).length, 1);
+});
+
+test("never sends a group write again", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const { repository, writes, errors } = groupDatabase();
+    for (const write of [() => repository.setGroup("account", 1, "admin", 1, {}), () => repository.removeGroup("account", 1, "admin")]) {
+        writes.length = 0;
+        errors.push(databaseError("PROTOCOL_CONNECTION_LOST"));
+        const outcome = write().then(() => "written", codeOf);
+        await pass(context, 5000);
+        assert.strictEqual(await outcome, "PROTOCOL_CONNECTION_LOST");
+        assert.strictEqual(writes.length, 1);
+    }
+});
+
+test("a check rejects when one of the two group tables cannot be read", async () => {
+    const { core, repository } = setup();
+    const groups = groupDatabase();
+    repository.listAccountGroups = groups.repository.listAccountGroups;
+    repository.listCharacterGroups = groups.repository.listCharacterGroups;
+    await core.start();
+    const staff = player(1, "Staff", { steamId: "100" });
+    const session = await core.connect(staff);
+    assert.ok(session);
+    const character = await core.characters.create(staff, { name: "Staff" });
+    await core.characters.select(staff, character.id);
+    groups.give("account", session.account.id, "admin");
+    for (const working of [0, 1]) {
+        groups.sent.length = 0;
+        groups.state.hold = true;
+        const checks = Promise.all(["admin", "prefect"].map((key) => core.groups.has(staff, key).then(String, codeOf)));
+        await until(() => groups.sent.length === 1, "the account read");
+        if (working) {
+            groups.sent[0].release();
+            await until(() => groups.sent.length === 2, "the character read");
+        }
+        groups.sent[working].lose(databaseError("ER_NO_SUCH_TABLE"));
+        assert.deepStrictEqual(await checks, ["ER_NO_SUCH_TABLE", "ER_NO_SUCH_TABLE"]);
+    }
+});
+
+test("a reused player ID and a character switch get only their own groups", async () => {
+    const { core, repository } = setup();
+    const groups = groupDatabase();
+    repository.listAccountGroups = groups.repository.listAccountGroups;
+    repository.listCharacterGroups = groups.repository.listCharacterGroups;
+    await core.start();
+    const staff = player(7, "Staff", { steamId: "100" });
+    const staffSession = await core.connect(staff);
+    assert.ok(staffSession);
+    groups.give("account", staffSession.account.id, "admin");
+
+    groups.state.hold = true;
+    const asked = core.groups.has(staff, "admin");
+    await until(() => groups.sent.length === 1, "the read for the first player");
+    await core.disconnect(staff);
+    const visitor = player(7, "Visitor", { steamId: "200" });
+    await core.connect(visitor);
+    const visitorAsked = core.groups.has(visitor, "admin");
+    await until(() => groups.sent.length === 2, "the read for the second player");
+    groups.state.hold = false;
+    for (const query of groups.sent) query.release();
+    assert.strictEqual(await asked, true);
+    assert.strictEqual(await visitorAsked, false);
+
+    const prefect = await core.characters.create(visitor, { name: "Prefect" });
+    const student = await core.characters.create(visitor, { name: "Student" });
+    groups.give("character", prefect.id, "prefect");
+    await core.characters.select(visitor, prefect.id);
+    assert.deepStrictEqual(await Promise.all([core.groups.has(visitor, "prefect"), core.groups.has(visitor, "admin")]), [true, false]);
+    await core.characters.select(visitor, student.id);
+    assert.deepStrictEqual(await Promise.all([core.groups.has(visitor, "prefect"), core.groups.has(visitor, "admin")]), [false, false]);
 });
 
 function joining(ticket: string, ids: Partial<HogwartsMpPendingConnection> = {}) {
