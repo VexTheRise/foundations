@@ -20,6 +20,9 @@ const ASSIGNMENTS_METADATA_KEY = "hmp-spells:loadout-assignments";
 const COOLDOWNS_METADATA_KEY = "hmp-spells:cooldowns";
 // How long after the server sends Nox a reported Lumos or Nox cast is taken for it.
 const NOX_WINDOW_MS = 1500;
+// How long cast reports go by a player's resolved policy. Every change made through Foundations resolves it again at
+// once, so this only bounds an edit made to the database directly.
+const POLICY_TTL_MS = 30_000;
 
 function sanitizeEntitlements(raw: unknown): HmpSpellEntitlements {
     const value = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
@@ -162,6 +165,7 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
         }
         if (JSON.stringify(previous) === JSON.stringify(assignments)) return false;
         await core.metadata.setCharacter(character.id, ASSIGNMENTS_METADATA_KEY, { version: 2, assignments });
+        resolved.delete(Number(player.id));
         if (syncClient) await sync(player);
         dependencies.emit?.("hmp:spells:assignments", { ...contextPayload(player, null, context, character), assignments });
         return true;
@@ -194,7 +198,7 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
         return setAssignments(player, next, context);
     }
 
-    async function resolve(player: P) {
+    async function lookup(player: P) {
         if (stopped) throw new Error("hmp-spells is stopped");
         const character = activeCharacter(player);
         const [groups, entitlements, assignments] = await Promise.all([
@@ -206,6 +210,44 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
         // An active character owns its count instead of inheriting the previous character's perks.
         if (character && policy.bonusLoadouts === null) policy.bonusLoadouts = 0;
         return { player, character, groups, entitlements, assignments, providers: providerList(), policy };
+    }
+
+    // Each player's policy as last resolved, for the session and character it was resolved in. A cast report reads it
+    // here instead of from the database; a sync, which follows every group, grant, rule, provider and definition
+    // change, resolves it again.
+    const resolved = new Map<number, { sessionKey: string; characterId: number | null; at: number; value: ReturnType<typeof lookup> }>();
+
+    function sessionKey(player: P): string | null {
+        const session = core.sessions.get(player);
+        if (!session) return null;
+        const key = ("sessionId" in session ? session.sessionId : undefined) ?? session.connectedAt;
+        return typeof key === "string" && key.length > 0 ? key : null;
+    }
+
+    function resolve(player: P): ReturnType<typeof lookup> {
+        const value = lookup(player);
+        const id = Number(player?.id);
+        if (!Number.isSafeInteger(id)) return value;
+        const key = sessionKey(player);
+        if (!key) {
+            resolved.delete(id);
+            return value;
+        }
+        const entry = { sessionKey: key, characterId: activeCharacter(player)?.id ?? null, at: now(), value };
+        resolved.set(id, entry);
+        value.catch(() => { if (resolved.get(id) === entry) resolved.delete(id); });
+        return value;
+    }
+
+    function currentPolicy(player: P): ReturnType<typeof lookup> {
+        const kept = resolved.get(Number(player?.id));
+        if (kept && now() - kept.at < POLICY_TTL_MS && kept.sessionKey === sessionKey(player)
+            && kept.characterId === (activeCharacter(player)?.id ?? null)) return kept.value;
+        return resolve(player);
+    }
+
+    function forgetPolicies(characterId: number): void {
+        for (const [id, entry] of resolved) if (entry.characterId === characterId) resolved.delete(id);
     }
 
     // hmp-core creates the session only after an awaited database round-trip, so playerConnect and the
@@ -538,6 +580,8 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
         // run SlotSpellFromCode while the native menu is open, replaying sound/UI side effects.
         acceptClientAssignments: (player: P, assignments: HmpSpellLoadoutAssignments, context = {}) => setAssignments(player, assignments, context, false),
         policy: Object.freeze({ resolve, sync, syncAll }),
+        currentPolicy,
+        forgetPolicies,
         rules: Object.freeze({
             register, unregister, clear: clearRules,
             list: (resource?: string) => [...runtimeRules.values()].filter((rule) => !resource || rule.resource === resource).map((rule) => ({ ...rule })),
@@ -570,7 +614,7 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
         }),
         acceptLessonResult,
         // A character's cooldowns outlive a rejoin; a player's without one do not.
-        forgetPlayer: (player: P) => { pendingLessons.delete(Number(player.id)); noxSent.delete(Number(player.id)); casting.forget(player); cooldowns.forget(player); },
+        forgetPlayer: (player: P) => { resolved.delete(Number(player.id)); pendingLessons.delete(Number(player.id)); noxSent.delete(Number(player.id)); casting.forget(player); cooldowns.forget(player); },
         noxPending,
         syncCasting: casting.sync,
         cooldown: cooldowns.set, clearCooldowns, coolingDown: cooldowns.coolingDown, loadCooldowns: cooldowns.load, syncCooldowns: cooldowns.sync, releaseCooldowns: cooldowns.release, castRecord,
@@ -589,7 +633,7 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
         }),
         status: () => ({ state: stopped ? "stopped" as const : "ready" as const, catalogSize: catalog.list().length, configuredRules: config.rules.length, runtimeRules: runtimeRules.size, providers: runtimeProviders.size, definitions: definitionOwners.size, syncedPlayers: synced.size, castingLocks: casting.count(), uptimeMs: now() - startedAt }),
         stop: () => {
-            stopped = true; synced.clear(); runtimeRules.clear(); runtimeProviders.clear();
+            stopped = true; synced.clear(); resolved.clear(); runtimeRules.clear(); runtimeProviders.clear();
             for (const entry of [...definitionOwners.values()]) dropDefinition(entry);
             retiredLocks.clear(); pendingLessons.clear(); casting.stop(); cooldowns.stop();
         },

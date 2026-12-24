@@ -177,8 +177,9 @@ async function run(): Promise<void> {
     let hasActiveCharacter = true;
     let sessionReady = true;
     let effectiveCalls = 0;
+    const session = { playerId: 7, sessionId: "test" };
     const core = {
-        sessions: { isReady: () => sessionReady },
+        sessions: { isReady: () => sessionReady, get: () => sessionReady ? { ...session } : null },
         characters: { active: () => hasActiveCharacter ? ({ id: activeCharacterId, accountId: 1, slot: 1, name: "Test", status: "active", createdAt: "", updatedAt: "", deletedAt: null }) : null },
         groups: { effective: async () => { effectiveCalls++; return [{ scope: "character", key: "job:auror", grade: 2, metadata: {} }]; } },
         metadata: {
@@ -940,4 +941,206 @@ async function run(): Promise<void> {
     store.stop();
 }
 
-run().then(() => console.log("hmp-spells tests passed"));
+// A cast report goes by the policy last resolved: one database read per change, not one per cast, and never a policy
+// from another session or character, or one a change made through Foundations has replaced.
+async function castPolicy(): Promise<void> {
+    let clock = 1_000;
+    let reads = 0;
+    let failReads = false;
+    let characterId: number | null = 7;
+    let session: { playerId: number; sessionId?: string; connectedAt?: string } | null | undefined =
+        { playerId: 3, sessionId: "first", connectedAt: "same" };
+    let groups = [{ scope: "character", key: "job:auror", grade: 0, metadata: {} }];
+    // Reads held open by a test, answered in the order it chooses.
+    const held: Array<{ groups: typeof groups; release: () => void; fail: () => void }> = [];
+    let holdReads = false;
+    const metadata = new Map<string, unknown>();
+    const caster = { id: 3, nickname: "Caster", emit() {} };
+    const core = {
+        sessions: { isReady: () => !!session, get: () => session && { ...session } },
+        characters: { active: () => !session || characterId === null ? null : { id: characterId, accountId: 1, slot: 1, name: "Caster", status: "active", createdAt: "", updatedAt: "", deletedAt: null } },
+        groups: {
+            effective: async () => {
+                reads++;
+                if (failReads) throw new Error("database unavailable");
+                if (!session) throw new Error("Player does not have a ready hmp-core session");
+                const answer = groups.map((group) => ({ ...group }));
+                if (holdReads) await new Promise<void>((release, fail) => held.push({ groups: answer, release, fail: () => fail(new Error("database unavailable")) }));
+                return answer;
+            },
+        },
+        metadata: {
+            getCharacter: async (id: number, key: string) => metadata.get(`${id}:${key}`),
+            setCharacter: async (id: number, key: string, value: unknown) => { metadata.set(`${id}:${key}`, value); return value; },
+        },
+    };
+    const service = createSpellService({
+        core: core as never,
+        config: { command: "spells", enableCommands: false, adminGroups: [], rules: [normalizeRule({ id: "auror", resource: "test", priority: 100, action: "allow", spells: ["Stupefy"], match: { groups: [{ key: "job:auror", minimumGrade: 2 }] } }, 0)], definitions: [], lessons: [], maxCastReportsPerSecond: 12, ...CAST_DEFAULTS, speech: SPEECH_OFF },
+        players: () => [caster], now: () => clock,
+    });
+    const unlocked = async () => (await service.currentPolicy(caster)).policy.unlockSpells;
+    const auror = (grade: number) => { groups = [{ scope: "character", key: "job:auror", grade, metadata: {} }]; };
+
+    assert.notStrictEqual(core.sessions.get(), core.sessions.get());
+    assert.deepStrictEqual(await Promise.all([unlocked(), unlocked(), unlocked()]), [[], [], []]);
+    assert.strictEqual(reads, 1, "simultaneous misses share a read across session copies");
+    for (let cast = 0; cast < 5; cast++) await unlocked();
+    assert.strictEqual(reads, 1, "casts after the first read nothing from the database");
+
+    // Group changes: hmp-spells syncs the players a change is about, and the sync's read is what the next cast uses.
+    auror(2);
+    await service.policy.sync(caster);
+    assert.deepStrictEqual(await unlocked(), ["Spell_Stupefy"], "a group joined reaches the next cast");
+    const afterSync = reads;
+    await unlocked();
+    assert.strictEqual(reads, afterSync, "the sync's own read is what casts use");
+    auror(1);
+    await service.policy.sync(caster);
+    assert.deepStrictEqual(await unlocked(), [], "a rank lowered takes the spell from the next cast");
+    auror(2);
+    await service.policy.sync(caster);
+
+    await service.grants.grant(caster, "Incendio");
+    assert.deepStrictEqual(await unlocked(), ["Spell_Incendio", "Spell_Stupefy"], "a grant reaches the next cast");
+    await service.grants.revoke(caster, "Incendio");
+    assert.deepStrictEqual(await unlocked(), ["Spell_Stupefy"], "a revoke reaches the next cast");
+
+    // Another resource writing the grants through hmp-core, without hmp-spells: hmp:metadata:changed forgets them.
+    metadata.set(`7:${METADATA_KEY}`, { version: 1, spells: ["Spell_Confringo"] });
+    service.forgetPolicies(99);
+    assert.deepStrictEqual(await unlocked(), ["Spell_Stupefy"], "forgetting another character's policies leaves this one");
+    service.forgetPolicies(7);
+    assert.deepStrictEqual(await unlocked(), ["Spell_Confringo", "Spell_Stupefy"], "an outside grant reaches the next cast once its change is heard");
+    metadata.delete(`7:${METADATA_KEY}`);
+    service.forgetPolicies(7);
+    assert.deepStrictEqual(await unlocked(), ["Spell_Stupefy"], "an outside revoke reaches the next cast once its change is heard");
+
+    const assignments: HmpSpellLoadoutAssignments = [["native:Lumos", null, null, null], [null, null, null, null], [null, null, null, null], [null, null, null, null]];
+    await service.acceptClientAssignments(caster, assignments);
+    assert.deepStrictEqual((await service.currentPolicy(caster)).assignments, assignments, "a client's slots, saved without a sync, are not hidden behind the kept policy");
+
+    const disposeRule = service.rules.register({ id: "lumos", resource: "hmp-test", priority: 50, action: "allow", spells: ["Lumos"] });
+    assert.deepStrictEqual(await unlocked(), ["Spell_Lumos", "Spell_Stupefy"], "a registered rule reaches the next cast");
+    disposeRule();
+    assert.deepStrictEqual(await unlocked(), ["Spell_Stupefy"], "an unregistered rule leaves the next cast");
+    service.rules.register({ id: "deny-stupefy", resource: "hmp-arena", priority: 1, action: "deny", spells: ["Stupefy"] });
+    assert.deepStrictEqual(await unlocked(), [], "a deny rule takes the spell from the next cast");
+    service.rules.clear("hmp-arena");
+    assert.deepStrictEqual(await unlocked(), ["Spell_Stupefy"], "a stopped resource's rules leave the next cast");
+
+    // Characters and sessions are part of the key.
+    auror(0);
+    characterId = 8;
+    assert.deepStrictEqual(await unlocked(), [], "another character never casts with the last one's policy");
+    assert.strictEqual((await service.currentPolicy(caster)).character?.id, 8);
+    auror(2);
+    characterId = 7;
+    assert.deepStrictEqual(await unlocked(), ["Spell_Stupefy"], "switching back reads the first character again");
+    auror(0);
+    session = { playerId: 3, sessionId: "second", connectedAt: "same" };
+    assert.deepStrictEqual(await unlocked(), [], "a new session on the same player id and character never inherits the old one's policy");
+    characterId = null;
+    await unlocked();
+    for (const missing of [null, undefined]) {
+        session = missing;
+        await assert.rejects(() => service.currentPolicy(caster), /session/);
+    }
+    characterId = 7;
+    session = { playerId: 3, connectedAt: "legacy-first" };
+    auror(2);
+    const beforeLegacy = reads;
+    assert.deepStrictEqual(await unlocked(), ["Spell_Stupefy"]);
+    await unlocked();
+    assert.strictEqual(reads, beforeLegacy + 1, "an older Core can reuse a copied session by connectedAt");
+    auror(0);
+    session = { playerId: 3, connectedAt: "legacy-second" };
+    assert.deepStrictEqual(await unlocked(), [], "a changed connectedAt invalidates a legacy session");
+
+    session = { playerId: 3 };
+    auror(2);
+    assert.deepStrictEqual(await unlocked(), ["Spell_Stupefy"]);
+    auror(0);
+    assert.deepStrictEqual(await unlocked(), [], "a session without a key cannot reuse a policy");
+    session = { playerId: 3, sessionId: "third" };
+
+    // Expiry: a change made around Foundations, straight in the database, shows once the kept policy is 30 s old.
+    await unlocked();
+    auror(2);
+    const beforeExpiry = reads;
+    clock += 29_999;
+    assert.deepStrictEqual(await unlocked(), [], "a kept policy stands within its lifetime");
+    clock += 1;
+    assert.deepStrictEqual(await unlocked(), ["Spell_Stupefy"], "and is read again at exactly 30 s");
+    assert.strictEqual(reads, beforeExpiry + 1);
+
+    // An older read that finishes after a newer one never replaces it.
+    holdReads = true;
+    auror(0);
+    clock += 30_000;
+    const older = service.currentPolicy(caster);
+    auror(2);
+    const newer = service.policy.sync(caster);
+    assert.strictEqual(held.length, 2);
+    held[1].release();
+    await newer;
+    held[0].release();
+    await older;
+    holdReads = false;
+    held.length = 0;
+    assert.deepStrictEqual(await unlocked(), ["Spell_Stupefy"], "the read begun last is the one kept");
+
+    // An older read that fails after a newer one succeeded leaves the newer one kept.
+    holdReads = true;
+    clock += 30_000;
+    const failing = service.currentPolicy(caster);
+    const succeeding = service.policy.sync(caster);
+    held[1].release();
+    await succeeding;
+    held[0].fail();
+    await assert.rejects(failing, /database unavailable/);
+    holdReads = false;
+    held.length = 0;
+    const afterLateFailure = reads;
+    assert.deepStrictEqual(await unlocked(), ["Spell_Stupefy"]);
+    assert.strictEqual(reads, afterLateFailure, "a late failure does not throw away the newer policy");
+
+    // A change heard while a read is under way is not undone by that read.
+    holdReads = true;
+    clock += 30_000;
+    auror(2);
+    const during = service.currentPolicy(caster);
+    auror(0);
+    service.forgetPlayer(caster);
+    holdReads = false;
+    const readsBefore = reads;
+    assert.deepStrictEqual(await unlocked(), [], "a cast after the change reads again rather than wait on the earlier read");
+    assert.strictEqual(reads, readsBefore + 1);
+    held[0].release();
+    await during;
+    held.length = 0;
+    assert.deepStrictEqual(await unlocked(), [], "the earlier read, finishing late, is not kept");
+
+    // Failures fail closed: no older policy stands in for a read that failed.
+    auror(2);
+    await service.policy.sync(caster);
+    auror(0);
+    failReads = true;
+    await assert.rejects(() => service.policy.sync(caster), /database unavailable/);
+    await assert.rejects(() => service.currentPolicy(caster), /database unavailable/, "a failed refresh leaves no policy to fall back on");
+    failReads = false;
+    assert.deepStrictEqual(await unlocked(), [], "a failed read is not kept");
+
+    service.forgetPlayer(caster);
+    failReads = true;
+    await assert.rejects(() => service.currentPolicy(caster), /database unavailable/, "a forgotten player's next cast reads again");
+    failReads = false;
+
+    await unlocked();
+    service.stop();
+    await assert.rejects(() => service.currentPolicy(caster), /stopped/, "a stopped service keeps no policy");
+}
+
+// A test left waiting on a promise that never settles would otherwise end the process as a pass.
+process.exitCode = 1;
+run().then(castPolicy).then(() => { process.exitCode = 0; console.log("hmp-spells tests passed"); });

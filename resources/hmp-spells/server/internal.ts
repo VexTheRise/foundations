@@ -60,6 +60,11 @@ export interface SpellService<P extends HmpSpellPlayer> extends HmpSpellsServer<
     // The client's word that an offered lesson ended; only the pending offer's token counts.
     acceptLessonResult(player: P, result: { token?: unknown; status?: unknown; reason?: unknown }): Promise<boolean>;
     forgetPlayer(player: P): void;
+    // The policy a cast or stop report is checked against: the one last resolved in the player's session for their
+    // character, while it is fresh.
+    currentPolicy: HmpSpellsServer<P>["policy"]["resolve"];
+    // Another resource changed a character's grants or loadout slots through hmp-core: its next report reads them.
+    forgetPolicies(characterId: number): void;
     // A client (re)started hmp-spells and holds nothing; re-send any casting lock the server keeps.
     syncCasting(player: P): void;
     // Whether a reported cast falls in a cooldown the server set, by the spell's path or id or its name.

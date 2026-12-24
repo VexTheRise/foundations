@@ -20,8 +20,9 @@ const chat = [];
 const metadata = new Map();
 let activeCharacter = null;
 const player = { id: 1, nickname: "Smoke", emit(name, payload) { serverReplies.push({ name, payload }); }, sendChat(message) { chat.push(message); } };
+const coreSession = { playerId: 1, sessionId: "test" };
 const core = {
-    sessions: { isReady: () => true },
+    sessions: { isReady: () => true, get: () => ({ ...coreSession }) },
     characters: { active: () => activeCharacter },
     groups: { effective: async () => [], has: async () => true, staff: async () => true },
     metadata: {
@@ -417,7 +418,147 @@ async function groupChangeContract() {
     delete core.sessions.all;
 }
 
-groupChangeContract().then(assignmentSaveContract).then(() => console.log("hmp-spells bundle contract passed")).catch((error) => {
+// Cast and stop reports go by the policy last resolved; every change made through Foundations reaches the next one,
+// and an incantation, which the server answers by telling the client to cast, always reads the database.
+async function policyCacheContract() {
+    let reads = 0;
+    let groups = [];
+    let session = { playerId: 5, sessionId: "first", connectedAt: "same" };
+    const character = { id: 50 };
+    const stored = new Map();
+    const handlers = new Map();
+    const emits = [];
+    const replies = [];
+    const exported = new Map();
+    const caster = { id: 5, nickname: "Caster", emit: (name, payload) => replies.push({ name, payload }) };
+    const cacheCore = {
+        sessions: { isReady: () => !!session, get: () => session && { ...session }, all: () => session ? [{ player: caster, ...session, account: { id: 500 }, character: { ...character } }] : [] },
+        characters: { active: () => session ? { ...character } : null },
+        groups: {
+            effective: async () => { reads++; if (!session) throw new Error("no session"); return groups.map((group) => ({ ...group })); },
+            has: async () => false,
+        },
+        metadata: {
+            getCharacter: async (id, key) => stored.get(`${id}:${key}`),
+            setCharacter: async (id, key, value) => { stored.set(`${id}:${key}`, value); return value; },
+        },
+    };
+    const auror = [{ scope: "character", key: "auror", grade: 1, metadata: {} }];
+    delete require.cache[serverBundle];
+    const hostSpells = global.Spells;
+    delete global.Spells;
+    global.Exports = { register: (name, value) => exported.set(name, value) };
+    global.Imports = { get: (name) => name === "hmp-lib" ? {
+        logger: { create: () => logger },
+        config: {
+            load: (_path, options) => ({ ...options.defaults, maxCastReportsPerSecond: 60, speech: { enabled: true, maxPerSecond: 10 },
+                rules: [{ id: "aurors", resource: "hmp-spells", priority: 100, action: "allow", spells: ["Incendio"], match: { groups: [{ key: "auror", minimumGrade: 1 }] } }] }),
+            env: { boolean: (_value, fallback) => fallback },
+        },
+        player: { find: () => caster },
+    } : cacheCore };
+    global.PlayerManager = { getAll: () => [caster], getById: (id) => id === caster.id ? caster : null };
+    global.Events = {
+        on: (name, handler) => handlers.set(name, handler),
+        onClient: (name, handler) => handlers.set(`client:${name}`, handler),
+        emit: (name, payload) => emits.push({ name, payload }),
+    };
+    require(serverBundle);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+    const report = async (event, payload) => {
+        emits.length = 0;
+        handlers.get(`client:hmp-spells:${event}`)(caster, JSON.stringify(payload));
+        await settle();
+        return emits.find((entry) => entry.name === `hmp:spells:${event === "cast" ? "cast" : "stopped"}`)?.payload;
+    };
+    const incendio = async () => (await report("cast", { spell: "/Game/Spells/Incendio/DA_IncendioSpellRecord", name: "Incendio" }))?.entitled;
+
+    handlers.get("client:hmp-spells:ready")(caster);
+    await settle();
+    const afterReady = reads;
+    assert.strictEqual(await incendio(), false);
+    assert.strictEqual(await incendio(), false);
+    assert.strictEqual(reads, afterReady, "casts after the join-time sync read nothing");
+
+    groups = auror;
+    handlers.get("hmp:groups:changed")({ action: "set", ownerId: 50, group: { scope: "character", key: "auror", grade: 1 } });
+    assert.strictEqual(await incendio(), true, "a group joined through hmp-core reaches the very next cast");
+    assert.strictEqual((await report("stopped", { spell: "/Game/Spells/Incendio/DA_IncendioSpellRecord", name: "Incendio" })).entitled, true, "a stop report agrees with the cast");
+    groups = [];
+    handlers.get("hmp:groups:changed")({ action: "remove", scope: "character", ownerId: 50, key: "auror" });
+    assert.strictEqual(await incendio(), false, "a group left through hmp-core takes the spell from the very next cast");
+    groups = auror;
+    handlers.get("hmp:groups:changed")(undefined);
+    assert.strictEqual(await incendio(), true, "a change that names nobody reaches everyone's next cast");
+    groups = [];
+    handlers.get("hmp:groups:changed")(undefined);
+
+    stored.set(`50:hmp-spells:entitlements`, { version: 1, spells: ["Spell_Incendio"] });
+    handlers.get("hmp:metadata:changed")({ action: "set", scope: "character", ownerId: 50, key: "hmp-spells:entitlements" });
+    assert.strictEqual(await incendio(), true, "a grant another resource wrote through hmp-core reaches the very next cast");
+    stored.delete(`50:hmp-spells:entitlements`);
+    handlers.get("hmp:metadata:changed")({ action: "delete", scope: "character", ownerId: 50, key: "hmp-spells:entitlements" });
+    assert.strictEqual(await incendio(), false, "and so does its revoke");
+    const beforeUnrelated = reads;
+    handlers.get("hmp:metadata:changed")({ action: "set", scope: "character", ownerId: 50, key: "hmp-houses:house" });
+    handlers.get("hmp:metadata:changed")({ action: "set", scope: "account", ownerId: 50, key: "hmp-spells:entitlements" });
+    await incendio();
+    assert.strictEqual(reads, beforeUnrelated, "other metadata, or an account's, leaves the policy kept");
+
+    const forged = await report("cast", { spell: "/Game/Spells/Incendio/DA_IncendioSpellRecord", name: "Incendio", entitled: true, characterId: 1, policy: { unlockSpells: ["Spell_Incendio"] } });
+    assert.strictEqual(forged.entitled, false, "nothing the client sends reaches the verdict");
+    assert.strictEqual(forged.character.id, 50);
+
+    // A database edit made around Foundations: the incantation reads it at once; a cast report's advisory verdict
+    // within 30 s.
+    groups = auror;
+    replies.length = 0;
+    assert.strictEqual(await incendio(), false, "a cast report may still carry the verdict from before an edit made straight in the database");
+    handlers.get("client:hmp-spells:incantation")(caster, JSON.stringify({ id: "Incendio" }));
+    await settle();
+    assert.deepStrictEqual(replies.map((reply) => reply.name), ["hmp-spells:speech-cast"], "an incantation reads the edit at once");
+    groups = [];
+    replies.length = 0;
+    const beforeIncantation = reads;
+    handlers.get("client:hmp-spells:incantation")(caster, JSON.stringify({ id: "Incendio" }));
+    await settle();
+    assert.strictEqual(reads, beforeIncantation + 1, "every incantation reads the policy from the database");
+    assert.deepStrictEqual(replies.map((reply) => reply.name), [], "a revoke made straight in the database stops the next incantation's cast");
+
+    const beforeLock = reads;
+    assert.strictEqual(exported.get("casting").lock(caster, { resource: "hmp-arena", id: "match", aim: false }), true);
+    emits.length = 0;
+    handlers.get("client:hmp-spells:cast")(caster, JSON.stringify({ spell: "/Game/Spells/Incendio/DA_IncendioSpellRecord", name: "Incendio" }));
+    await settle();
+    assert.deepStrictEqual(emits.map((entry) => [entry.name, entry.payload.reason]), [["hmp:spells:cast-refused", "casting-locked"]], "a casting lock still refuses first");
+    assert.strictEqual(reads, beforeLock);
+    exported.get("casting").unlock(caster, "hmp-arena", "match");
+
+    await incendio();
+    const beforeDisconnect = reads;
+    handlers.get("playerDisconnect")(caster);
+    await incendio();
+    assert.strictEqual(reads, beforeDisconnect + 1, "a player who leaves is forgotten at once, so nothing is kept for them");
+    session = { playerId: 5, sessionId: "second", connectedAt: "same" };
+    const beforeReconnect = reads;
+    await incendio();
+    assert.strictEqual(reads, beforeReconnect + 1, "a player who left and came back is read again");
+    session = { playerId: 5, sessionId: "third", connectedAt: "same" };
+    await incendio();
+    assert.strictEqual(reads, beforeReconnect + 2, "a new session on the same player id is read again");
+    session = null;
+    emits.length = 0;
+    handlers.get("client:hmp-spells:cast")(caster, JSON.stringify({ spell: "/Game/Spells/Incendio/DA_IncendioSpellRecord", name: "Incendio" }));
+    await settle();
+    assert.strictEqual(emits.filter((entry) => entry.name === "hmp:spells:cast").length, 0, "no report goes out for a player whose session ended");
+
+    handlers.get("resourceStop")("hmp-spells");
+    global.Spells = hostSpells;
+}
+
+// A contract left waiting on a promise that never settles would otherwise end the process as a pass.
+process.exitCode = 1;
+groupChangeContract().then(assignmentSaveContract).then(policyCacheContract).then(() => { process.exitCode = 0; console.log("hmp-spells bundle contract passed"); }).catch((error) => {
     console.error(error);
     process.exitCode = 1;
 });

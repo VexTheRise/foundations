@@ -103,6 +103,12 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
   wave of logins cost queries for every player online at each one. A change that names an account or a
   character now re-resolves the sessions it names, as `hmp-blips` already does, and one that names nobody
   still re-resolves everyone.
+- `hmp-spells` checks a cast or stop report against the player's policy as last resolved instead of reading it
+  from the database for each report, which took four queries per cast from the shared pool. A sync resolves the
+  policy again after every group, grant, loadout, rule, provider and definition change, a grant or loadout
+  written through hmp-core by another resource drops it, and a policy from another session or character, or
+  30 seconds old, is read again. The session ID survives copies between resources. Older Core versions
+  use `connectedAt`. An incantation still reads the policy from the database each time.
 - `hmp-inventory` reads a character's container before it creates one. Opening or refreshing the screen,
   `get`, `count`, `has` (which shops and the bank menu call) and every add, remove, move and use first ran
   an `INSERT ... ON DUPLICATE KEY UPDATE` on the container, a write that waits for any transaction holding

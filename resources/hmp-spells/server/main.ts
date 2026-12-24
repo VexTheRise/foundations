@@ -7,7 +7,7 @@ import type { HmpSpellCastRefusal, HmpSpellCastRefusedReport, HmpSpellCastReport
 import type { TargetEntity, TargetLookup, TargetPlayer } from "./internal";
 
 const { loadConfig } = configModule;
-const { createSpellService } = serviceModule;
+const { createSpellService, ASSIGNMENTS_METADATA_KEY, METADATA_KEY } = serviceModule;
 const { checkCastTarget } = targetsModule;
 const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error);
 const Hmp = Imports.get<HmpLibServer<HmpSpellPlayer>>("hmp-lib");
@@ -125,6 +125,11 @@ function groupChangePlayers(change: unknown): HmpSpellPlayer[] | undefined {
             .map((session) => session.player);
     } catch (_) { return undefined; }
 }
+// Grants and loadout slots are character metadata, which another resource may write through hmp-core.
+Events.on("hmp:metadata:changed", (change: unknown) => {
+    const value = change as { scope?: unknown; ownerId?: unknown; key?: unknown } | null;
+    if (value?.scope === "character" && (value.key === METADATA_KEY || value.key === ASSIGNMENTS_METADATA_KEY)) spells.forgetPolicies(Number(value.ownerId));
+});
 Events.on("hmp:groups:changed", (change: unknown) => {
     const players = groupChangePlayers(change);
     (players ? Promise.all(players.map((player) => spells.policy.sync(player))) : spells.policy.syncAll())
@@ -270,7 +275,7 @@ function reportSpell(eventName: "hmp:spells:cast" | "hmp:spells:stopped", player
     if (refusal) { refuseCast(player, spell, name, refusal, now); return; }
     const target = cast?.target;
     const lockId = spells.catalog.resolve(name);
-    void spells.policy.resolve(player).then((resolution) => {
+    void spells.currentPolicy(player).then((resolution) => {
         const report: HmpSpellCastReport<HmpSpellPlayer> = {
             player,
             character: resolution.character,
@@ -332,6 +337,7 @@ Events.onClient("hmp-spells:incantation", (player: HmpSpellPlayer, raw: unknown)
     // Only a name the catalog knows; a raw lock id or an unknown name maps to nothing.
     const spell = spells.catalog.list().find((entry) => entry.name.toLowerCase() === id.toLowerCase());
     if (!spell) return;
+    // The server tells the client to cast here, so the policy is read afresh rather than taken as last resolved.
     void spells.policy.resolve(player).then((resolution) => {
         if (!resolution.character || !resolution.policy.unlockSpells.includes(spell.lockId)) {
             logger.debug(`Ignored incantation ${id} from #${player.id}: not unlocked`);
