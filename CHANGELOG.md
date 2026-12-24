@@ -126,6 +126,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-gauntlet` no longer ends a run that is still forming when its fighters die in the lobby, and a
+  fighter who died there no longer starts the run counted as down.
 - `hmp-emotes` keeps the figure standing when a player picks Place in the menu. Closing the menu for the
   placement made the server close it again, and that second close hid the figure being placed.
 - The `hmp-admin` player list shows every connected player in pages of 30 instead of stopping at the first 32,

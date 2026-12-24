@@ -529,7 +529,7 @@ Events.on("npcDied", (npcId: number) => {
 });
 
 function markDown(player: GauntletPlayer): void {
-    if (!run || !run.participants.includes(player.id)) return;
+    if (!run || run.state !== "running" || !run.participants.includes(player.id)) return;
     run.down.add(player.id);
     if (!endIfAllDown()) rehome();
 }

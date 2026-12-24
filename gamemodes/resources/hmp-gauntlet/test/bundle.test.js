@@ -110,6 +110,10 @@ async function runServer() {
 
     await gauntlet({ player: host, args: ["start"] });
     await gauntlet({ player: guest, args: ["join"] });
+    serverHandlers.get("playerDied")(host, null);
+    serverHandlers.get("playerDied")(guest, null);
+    await tick();
+    assert.deepStrictEqual(lifecycle.map((entry) => entry.type), ["create", "join"], "every fighter falling in the lobby ends nothing");
     await gauntlet({ player: host, args: ["begin"] });
     assert.deepStrictEqual(lifecycle.map((entry) => entry.type), ["create", "join", "start"]);
 
