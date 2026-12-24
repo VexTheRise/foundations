@@ -126,6 +126,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-emotes` keeps the figure standing when a player picks Place in the menu. Closing the menu for the
+  placement made the server close it again, and that second close hid the figure being placed.
 - The `hmp-admin` player list shows every connected player in pages of 30 instead of stopping at the first 32,
   and a staff warning now appears on the warned player's screen; it was recorded but never shown.
 - `hmp-doors` keeps grant changes with the character that requested them and drops outdated policy
