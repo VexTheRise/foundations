@@ -91,7 +91,8 @@ global.setTimeout = (callback, ms) => { const timer = { callback, ms, cleared: f
 global.clearTimeout = (timer) => { if (timer) timer.cleared = true; };
 let invulnerable = false;
 global.Key = { isDown: (key) => keys.has(key) };
-global.Game = { areControlsLocked: () => false, notify() {} };
+const notices = [];
+global.Game = { areControlsLocked: () => false, notify: (message) => { notices.push(message); } };
 global.Camera = { capture: () => ({ rotation: { pitch: 0, yaw: 0, roll: 0 } }) };
 global.LocalPlayer = {
     getPosition: () => ({ x: 0, y: 0, z: 0 }),
@@ -109,6 +110,8 @@ require(path.resolve(__dirname, "..", "dist", "client.js"));
 assert.ok(clientHandlers.has("hmp-admin:noclip"));
 assert.ok(clientHandlers.has("hmp-admin:freeze"));
 assert.ok(clientHandlers.has("resourceStop"));
+clientHandlers.get("hmp-admin:warning")(JSON.stringify({ id: 7, reason: "Language" }));
+assert.deepStrictEqual(notices.splice(0), ["Staff warning: Language"], "a warning reaches the player it is for");
 clientHandlers.get("hmp-admin:noclip")(JSON.stringify({ enabled: false }));
 assert.deepStrictEqual(fallResets, [], "a disable outside no-clip leaves the game's fall alone");
 clientHandlers.get("hmp-admin:freeze")(JSON.stringify({ frozen: false }));

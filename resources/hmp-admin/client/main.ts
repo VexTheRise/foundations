@@ -243,6 +243,10 @@ Events.on("hmp-admin:noclip", (raw: unknown) => {
 // ArcaneMP 1.17: from the landing the height is watched, so a step off a ledge into a further fall stays protected.
 Events.on("localLanded", () => { if (watchingLanding) pollForLanding(); });
 Events.on("hmp-admin:freeze", (raw: unknown) => setInputFrozen(parse<{ frozen?: boolean }>(raw, {}).frozen === true));
+Events.on("hmp-admin:warning", (raw: unknown) => {
+    const reason = String(parse<{ reason?: string }>(raw, {}).reason || "");
+    if (reason) Game.notify(`Staff warning: ${reason}`);
+});
 Events.on("hmp-admin:silence", () => { Audio.stopAll(); });
 Events.on("hmp-admin:silence-mode", (raw: unknown) => setSilenceMode(parse<{ enabled?: boolean }>(raw, {}).enabled === true));
 Events.on("playerRegionChanged", () => { if (silenceActive) Audio.stopAll(); });

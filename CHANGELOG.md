@@ -126,6 +126,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- The `hmp-admin` player list shows every connected player in pages of 30 instead of stopping at the first 32,
+  and a staff warning now appears on the warned player's screen; it was recorded but never shown.
 - `hmp-doors` keeps grant changes with the character that requested them and drops outdated policy
   replies and lock-picking checks when the player disconnects or changes character. A new
   `hmp-core` session ID distinguishes reconnects even when resources receive copies of the session.

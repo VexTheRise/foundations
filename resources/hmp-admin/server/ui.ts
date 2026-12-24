@@ -7,6 +7,9 @@ type AdminService = Pick<HmpAdmin<Player>, "permissions" | "players" | "actions"
 
 const MAX_INVENTORY_CHOICES = 32;
 const MAX_SPELL_CHOICES = 32;
+/** hmp-ui shows at most this many options in one menu, so a longer player list is shown in pages beside the page turns. */
+const MENU_OPTIONS = 32;
+const PLAYER_PAGE = MENU_OPTIONS - 2;
 type SpellOperation = "grant" | "revoke";
 const SEASON_NAMES = ["spring", "summer", "autumn", "winter"] as const;
 const SEASON_OPTIONS: HmpUiSelectOption[] = SEASON_NAMES.map((season) => ({ label: `${season[0].toUpperCase()}${season.slice(1)}`, value: season }));
@@ -67,6 +70,25 @@ function transmogOptions(ids: ReadonlyArray<string>, current = ""): HmpUiSelectO
             description: id === current ? `${id} · Current` : id,
         }))
         .sort((left, right) => left.label.localeCompare(right.label));
+}
+
+function playerPages(count: number): number {
+    return count <= MENU_OPTIONS ? 1 : Math.ceil(count / PLAYER_PAGE);
+}
+
+function playerOptions(players: HmpAdminPlayerSummary[], page = 0): HmpUiContextOption[] {
+    if (!players.length) return [{ id: "empty", title: "No ready players", disabled: true }];
+    const pages = playerPages(players.length);
+    const shown = pages > 1 ? players.slice(page * PLAYER_PAGE, (page + 1) * PLAYER_PAGE) : players;
+    return [
+        ...shown.map((target) => ({
+            id: `player:${target.playerId}`, title: `${target.nickname} · #${target.playerId}`,
+            description: `${target.character?.name || "No character"} · ${target.principal.trust} identity`,
+            metadata: [{ label: "Account", value: `#${target.account.id}` }, { label: "World", value: String(target.virtualWorld) }, { label: "Ping", value: `${target.ping}ms` }],
+        })),
+        ...(page + 1 < pages ? [{ id: `page:${page + 1}`, title: "Next page" }] : []),
+        ...(page > 0 ? [{ id: `page:${page - 1}`, title: "Previous page" }] : []),
+    ];
 }
 
 function inventoryOptions(inventory: Inventory, rawQuery = ""): HmpUiSelectOption[] {
@@ -462,15 +484,14 @@ function createAdminUi(options: { admin: AdminService; ui: Ui; banking: Banking;
     async function playersMenu(player: Player, capabilities: HmpAdminCapability[]): Promise<void> {
         try {
             const players = await admin.players.list(player);
-            const choice = await ui.context(player, {
+            const pages = playerPages(players.length);
+            const choose = (page: number) => ui.context(player, {
                 title: "Connected players",
-                description: `${players.length} account session(s) ready.`,
-                options: players.length ? players.slice(0, 32).map((target) => ({
-                    id: `player:${target.playerId}`, title: `${target.nickname} · #${target.playerId}`,
-                    description: `${target.character?.name || "No character"} · ${target.principal.trust} identity`,
-                    metadata: [{ label: "Account", value: `#${target.account.id}` }, { label: "World", value: String(target.virtualWorld) }, { label: "Ping", value: `${target.ping}ms` }],
-                })) : [{ id: "empty", title: "No ready players", disabled: true }],
+                description: `${players.length} account session(s) ready.${pages > 1 ? ` Page ${page + 1} of ${pages}.` : ""}`,
+                options: playerOptions(players, page),
             });
+            let choice = await choose(0);
+            while (choice?.startsWith("page:")) choice = await choose(Number(choice.slice(5)));
             if (choice?.startsWith("player:")) await playerMenu(player, Number(choice.slice(7)), capabilities);
         } catch (error) { notifyError(player, error); }
     }
@@ -734,4 +755,4 @@ function createAdminUi(options: { admin: AdminService; ui: Ui; banking: Banking;
     return Object.freeze({ open, close: (player: Player) => { openMenus.delete(player.id); return ui.close(player, "Admin menu closed"); }, moveEnded, status: () => ({ openMenus: openMenus.size }) });
 }
 
-export = { createAdminUi, inventoryOptions, inventoryItemField, spellOptions, transmogOptions, weatherOptions, WEATHER_PROFILES };
+export = { createAdminUi, inventoryOptions, playerOptions, playerPages, inventoryItemField, spellOptions, transmogOptions, weatherOptions, WEATHER_PROFILES };
