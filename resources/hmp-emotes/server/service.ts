@@ -68,6 +68,8 @@ function createEmoteService<P extends HmpEmotePlayer>(dependencies: EmoteDepende
     /** Players whose client has the game's emote wheel, and what each one's slots play. */
     const wheelClients = new Set<number>();
     const wheels = new Map<number, WheelSlot[]>();
+    /** Each account's last favourite change still running. */
+    const favoriteChanges = new Map<number, Promise<void>>();
     const wheelOn = () => config.enabled && config.wheel?.enabled === true;
     let state: ReturnType<EmoteService<P>["status"]>["state"] = "starting";
     let lastError = "";
@@ -142,24 +144,36 @@ function createEmoteService<P extends HmpEmotePlayer>(dependencies: EmoteDepende
 
     async function favoriteList(player: P): Promise<string[]> {
         const account = core.accounts.getByPlayer(player);
-        if (!account) return [];
-        const raw = await core.metadata.getAccount<unknown>(account.id, FAVORITES_KEY);
+        return account ? storedFavorites(account.id) : [];
+    }
+
+    async function storedFavorites(accountId: number): Promise<string[]> {
+        const raw = await core.metadata.getAccount<unknown>(accountId, FAVORITES_KEY);
         if (!Array.isArray(raw)) return [];
         return [...new Set(raw.filter((entry): entry is string => typeof entry === "string" && !!entry.trim() && entry.length <= 256))].slice(0, config.maxFavorites);
     }
 
+    // Favourites are a list read, changed and written whole, so one account's changes run one after another.
     async function favoriteToggle(player: P, rawPath: string): Promise<string[]> {
         const account = core.accounts.getByPlayer(player);
         if (!account) throw new Error("Player does not have a ready hmp-core account");
         const path = favoritePath(rawPath);
-        const values = await favoriteList(player);
+        const result = (favoriteChanges.get(account.id) || Promise.resolve()).then(() => changeFavorite(player, account.id, path));
+        const settled = result.then(() => undefined, () => undefined);
+        favoriteChanges.set(account.id, settled);
+        void settled.then(() => { if (favoriteChanges.get(account.id) === settled) favoriteChanges.delete(account.id); });
+        return result;
+    }
+
+    async function changeFavorite(player: P, accountId: number, path: string): Promise<string[]> {
+        const values = await storedFavorites(accountId);
         const at = values.indexOf(path);
         if (at >= 0) values.splice(at, 1);
         else {
             if (values.length >= config.maxFavorites) throw new Error(`Favourites are full (${config.maxFavorites})`);
             values.push(path);
         }
-        await core.metadata.setAccount(account.id, FAVORITES_KEY, values);
+        await core.metadata.setAccount(accountId, FAVORITES_KEY, values);
         emit(player, "hmp-emotes:favorites", { paths: values });
         refreshWheel(player);
         return values;
@@ -270,7 +284,9 @@ function createEmoteService<P extends HmpEmotePlayer>(dependencies: EmoteDepende
         get(rawName: string) { try { return effectiveMap().get(nameOf(rawName)) || null; } catch (_) { return null; } },
         async set(player: P, raw: HmpEmoteDefinition) {
             const definition = normalizeDefinition(raw);
-            if (effectiveMap().size >= config.maxAliases && !effectiveMap().has(definition.name)) throw new Error(`Alias list is full (${config.maxAliases})`);
+            // A rename frees the path's old name, so it fits a full list.
+            const kept = [...effectiveMap().values()].filter((entry) => entry.path !== definition.path);
+            if (kept.length >= config.maxAliases && !effectiveMap().has(definition.name)) throw new Error(`Alias list is full (${config.maxAliases})`);
             for (const entry of effectiveMap().values()) {
                 if (entry.path === definition.path && entry.name !== definition.name) {
                     await persist(player, { ...entry, path: "", source: "database", hidden: true });

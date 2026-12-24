@@ -117,6 +117,10 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-emotes` keeps every favourite a player stars or unstars in quick succession. A change
+  could read the list before the last one was saved, and its save then undid that one.
+- `hmp-emotes` lets an editor rename a server alias when the list already holds `maxAliases`. The rename was
+  refused as a new row, although it frees the old name.
 - `hmp-racing` keeps the HUD closed for a racer who retires with `/race leave`. The next update opened it
   again, showing **Out** until the race ended. A racer who falls or is disqualified still sees **Out**.
 - `hmp-mysql` moves `mysql2` from 3.23.4 to 3.25.0, which fixes an SQL injection

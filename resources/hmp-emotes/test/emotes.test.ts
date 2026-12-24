@@ -251,4 +251,51 @@ async function emoteWheel(): Promise<void> {
     service.stop();
 }
 
-run().then(playerActivities).then(retriedStart).then(emoteWheel).then(() => console.log("hmp-emotes tests passed"));
+async function quickFavoritesAndFullList(): Promise<void> {
+    const stored = new Map<number, string[]>();
+    let failWrites = 0;
+    const wait = () => new Promise((resolve) => setImmediate(resolve));
+    const make = (id: number) => ({ id, nickname: `Player ${id}`, emit() {}, sendChat() {} });
+    const [player, other] = [make(1), make(2)];
+    const service = createEmoteService<HmpEmotePlayer>({
+        database: {} as never,
+        repository: { start: async () => {}, list: async () => [], put: async () => {} } as never,
+        core: {
+            accounts: { getByPlayer: (who: { id: number }) => ({ id: who.id * 10 }) },
+            groups: { staff: async () => true },
+            metadata: {
+                getAccount: async (id: number) => { await wait(); return stored.get(id); },
+                setAccount: async (id: number, _key: string, value: string[]) => { await wait(); if (failWrites-- > 0) throw new Error("lost connection"); stored.set(id, [...value]); return value; },
+            },
+        } as never,
+        config: {
+            command: "emote", enabled: true, allowAll: true, maxFavorites: 3, maxAliases: 2,
+            editorGroups: [{ key: "admin", minimumGrade: 1 }], ui: { url: "fw://resources/hmp-emotes/dist/menu.html" },
+            aliases: { apple: "/Game/Apple.Apple", popcorn: "/Game/Popcorn.Popcorn" }, activities: [],
+        },
+        migrations: [], players: () => [player], events: { emit() {} }, now: () => 100,
+    });
+    await service.ready();
+
+    // Stars clicked before the first is saved each count, and one player's do not touch another's.
+    await Promise.all([service.favorites.toggle(player, "A/One"), service.favorites.toggle(other, "B/One"), service.favorites.toggle(player, "A/Two"), service.favorites.toggle(player, "A/One")]);
+    assert.deepStrictEqual([stored.get(10), stored.get(20)], [["A/Two"], ["B/One"]]);
+    // The limit holds for quick clicks too.
+    const results = await Promise.allSettled(["A/Three", "A/Four", "A/Five"].map((path) => service.favorites.toggle(player, path)));
+    assert.deepStrictEqual(results.map((result) => result.status), ["fulfilled", "fulfilled", "rejected"]);
+    assert.deepStrictEqual(stored.get(10), ["A/Two", "A/Three", "A/Four"]);
+    // A failed save does not hold up the next click.
+    failWrites = 1;
+    const [failed, next] = await Promise.allSettled([service.favorites.toggle(player, "A/Two"), service.favorites.toggle(player, "A/Three")]);
+    assert.deepStrictEqual([failed.status, next.status], ["rejected", "fulfilled"]);
+    assert.deepStrictEqual(stored.get(10), ["A/Two", "A/Four"]);
+
+    // A full alias list still takes a rename, which frees the old name, but no new row.
+    await assert.rejects(service.aliases.set(player, { name: "wave", path: "/Game/Wave.Wave", kind: "pose", channel: "FullBody" }), /Alias list is full \(2\)/);
+    await service.aliases.set(player, { name: "fruit", path: "/Game/Apple.Apple", kind: "pose", channel: "FullBody" });
+    assert.deepStrictEqual(service.emotes.list().map((entry) => entry.name), ["fruit", "popcorn"]);
+    await assert.rejects(service.aliases.set(player, { name: "wave", path: "/Game/Wave.Wave", kind: "pose", channel: "FullBody" }), /Alias list is full \(2\)/);
+    service.stop();
+}
+
+run().then(playerActivities).then(retriedStart).then(emoteWheel).then(quickFavoritesAndFullList).then(() => console.log("hmp-emotes tests passed"));
