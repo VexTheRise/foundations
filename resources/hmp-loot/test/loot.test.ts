@@ -427,7 +427,50 @@ async function run(): Promise<void> {
     console.log("hmp-loot unit tests passed");
 }
 
-run().catch((error) => {
+async function overlappingSweeps(): Promise<void> {
+    // A sweep still waiting on a delete must not release a take made again after a later sweep freed it.
+    let clock = 1_000_000;
+    let sweep: () => void = () => {};
+    const { repository, rows } = fakeRepository([
+        { key: "eggs", characterId: 7, accountId: 1, takenAt: clock, respawnAt: clock + 60_000 },
+        { key: "eggs", characterId: 8, accountId: 2, takenAt: clock, respawnAt: clock + 60_000 },
+    ]);
+    const remove = repository.remove;
+    let resume: () => void = () => {};
+    let held = false;
+    repository.remove = async (key, characterId) => {
+        if (!held) { held = true; await new Promise<void>((resolve) => { resume = resolve; }); }
+        return remove(key, characterId);
+    };
+    const native = fakeNative();
+    const bob: FakePlayer = { id: 2, nickname: "Bob", characterId: 8 };
+    const service = createLootService<FakePlayer>({
+        config: makeConfig([definition("eggs", "character", 60, "foragable")]),
+        lootables: native.lootables,
+        world: native.world,
+        repository,
+        migrations: [],
+        core: { characters: { active: (player: FakePlayer) => ({ id: player.characterId }) }, accounts: { getByPlayer: (player: FakePlayer) => ({ id: 100 + player.id }) } } as never,
+        players: () => [bob],
+        now: () => clock,
+        schedule: (fn) => { sweep = fn; return () => { sweep = () => {}; }; },
+    });
+    await service.ready();
+    const eggs = service.lootables.list()[0].lootableId;
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    clock += 61_000;
+    sweep();
+    await settle();
+    sweep();
+    await settle();
+    await service.taken(bob, eggs, EGGS);
+    resume();
+    await settle();
+    assert.ok(service.lootables.record("eggs", 8), "bob's new take is still in effect");
+    assert.ok(rows.has("eggs/8"), "bob's new take is still stored");
+}
+
+run().then(overlappingSweeps).catch((error) => {
     console.error(error);
     process.exit(1);
 });

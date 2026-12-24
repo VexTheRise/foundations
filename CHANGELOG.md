@@ -126,6 +126,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-loot` keeps a take made while an earlier sweep was still deleting. That sweep went on to release
+  the new take and delete its row, so the lootable refilled early and the take was lost on restart.
 - `hmp-gauntlet` no longer ends a run that is still forming when its fighters die in the lobby, and a
   fighter who died there no longer starts the run counted as down.
 - `hmp-emotes` keeps the figure standing when a player picks Place in the menu. Closing the menu for the

@@ -83,6 +83,7 @@ function createLootService<P extends HmpLootPlayer>(dependencies: LootDependenci
     }
 
     async function forget(record: HmpLootRecord): Promise<void> {
+        if (records.get(recordId(record.key, record.characterId)) !== record) return;
         release(record);
         try { await repository.remove(record.key, record.characterId); }
         catch (error) { logger?.warn(`Could not delete the take of '${record.key}' by character ${record.characterId ?? "shared"}: ${messageOf(error)}`); }
