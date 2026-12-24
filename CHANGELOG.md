@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-express` no longer starts scheduled trains when the server time is changed while the clock is
+  frozen. Missed departures stay skipped when the clock resumes.
+
 ## [0.14.0] - 2026-12-24
 
 ### Added
