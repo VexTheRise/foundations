@@ -44,6 +44,10 @@ const WEATHER_PROFILES = Object.freeze([
     "Snow_Const", "SnowLight_01", "SnowShort",
 ]);
 
+function sameIdentity(left: HmpAdminPlayerSummary, right: HmpAdminPlayerSummary): boolean {
+    return left.account.id === right.account.id && (left.character?.id ?? null) === (right.character?.id ?? null);
+}
+
 function weatherOptions(current?: string | null, baseline?: string | null): HmpUiSelectOption[] {
     const extras = [current, baseline]
         .map((value) => String(value || "").trim())
@@ -158,6 +162,11 @@ function createAdminUi(options: { admin: AdminService; ui: Ui; banking: Banking;
         ui.notify(player, { title: "Admin action failed", description: errorMessage(error), tone: "error", duration: 7000 });
     }
 
+    async function still(player: Player, target: HmpAdminPlayerSummary): Promise<number> {
+        if (!sameIdentity(await admin.players.get(player, target.playerId), target)) throw Object.assign(new Error(`#${target.playerId} is no longer ${target.nickname}. Reopen the player list.`), { code: "HMP_ADMIN_TARGET_CHANGED" });
+        return target.playerId;
+    }
+
     async function authenticate(player: Player): Promise<boolean> {
         if (await admin.permissions.has(player, "admin.view")) return true;
         if (!admin.status().bootstrapEnabled) {
@@ -231,7 +240,7 @@ function createAdminUi(options: { admin: AdminService; ui: Ui; banking: Banking;
             ? { place: choice.slice(6) }
             : { map: choice === "map" ? text(result.map) : choice.slice(4), playerStart: text(result.playerStart) }) as HmpAdminTravelDestination;
         try {
-            const completion = await admin.actions.travel(player, target.playerId, destination, text(result.reason));
+            const completion = await admin.actions.travel(player, await still(player, target), destination, text(result.reason));
             ui.notify(player, completion.status === 6
                 ? { description: `${target.nickname} arrived in ${completion.areaId}, but one of its extra levels did not load.`, tone: "warning", duration: 7000 }
                 : { description: `${target.nickname} arrived in ${completion.areaId}.`, tone: "success" });
@@ -276,7 +285,7 @@ function createAdminUi(options: { admin: AdminService; ui: Ui; banking: Banking;
                 submitLabel: "Apply",
             });
             if (!result) return;
-            await run(player, () => admin.actions.inventory(player, target.playerId, text(result.operation) as "give" | "remove", text(result.item), number(result.amount), text(result.reason)), "Inventory updated.");
+            await run(player, async () => admin.actions.inventory(player, await still(player, target), text(result.operation) as "give" | "remove", text(result.item), number(result.amount), text(result.reason)), "Inventory updated.");
             return;
         }
     }
@@ -312,7 +321,7 @@ function createAdminUi(options: { admin: AdminService; ui: Ui; banking: Banking;
         if (!result) return;
         await run(
             player,
-            () => admin.actions.transmog(player, target.playerId, choice, text(result.transmog), text(result.reason)),
+            async () => admin.actions.transmog(player, await still(player, target), choice, text(result.transmog), text(result.reason)),
             choice === "set" ? "Transmog set and saved." : "Transmog removed.",
         );
     }
@@ -330,7 +339,7 @@ function createAdminUi(options: { admin: AdminService; ui: Ui; banking: Banking;
             submitLabel: "Apply",
         });
         if (!result) return;
-        await run(player, () => admin.actions.group(player, target.playerId, text(result.operation) as "set" | "remove", text(result.scope) as "account" | "character", text(result.group), number(result.grade), text(result.reason)), "Group membership updated.");
+        await run(player, async () => admin.actions.group(player, await still(player, target), text(result.operation) as "set" | "remove", text(result.scope) as "account" | "character", text(result.group), number(result.grade), text(result.reason)), "Group membership updated.");
     }
 
     async function spellMenu(player: Player, target: HmpAdminPlayerSummary): Promise<void> {
@@ -372,7 +381,7 @@ function createAdminUi(options: { admin: AdminService; ui: Ui; banking: Banking;
             });
             if (!result) return;
             try {
-                const changed = await admin.actions.spell(player, target.playerId, operation, text(result.spell), text(result.reason));
+                const changed = await admin.actions.spell(player, await still(player, target), operation, text(result.spell), text(result.reason));
                 ui.notify(player, {
                     description: changed ? `Personal spell grant ${operation === "grant" ? "added" : "revoked"}.` : `The personal spell grant was already ${operation === "grant" ? "present" : "absent"}.`,
                     tone: changed ? "success" : "inform",
@@ -394,7 +403,7 @@ function createAdminUi(options: { admin: AdminService; ui: Ui; banking: Banking;
             submitLabel: "Apply",
         });
         if (!result) return;
-        await run(player, () => admin.actions.job(player, target.playerId, text(result.operation) as "hire" | "fire" | "grade", text(result.job), number(result.grade), text(result.reason)), "Employment updated.");
+        await run(player, async () => admin.actions.job(player, await still(player, target), text(result.operation) as "hire" | "fire" | "grade", text(result.job), number(result.grade), text(result.reason)), "Employment updated.");
     }
 
     async function bankingMenu(player: Player, target: HmpAdminPlayerSummary): Promise<void> {
@@ -409,7 +418,7 @@ function createAdminUi(options: { admin: AdminService; ui: Ui; banking: Banking;
             submitLabel: "Apply",
         });
         if (!result) return;
-        await run(player, () => admin.actions.banking(player, target.playerId, text(result.operation) as "credit" | "debit", number(result.amount), text(result.currency), text(result.reason)), "Bank balance updated.");
+        await run(player, async () => admin.actions.banking(player, await still(player, target), text(result.operation) as "credit" | "debit", number(result.amount), text(result.currency), text(result.reason)), "Bank balance updated.");
     }
 
     async function banMenu(player: Player, target: HmpAdminPlayerSummary): Promise<void> {
@@ -422,7 +431,7 @@ function createAdminUi(options: { admin: AdminService; ui: Ui; banking: Banking;
             submitLabel: "Ban player",
         });
         if (!result) return;
-        await run(player, () => admin.moderation.ban(player, target.playerId, text(result.reason), number(result.hours)), "Player banned.");
+        await run(player, async () => admin.moderation.ban(player, await still(player, target), text(result.reason), number(result.hours)), "Player banned.");
     }
 
     async function warningHistory(player: Player, target: HmpAdminPlayerSummary): Promise<void> {
@@ -437,10 +446,13 @@ function createAdminUi(options: { admin: AdminService; ui: Ui; banking: Banking;
     }
 
     async function playerMenu(player: Player, playerId: number, capabilities: HmpAdminCapability[]): Promise<void> {
+        let shown: HmpAdminPlayerSummary | undefined;
         while (openMenus.has(player.id)) {
             let target: HmpAdminPlayerSummary;
             try { target = await admin.players.get(player, playerId); }
             catch (error) { notifyError(player, error); return; }
+            if (shown && !sameIdentity(shown, target)) { notifyError(player, new Error(`#${playerId} is no longer ${shown.nickname}. Reopen the player list.`)); return; }
+            shown = target;
             const actions: HmpUiContextOption[] = [{ id: "details", title: `${target.nickname} · #${target.playerId}`, description: target.frozen ? "Currently frozen by hmp-admin" : "Connected", disabled: true, metadata: playerMetadata(target) }];
             if (allowed(capabilities, "admin.teleport")) actions.push({ id: "goto", title: "Go to player", description: "Stream your character near this player." }, { id: "bring", title: "Bring player", description: "Stream this player near your character." }, { id: "travel", title: "Send to a map", description: "Load another map or an intro place on this player's client; pick yourself to go there." });
             if (allowed(capabilities, "admin.teleport") && target.playerId !== player.id) actions.push({ id: "walk", title: "Walk to you", description: "Walk this player to where you stand; their controls are locked until they arrive." }, { id: "follow", title: "Follow you", description: "Have this player walk after you, controls locked, until you stop it." });
@@ -459,15 +471,15 @@ function createAdminUi(options: { admin: AdminService; ui: Ui; banking: Banking;
             if (allowed(capabilities, "admin.ban")) actions.push({ id: "ban", title: "Ban player", description: target.principal.trust === "verified" ? "Create a verified identity ban." : "Unavailable unless asserted bans are explicitly enabled.", tone: "error" });
             const choice = await ui.context(player, { title: "Player administration", options: actions });
             if (!choice || choice === "details") return;
-            if (choice === "goto" || choice === "bring" || choice === "freeze" || choice === "release") await run(player, () => admin.actions[choice](player, target.playerId), `${choice[0].toUpperCase()}${choice.slice(1)} completed.`);
-            else if (choice === "revive") await run(player, () => admin.actions.revive(player, target.playerId), "Revive sent. The player gets up where they lie.");
-            else if (choice === "collision-off" || choice === "collision-on") await run(player, () => admin.actions.collision(player, target.playerId, choice === "collision-on"), choice === "collision-on" ? `${target.nickname} collides with other players again.` : `${target.nickname} now passes through other players.`);
-            else if (choice === "walk") await run(player, () => admin.actions.walkTo(player, target.playerId), `${target.nickname} is walking to you.`);
-            else if (choice === "follow") await run(player, () => admin.actions.follow(player, target.playerId), `${target.nickname} is following you. Reopen this player to stop it.`);
-            else if (choice === "stop-moving") await run(player, () => admin.actions.stopMoving(player, target.playerId), `${target.nickname} stopped where they are.`);
+            if (choice === "goto" || choice === "bring" || choice === "freeze" || choice === "release") await run(player, async () => admin.actions[choice](player, await still(player, target)), `${choice[0].toUpperCase()}${choice.slice(1)} completed.`);
+            else if (choice === "revive") await run(player, async () => admin.actions.revive(player, await still(player, target)), "Revive sent. The player gets up where they lie.");
+            else if (choice === "collision-off" || choice === "collision-on") await run(player, async () => admin.actions.collision(player, await still(player, target), choice === "collision-on"), choice === "collision-on" ? `${target.nickname} collides with other players again.` : `${target.nickname} now passes through other players.`);
+            else if (choice === "walk") await run(player, async () => admin.actions.walkTo(player, await still(player, target)), `${target.nickname} is walking to you.`);
+            else if (choice === "follow") await run(player, async () => admin.actions.follow(player, await still(player, target)), `${target.nickname} is following you. Reopen this player to stop it.`);
+            else if (choice === "stop-moving") await run(player, async () => admin.actions.stopMoving(player, await still(player, target)), `${target.nickname} stopped where they are.`);
             else if (choice === "warn" || choice === "kick") {
                 const why = await reason(player, `${choice === "warn" ? "Warn" : "Kick"} · ${target.nickname}`, choice === "warn" ? "Staff warning" : "Removed by an administrator");
-                if (why) await run(player, () => choice === "warn" ? admin.moderation.warn(player, target.playerId, why) : admin.actions.kick(player, target.playerId, why), choice === "warn" ? "Warning recorded and delivered." : "Player kicked.");
+                if (why) await run(player, async () => choice === "warn" ? admin.moderation.warn(player, await still(player, target), why) : admin.actions.kick(player, await still(player, target), why), choice === "warn" ? "Warning recorded and delivered." : "Player kicked.");
                 if (choice === "kick") return;
             } else if (choice === "travel") await travelMenu(player, target);
             else if (choice === "warnings") await warningHistory(player, target);

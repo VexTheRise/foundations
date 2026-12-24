@@ -11,7 +11,7 @@ import type { AdminConfig, AdminRepository, Player } from "../server/internal";
 const { loadConfig } = configModule;
 const { createPermissions } = permissionsModule;
 const { createAdminService } = serviceModule;
-const { inventoryOptions, inventoryItemField, playerOptions, playerPages, spellOptions, transmogOptions, weatherOptions, WEATHER_PROFILES } = uiModule;
+const { createAdminUi, inventoryOptions, inventoryItemField, playerOptions, playerPages, spellOptions, transmogOptions, weatherOptions, WEATHER_PROFILES } = uiModule;
 
 test("offers every known weather profile and preserves custom configured values", () => {
     assert.strictEqual(WEATHER_PROFILES.length, 34);
@@ -985,6 +985,36 @@ test("refuses durable bans for asserted identities and enforces verified bans on
     assert.strictEqual(await state.service.onSessionReady(session), true);
     assert.match(state.kicked.get(state.verifiedTarget.id) || "", /Banned/);
     assert.strictEqual(await state.service.moderation.unban(state.verifiedAdmin, ban.id, "reviewed"), true);
+});
+
+test("refuses an action once the player id belongs to someone else", async () => {
+    const summary = (accountId: number, nickname: string) => ({
+        playerId: 5, nickname, ping: 20, account: { id: accountId }, character: { id: accountId * 10, name: nickname },
+        principal: { trust: "verified" }, groups: [], position: { x: 0, y: 0, z: 0 }, location: null, virtualWorld: 0, frozen: false, moving: null,
+    });
+    let current = summary(50, "Shown");
+    const bans: number[] = [];
+    const notices: Array<{ description?: string; tone?: string }> = [];
+    const answers: Array<string | null> = ["players", "player:5", "ban", null];
+    const staff = { id: 1 } as never;
+    const adminUi = createAdminUi({
+        admin: {
+            permissions: { has: async () => true, capabilities: async () => ["admin.view", "admin.ban"] },
+            players: { list: async () => [current], get: async () => current },
+            moderation: { ban: async (_actor: unknown, target: number) => { bans.push(target); return {}; } },
+            status: () => ({ bootstrapEnabled: false }),
+        } as never,
+        ui: {
+            context: async () => answers.shift() ?? null,
+            input: async () => { current = summary(60, "Newcomer"); return { hours: 0, reason: "griefing" }; },
+            notify: (_player: unknown, notice: { description?: string; tone?: string }) => { notices.push(notice); return true; },
+            close: () => true,
+        } as never,
+        banking: {} as never, inventory: {} as never, spells: {} as never,
+    });
+    await adminUi.open(staff);
+    assert.deepStrictEqual(bans, [], "the ban reached whoever holds the id now");
+    assert.match(notices.at(-1)?.description ?? "", /no longer Shown/);
 });
 
 test("pages the player list so every connected player can be chosen", () => {
