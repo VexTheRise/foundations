@@ -117,6 +117,9 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-mysql` moves `mysql2` from 3.23.4 to 3.25.0, which fixes an SQL injection
+  ([GHSA-f763-mv98-7rv9](https://github.com/advisories/GHSA-f763-mv98-7rv9)) on a database server that runs with
+  the `NO_BACKSLASH_ESCAPES` SQL mode. Neither MySQL nor MariaDB sets that mode by default.
 - `hmp-inventory` reports a native give, remove or use as done once the host has committed it. The wait for
   the player's game to confirm the revision no longer turns a committed change into an error; an unconfirmed
   one is logged as a warning.
