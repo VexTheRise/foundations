@@ -147,8 +147,9 @@ export function createRacingService(dependencies: RacingDependencies) {
         };
     }
 
-    /** Sends a racer's HUD when it changed, and their gates when `gatesToo`. */
+    /** Sends a racer's HUD when it changed, and their gates when `gatesToo`. One who left had theirs closed for good. */
     function refresh(record: RaceRecord, playerId: number, gatesToo: boolean): void {
+        if (record.race?.get(playerId)?.status === "left") return;
         const state = hud(record, playerId);
         // The elapsed time counts on in the client; only a change in place, lap or gate is worth a packet.
         const key = JSON.stringify({ ...state, elapsedMs: 0 });

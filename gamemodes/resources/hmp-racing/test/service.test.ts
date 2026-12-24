@@ -265,3 +265,26 @@ test("a racer who retires during the countdown never starts", async () => {
     assert.strictEqual(finished[0].ranked, false, "a racer gone before Go does not count");
     await service.stop(); await activities.stop();
 });
+
+test("the HUD stays closed for a racer who retired, and shows a fallen one as out", async () => {
+    for (const when of ["countdown", "racing"] as const) {
+        const { time, players: [poppy, natsai, sebastian], activities, service, fly } = setup();
+        const huds = (player: TestPlayer) => player.sent.filter((entry) => entry.event === "hmp-racing:hud").map((entry) => entry.payload);
+        await service.host(poppy, "meadow");
+        await service.join(natsai);
+        await service.join(sebastian);
+        await service.start(poppy);
+        if (when === "racing") { time.advance(3000); fly(poppy, 0); }
+        assert.strictEqual(await service.leave(natsai), true);
+        const closed = huds(natsai).length;
+        assert.deepStrictEqual(huds(natsai).at(-1), { active: false }, when);
+        if (when === "countdown") time.advance(3000);
+        for (let x = 0; x <= 10_500; x += 1_500) fly(poppy, x);
+        service.died(natsai.id);
+        service.died(sebastian.id);
+        fly(poppy, 12_000);
+        assert.deepStrictEqual(huds(natsai).slice(closed), [], `nothing reopens it (${when})`);
+        assert.strictEqual(huds(sebastian).at(-1)?.phase, "out", when);
+        await service.stop(); await activities.stop();
+    }
+});

@@ -117,6 +117,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-racing` keeps the HUD closed for a racer who retires with `/race leave`. The next update opened it
+  again, showing **Out** until the race ended. A racer who falls or is disqualified still sees **Out**.
 - `hmp-mysql` moves `mysql2` from 3.23.4 to 3.25.0, which fixes an SQL injection
   ([GHSA-f763-mv98-7rv9](https://github.com/advisories/GHSA-f763-mv98-7rv9)) on a database server that runs with
   the `NO_BACKSLASH_ESCAPES` SQL mode. Neither MySQL nor MariaDB sets that mode by default.
