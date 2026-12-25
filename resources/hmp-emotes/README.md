@@ -1,10 +1,10 @@
 # hmp-emotes
 
-`hmp-emotes` is Foundations's server-curated emote system. It migrates the proven HogwartsMP animation
+`hmp-emotes` is Foundations's server-curated emote system. It migrates the proven ArcaneMP animation
 browser and native playback paths while replacing legacy roles and storage with Foundations groups,
 account metadata, MySQL overrides, command routing, rate limits, and input ownership.
 
-HogwartsMP provides two synchronized playback lanes:
+ArcaneMP provides two synchronized playback lanes:
 
 - AnimSequence clips use `LocalPlayer.playClip()` and replicate as durable state, so a held sitting pose
   remains visible to players who stream in later.
@@ -142,7 +142,7 @@ over the activity. The `activities` config lists the ones offered, all eight by 
 }
 ```
 
-Player activities need HogwartsMP `1.11` or newer for `player.startActivity` and
+Player activities need ArcaneMP `1.11` or newer for `player.startActivity` and
 `LocalPlayer.startActivity`. On an older host none are offered or started, the command says what it
 needs, and the server logs one warning.
 

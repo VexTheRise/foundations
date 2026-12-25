@@ -185,7 +185,7 @@ readable on any host. Nothing changes on screen until a label asks for a family.
 
 `worldFonts` in `data/hmp-ui.json` (or `HMP_UI_WORLD_FONTS`) is on by default. Turned off, clients register
 nothing; a client that already registered them keeps them until it leaves, because the game has no way to
-drop a family. `Fonts` needs HogwartsMP `1.14` or newer; an older host registers nothing. The client's
+drop a family. `Fonts` needs ArcaneMP `1.14` or newer; an older host registers nothing. The client's
 `status().worldFonts` lists the families it registered.
 
 ## Contract and safety

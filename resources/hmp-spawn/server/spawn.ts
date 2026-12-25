@@ -396,7 +396,11 @@ function createSpawnFlow(options: SpawnFlowOptions) {
         spawnedCharacter.set(context.playerId, context.character.id);
         if (config.respawnAtSpawn === true) holdRespawn(player, inOverland(arrival) ? arrival : null);
         if (config.saveLastLocation) {
-            await saveSnapshot(player, arrival, context.character, true);
+            // The teleport succeeded. A failed location save must not leave the client faded and locked.
+            try { await saveSnapshot(player, arrival, context.character, true); }
+            catch (error) {
+                logger.warn(`Could not save #${context.playerId} location: ${error instanceof Error ? error.message : String(error)}`);
+            }
         }
         send(player, "hmp-spawn:complete", { location: publicLocation(arrival), destination, groundSnapped: detail.groundSnapped === true });
         await emit("hmp:spawn:complete", { session: context.session, character: context.character, location: arrival, completion: detail });

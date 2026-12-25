@@ -8,7 +8,7 @@ import type {
 import type { Player, ProgressionDependencies, ProgressionService, RewardDraft, TalentMutation } from "./internal";
 
 const { clean, positiveId, nonNegative, signed, limit, reference, talentId, metadata } = normalizeModule;
-const { MAXIMUM_LEVEL, levelStart } = levelsModule;
+const { levelNumber, levelStart } = levelsModule;
 const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
 interface NativePending {
@@ -97,10 +97,14 @@ function createProgressionService(dependencies: ProgressionDependencies): Progre
 
     async function sync(player: Player) {
         await start();
+        const id = playerId(player);
         const character = activeCharacter(player);
         await repository.payLevels(character.id, config.maximumTalentPoints);
         const profile = await repository.profile(character.id);
         const talents = await repository.talents(character.id, true);
+        // The game applies whatever arrives last, so a slow read must not follow the player onto their next character.
+        // Asked by id: the player may be gone by now, and one who left cannot be passed to another resource.
+        if (core.characters.active(id)?.id !== character.id) return profile;
         player.emit!("hmp-progression:sync", JSON.stringify({
             characterId: character.id,
             revision: profile.revision,
@@ -109,7 +113,7 @@ function createProgressionService(dependencies: ProgressionDependencies): Progre
             preserveTalentPoints: profile.appliedRevision >= profile.revision,
             talents: talents.map((entry) => ({ id: entry.talentId, level: entry.level, status: entry.status })),
         }));
-        syncedPlayers.add(playerId(player));
+        syncedPlayers.add(id);
         return profile;
     }
 
@@ -209,9 +213,7 @@ function createProgressionService(dependencies: ProgressionDependencies): Progre
     }
 
     async function setLevel(target: Player, rawLevel: number, options: HmpProgressionMutationOptions<Player>) {
-        const level = nonNegative(rawLevel, "level", MAXIMUM_LEVEL);
-        if (level < 1) throw new TypeError(`level must be between 1 and ${MAXIMUM_LEVEL}`);
-        return mutate(target, "set", levelStart(level), options);
+        return mutate(target, "set", levelStart(levelNumber(rawLevel)), options);
     }
 
     async function grantTalent(target: Player | number, rawTalentId: string, rawLevel: number | undefined, options: HmpTalentMutationOptions<Player>) {

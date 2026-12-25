@@ -1141,6 +1141,118 @@ async function castPolicy(): Promise<void> {
     await assert.rejects(() => service.currentPolicy(caster), /stopped/, "a stopped service keeps no policy");
 }
 
+// Reads that answer late: after the player switched character or left, or after a newer change.
+async function lateReads(): Promise<void> {
+    const none = (): HmpSpellLoadoutAssignments => [0, 1, 2, 3].map(() => [null, null, null, null]) as HmpSpellLoadoutAssignments;
+    const entitled = (...spells: string[]) => ({ version: 1, spells });
+    function setup() {
+        const metadata = new Map<string, unknown>([
+            [`1:${METADATA_KEY}`, entitled("Spell_Crucio", "Spell_Imperio")], [`2:${METADATA_KEY}`, entitled("Spell_Lumos")],
+            [`1:${ASSIGNMENTS_METADATA_KEY}`, { version: 2, assignments: [["native:Crucio", null, null, null], ...none().slice(1)] }],
+            [`2:${ASSIGNMENTS_METADATA_KEY}`, { version: 2, assignments: none() }],
+        ]);
+        const state = { characterId: 1 as number | null, hold: false };
+        const held: Array<() => void> = [];
+        const sent: Array<{ characterId: number | null; unlockSpells: string[] }> = [];
+        const events: Array<{ name: string; payload: { status?: string; failure?: string | null } }> = [];
+        const player = { id: 7, nickname: "Switcher", emit(name: string, payload?: unknown) { if (name === "hmp-spells:policy") sent.push(JSON.parse(String(payload))); if (name === "hmp-spells:lesson") token = JSON.parse(String(payload)).token; } };
+        let token = 0;
+        // As on the host, a player who left can no longer be passed to another resource; their id can.
+        const reachable = (target: unknown) => { if (typeof target !== "number" && state.characterId === null) throw new Error("Entity handle '7' is not valid!"); };
+        const core = {
+            sessions: {
+                isReady: (target: unknown) => { reachable(target); return true; },
+                get: (target: unknown) => { reachable(target); return state.characterId === null ? null : { sessionId: "same" }; },
+            },
+            characters: { active: (target: unknown) => { reachable(target); return state.characterId === null ? null : { id: state.characterId }; } },
+            groups: { effective: async () => [] },
+            metadata: {
+                getCharacter: async (id: number, key: string) => {
+                    const value = structuredClone(metadata.get(`${id}:${key}`));
+                    if (state.hold) await new Promise<void>((resolve) => held.push(resolve));
+                    return value;
+                },
+                setCharacter: async (id: number, key: string, value: unknown) => { metadata.set(`${id}:${key}`, value); return value; },
+            },
+        };
+        const service = createSpellService({
+            core: core as never,
+            config: { command: "spells", enableCommands: false, adminGroups: [], rules: [], definitions: [], lessons: [{ id: "charm", spell: "Spell_Accio", lesson: { title: "Accio", look: "Accio" } }], maxCastReportsPerSecond: 12, ...CAST_DEFAULTS, speech: SPEECH_OFF },
+            players: () => [player], emit: (name, payload) => { events.push({ name, payload: payload as never }); },
+        });
+        const settle = () => new Promise((resolve) => setImmediate(resolve));
+        return {
+            metadata, state, sent, events, player, service, settle, token: () => token,
+            async release() { state.hold = false; held.splice(0).forEach((answer) => answer()); await settle(); },
+        };
+    }
+
+    // A change read for one character is never written to the next, and is refused rather than lost quietly.
+    for (const [name, change] of Object.entries({
+        grant: ({ service, player }) => service.grants.grant(player, "Accio"),
+        revoke: ({ service, player }) => service.grants.revoke(player, "Crucio"),
+        clear: ({ service, player }) => service.grants.clear(player),
+        "loadouts.set": ({ service, player }) => service.loadouts.set(player, 3),
+        "loadouts.setSlot": ({ service, player }) => service.loadouts.setSlot(player, 1, 0, "Accio"),
+    } as Record<string, (test: ReturnType<typeof setup>) => Promise<unknown>>)) {
+        for (const next of [2, null]) {
+            const test = setup();
+            const before = structuredClone([...test.metadata]);
+            test.state.hold = true;
+            const refused = assert.rejects(change(test), { code: "HMP_SPELLS_CHARACTER_CHANGED" }, name);
+            await test.settle();
+            test.state.characterId = next;
+            await test.release();
+            await refused;
+            assert.deepStrictEqual([...test.metadata], before, `${name} was saved after the player ${next ? "switched character" : "left"}`);
+            assert.deepStrictEqual(test.events, [], `${name} was announced without being saved`);
+        }
+    }
+
+    // The lesson ends too when the switch comes while its spell is being granted.
+    {
+        const test = setup();
+        assert.strictEqual(await test.service.lessons.offer(test.player, "charm"), true);
+        test.state.hold = true;
+        const finished = test.service.acceptLessonResult(test.player, { token: test.token(), status: "completed" });
+        await test.settle();
+        test.state.characterId = 2;
+        await test.release();
+        assert.strictEqual(await finished, false);
+        assert.deepStrictEqual(test.events.map(({ name, payload }) => [name, payload.status, payload.failure]), [["hmp:spells:lesson", "failed", "character-changed"]]);
+    }
+
+    // The client applies whatever arrives last: not an older refresh, nor one for a character the player left.
+    {
+        const test = setup();
+        test.state.hold = true;
+        const older = test.service.policy.sync(test.player);
+        await test.settle();
+        test.state.hold = false;
+        await test.service.grants.revoke(test.player, "Crucio");
+        await test.release();
+        assert.strictEqual(await older, null);
+        assert.deepStrictEqual(test.sent.map((policy) => policy.unlockSpells), [["Spell_Imperio"]], "an older refresh unlocked a revoked spell again");
+
+        test.state.hold = true;
+        const switched = test.service.policy.sync(test.player);
+        await test.settle();
+        test.state.characterId = 2;
+        await test.release();
+        assert.strictEqual(await switched, null, "a policy was sent for the character the player left");
+        assert.ok(await test.service.policy.sync(test.player));
+        assert.deepStrictEqual(test.sent.slice(1).map((policy) => [policy.characterId, policy.unlockSpells]), [[2, ["Spell_Lumos"]]]);
+
+        test.state.hold = true;
+        const left = test.service.policy.sync(test.player);
+        await test.settle();
+        test.state.characterId = null;
+        await test.release();
+        assert.strictEqual(await left, null, "a refresh failed because the player left");
+        assert.strictEqual(test.sent.length, 2);
+    }
+}
+
 // A test left waiting on a promise that never settles would otherwise end the process as a pass.
 process.exitCode = 1;
-run().then(castPolicy).then(() => { process.exitCode = 0; console.log("hmp-spells tests passed"); });
+run().then(castPolicy).then(lateReads).then(() => { process.exitCode = 0; console.log("hmp-spells tests passed"); });
