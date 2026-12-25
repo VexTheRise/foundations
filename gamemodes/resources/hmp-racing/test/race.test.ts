@@ -43,6 +43,18 @@ test("finds a gate crossed between two samples, not only one landed in", () => {
     assert.strictEqual(crossed(at(500), at(500), gate), false);
 });
 
+test("counts gates crossed in order even when the sample ends beyond the finish", () => {
+    const course = normalizeTrack("sprint", {
+        ...track(), checkpoints: [1000, 1400].map((x) => ({ ...at(x), radius: 100 })),
+    }, "config");
+    const race = new Race(course, racers, 0, { maxSpeedCmPerSecond: 15_000 });
+    race.seed(1, at(800), 300);
+    race.seed(2, at(1600), 300);
+    assert.deepStrictEqual(race.update(1, at(1600), 600).map((event) => event.type), ["checkpoint", "lap", "finish"]);
+    assert.deepStrictEqual(race.update(2, at(800), 600).map((event) => event.type), ["checkpoint"], "the finish was crossed too early");
+    assert.strictEqual(race.update(2, at(1600), 900).at(-1)?.type, "finish");
+});
+
 test("runs a race: gates in order, laps, places and finish times", () => {
     const race = new Race(track(2), racers, 1000, { maxSpeedCmPerSecond: 0 });
     // Skipping a gate does not count the one after it.

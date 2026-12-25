@@ -1,7 +1,7 @@
 # hmp-audio
 
 `hmp-audio` is the shared Wwise playback service for Foundations resources. It keeps the native
-HogwartsMP audio capabilities—game events, positional attenuation, attached playback, automatic bank
+ArcaneMP audio capabilities—game events, positional attenuation, attached playback, automatic bank
 discovery, authored stop events, and custom banks—while adding ownership, aliases, audience helpers,
 limits, diagnostics, and cleanup across resource reloads.
 
@@ -148,7 +148,7 @@ Audio.dialogue.release({ resource: "hmp-dueling" });
 
 A speaker takes its most recent hold, then the configured `dialogue`, then what the host had. A hold is
 dropped when its resource stops; a further `set` by the same owner merges into it. An unknown speaker or
-mode throws. It needs HogwartsMP `1.11` or newer for `Audio.setDialoguePolicy`; on an older host a
+mode throws. It needs ArcaneMP `1.11` or newer for `Audio.setDialoguePolicy`; on an older host a
 configured `dialogue` logs a warning, `current()` is `null`, `set` returns `false`, and every line plays.
 
 ## Voice chat volume

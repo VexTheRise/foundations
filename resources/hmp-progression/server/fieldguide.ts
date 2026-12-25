@@ -25,7 +25,7 @@ function createFieldGuideSync(dependencies: FieldGuideDependencies): FieldGuideS
     const connections = new Map<number, Connection>();
     // Latest accepted snapshot per character, written one at a time so an older save never lands last.
     const pending = new Map<number, string>();
-    let writing: Promise<void> | null = null;
+    let writing: { characterId: number; json: string; done: Promise<void> } | null = null;
     let sequence = 0;
     let warned = false;
 
@@ -50,7 +50,9 @@ function createFieldGuideSync(dependencies: FieldGuideDependencies): FieldGuideS
         connection.current = load;
         try {
             await ready();
-            const stored = await repository.fieldGuide(character.id);
+            // A reload can beat the write. An empty restore would make the client save a reset over the accepted guide.
+            const stored = pending.get(character.id)
+                ?? (writing?.characterId === character.id ? writing.json : await repository.fieldGuide(character.id));
             if (connection.current !== load || connections.get(Number(player.id)) !== connection || !selected(player, load)) return;
             const snapshot = stored === null ? null : normalizeSnapshot(JSON.parse(stored));
             // With nothing saved, the first character adopts what the game holds; a later one would inherit the previous character's.
@@ -135,13 +137,14 @@ function createFieldGuideSync(dependencies: FieldGuideDependencies): FieldGuideS
         const [characterId, json] = next.value;
         pending.delete(characterId);
         // No ready() wait: a save follows a load that already had the schema, and must still land while stopping.
-        writing = (async () => {
+        const done = (async () => {
             try {
                 await repository.saveFieldGuide(characterId, json);
             } catch (error) {
                 logger.warn(`Could not save character ${characterId}'s Field Guide: ${messageOf(error)}`);
             }
         })().finally(() => { writing = null; flush(); });
+        writing = { characterId, json, done };
     }
 
     function disconnect(player: Player): void {
@@ -150,7 +153,7 @@ function createFieldGuideSync(dependencies: FieldGuideDependencies): FieldGuideS
 
     return {
         characterLoaded, characterUnloaded, worldReady, result, save, disconnect,
-        idle: async () => { while (writing) await writing; },
+        idle: async () => { while (writing) await writing.done; },
     };
 }
 

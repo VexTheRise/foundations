@@ -90,6 +90,10 @@ async function runServer() {
     // A hosted race, joined and started: the countdown holds fast travel.
     editor.position = { x: 0, y: 200, z: 300 };
     assert.match((await run(editor, "host", "loop"))[0], /Hosting Bundle Loop/);
+    const canStart = (target, resource) => definitions[0].canStart?.({ session: target, resource }) ?? true;
+    assert.strictEqual(canStart(session), "Use /race start to start this lobby");
+    assert.strictEqual(canStart(session, "hmp-racing"), true);
+    assert.strictEqual(canStart({ id: "other" }), true, "leave generic activity sessions alone");
     assert.match((await run(rival, "join", "Editor"))[0], /Joined/);
     await run(editor, "start");
     assert.strictEqual(serverHandlers.get("playerFastTravelRequest")(rival), false);
