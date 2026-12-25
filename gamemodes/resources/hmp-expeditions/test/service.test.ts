@@ -235,6 +235,7 @@ test("a wipe during the countdown and during a stage delay ends the run", async 
     delay.service.downed(1);
     await tick();
     assert.deepStrictEqual([delay.finished[0].result, delay.spawned.length], ["wiped", 2], "no next stage spawns after the wipe");
+    assert.strictEqual(delay.finished[0].cleared, 1, "the party cleared the first stage before the wipe");
     await delay.service.stop();
 });
 

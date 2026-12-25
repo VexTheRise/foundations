@@ -18,6 +18,7 @@ const { evaluateRules, ALL_LOCKS } = policyModule;
 const METADATA_KEY = "hmp-spells:entitlements";
 const ASSIGNMENTS_METADATA_KEY = "hmp-spells:loadout-assignments";
 const COOLDOWNS_METADATA_KEY = "hmp-spells:cooldowns";
+const CHARACTER_CHANGED = "HMP_SPELLS_CHARACTER_CHANGED";
 // How long after the server sends Nox a reported Lumos or Nox cast is taken for it.
 const NOX_WINDOW_MS = 1500;
 // How long cast reports go by a player's resolved policy. Every change made through Foundations resolves it again at
@@ -132,12 +133,6 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
         return sanitizeEntitlements(await core.metadata.getCharacter(character.id, METADATA_KEY));
     }
 
-    async function write(player: P, value: HmpSpellEntitlements): Promise<void> {
-        const character = activeCharacter(player);
-        if (!character) throw new Error("No character is active");
-        await core.metadata.setCharacter(character.id, METADATA_KEY, { version: 1, spells: [...value.spells].sort(), ...(value.bonusLoadouts === null ? {} : { bonusLoadouts: value.bonusLoadouts }) });
-    }
-
     async function readAssignmentsForCharacter(characterId: number): Promise<HmpSpellLoadoutAssignments | null> {
         const stored = await core.metadata.getCharacter(characterId, ASSIGNMENTS_METADATA_KEY) as { assignments?: unknown } | undefined;
         return normalizeLoadoutAssignments(stored?.assignments);
@@ -188,12 +183,14 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
         if (!Number.isSafeInteger(slot) || slot < 0 || slot > 3) throw new TypeError("slot must be an integer from 0 to 3");
         const spellRef = rawSpellRef === null ? null : normalizeSlotSpellId(rawSpellRef);
         if (rawSpellRef !== null && (!spellRef || !resolveProviderSpell(spellRef))) throw new TypeError(`Unknown spell provider reference '${rawSpellRef}'`);
-        const current = await readAssignments(player) || [
+        const current = ownerCheck(player);
+        const assignments = await readAssignments(player) || [
             [null, null, null, null], [null, null, null, null],
             [null, null, null, null], [null, null, null, null],
         ];
-        if (current[loadout][slot] === spellRef) return false;
-        const next = cloneLoadoutAssignments(current);
+        if (!current()) throw characterChanged();
+        if (assignments[loadout][slot] === spellRef) return false;
+        const next = cloneLoadoutAssignments(assignments);
         next[loadout][slot] = spellRef;
         return setAssignments(player, next, context);
     }
@@ -217,11 +214,20 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
     // change, resolves it again.
     const resolved = new Map<number, { sessionKey: string; characterId: number | null; at: number; value: ReturnType<typeof lookup> }>();
 
-    function sessionKey(player: P): string | null {
+    function sessionKey(player: P | number): string | null {
         const session = core.sessions.get(player);
         if (!session) return null;
         const key = ("sessionId" in session ? session.sessionId : undefined) ?? session.connectedAt;
         return typeof key === "string" && key.length > 0 ? key : null;
+    }
+
+    // A player id can survive both a character switch and a reconnect while a read is pending. Asked by id: a player who
+    // left meanwhile cannot be passed to another resource.
+    function ownerCheck(player: P): () => boolean {
+        const id = Number(player.id);
+        const key = sessionKey(id);
+        const characterId = core.characters.active(id)?.id;
+        return () => !stopped && key !== null && sessionKey(id) === key && core.characters.active(id)?.id === characterId;
     }
 
     function resolve(player: P): ReturnType<typeof lookup> {
@@ -253,19 +259,31 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
     // hmp-core creates the session only after an awaited database round-trip, so playerConnect and the
     // world-readiness events always arrive first. hmp:session:ready re-syncs moments later, so treat a
     // session-less player as not-yet rather than as the failure it would otherwise be logged as.
+    //
+    // The client applies whatever arrives last, so of the refreshes under way only the newest is sent: an older, slower
+    // one would unlock a revoked spell again, or the spells of a character the player has left.
+    const syncing = new Map<number, () => boolean>();
     async function sync(player: P) {
-        if (!core.sessions.isReady(player)) return null;
-        const resolution = await resolve(player);
-        player.emit("hmp-spells:policy", JSON.stringify({
-            ...resolution.policy,
-            characterId: resolution.character?.id ?? null,
-            assignments: resolution.assignments,
-            providers: resolution.providers,
-            // The client listens for these spells' incantations only while the server does.
-            speech: config.speech.enabled,
-        }));
-        synced.add(Number(player.id));
-        return resolution.policy;
+        const id = Number(player.id);
+        if (!core.sessions.isReady(player)) { syncing.delete(id); return null; }
+        const current = ownerCheck(player);
+        syncing.set(id, current);
+        try {
+            const resolution = await resolve(player);
+            if (syncing.get(id) !== current || !current()) return null;
+            player.emit("hmp-spells:policy", JSON.stringify({
+                ...resolution.policy,
+                characterId: resolution.character?.id ?? null,
+                assignments: resolution.assignments,
+                providers: resolution.providers,
+                // The client listens for these spells' incantations only while the server does.
+                speech: config.speech.enabled,
+            }));
+            synced.add(id);
+            return resolution.policy;
+        } finally {
+            if (syncing.get(id) === current) syncing.delete(id);
+        }
     }
 
     async function syncAll(): Promise<number> {
@@ -277,13 +295,28 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
         return { player, character, spell, resource: context.resource || "unknown", actor: context.actor || null, reason: String(context.reason || "").slice(0, 500) };
     }
 
-    // A character's grants are one value read, changed and written whole, so its changes run one after another.
-    function change<T>(player: P, work: () => Promise<T>): Promise<T> {
-        const id = activeCharacter(player)?.id;
-        if (id === undefined) return work();
+    /** Why a change whose `ownerCheck` no longer holds is refused. */
+    function characterChanged(): Error {
+        if (stopped) return new Error("hmp-spells is stopped");
+        return Object.assign(new Error("The character changed before its spells were saved"), { code: CHARACTER_CHANGED });
+    }
+
+    // A character's grants are one value read, changed and written whole, so its changes run one after another. `save`
+    // writes to the character the change began with, and refuses once the player is on another.
+    function change<T>(player: P, work: (save: (value: HmpSpellEntitlements) => Promise<void>, character: ReturnType<typeof activeCharacter>) => Promise<T>): Promise<T> {
+        const character = activeCharacter(player);
+        const current = ownerCheck(player);
+        async function save(value: HmpSpellEntitlements): Promise<void> {
+            if (!character) throw new Error("No character is active");
+            if (!current()) throw characterChanged();
+            await core.metadata.setCharacter(character.id, METADATA_KEY, { version: 1, spells: [...value.spells].sort(), ...(value.bonusLoadouts === null ? {} : { bonusLoadouts: value.bonusLoadouts }) });
+            if (current()) await sync(player);
+        }
+        if (!character) return work(save, character);
+        const id = character.id;
         const result = (changes.get(id) || Promise.resolve()).then(() => {
-            if (activeCharacter(player)?.id !== id) throw new Error("The character changed before its grants were saved");
-            return work();
+            if (!current()) throw characterChanged();
+            return work(save, character);
         });
         const settled = result.then(() => undefined, () => undefined);
         changes.set(id, settled);
@@ -294,13 +327,12 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
     async function grant(player: P, rawSpell: string, context = {}): Promise<boolean> {
         const spell = catalog.resolve(rawSpell);
         if (!spell) throw new TypeError(`Unknown spell '${rawSpell}'`);
-        return change(player, async () => {
+        return change(player, async (save, character) => {
             const value = await read(player);
             if (value.spells.includes(spell)) return false;
             value.spells.push(spell);
-            await write(player, value);
-            await sync(player);
-            dependencies.emit?.("hmp:spells:granted", contextPayload(player, spell, context));
+            await save(value);
+            dependencies.emit?.("hmp:spells:granted", contextPayload(player, spell, context, character));
             return true;
         });
     }
@@ -308,26 +340,24 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
     async function revoke(player: P, rawSpell: string, context = {}): Promise<boolean> {
         const spell = catalog.resolve(rawSpell);
         if (!spell) throw new TypeError(`Unknown spell '${rawSpell}'`);
-        return change(player, async () => {
+        return change(player, async (save, character) => {
             const value = await read(player);
             if (!value.spells.includes(spell)) return false;
             value.spells = value.spells.filter((entry) => entry !== spell);
-            await write(player, value);
-            await sync(player);
-            dependencies.emit?.("hmp:spells:revoked", contextPayload(player, spell, context));
+            await save(value);
+            dependencies.emit?.("hmp:spells:revoked", contextPayload(player, spell, context, character));
             return true;
         });
     }
 
     async function clear(player: P, context = {}): Promise<number> {
-        return change(player, async () => {
+        return change(player, async (save, character) => {
             const value = await read(player);
             if (!value.spells.length) return 0;
             const count = value.spells.length;
             value.spells = [];
-            await write(player, value);
-            await sync(player);
-            dependencies.emit?.("hmp:spells:cleared", { ...contextPayload(player, null, context), count });
+            await save(value);
+            dependencies.emit?.("hmp:spells:cleared", { ...contextPayload(player, null, context, character), count });
             return count;
         });
     }
@@ -335,25 +365,23 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
     async function setLoadouts(player: P, rawCount: number, context = {}): Promise<boolean> {
         const count = Number(rawCount);
         if (!Number.isSafeInteger(count) || count < 0 || count > 3) throw new TypeError("bonusLoadouts must be an integer from 0 to 3");
-        return change(player, async () => {
+        return change(player, async (save, character) => {
             const value = await read(player);
             if (value.bonusLoadouts === count) return false;
             value.bonusLoadouts = count;
-            await write(player, value);
-            await sync(player);
-            dependencies.emit?.("hmp:spells:loadouts", { ...contextPayload(player, null, context), bonusLoadouts: count, managed: true });
+            await save(value);
+            dependencies.emit?.("hmp:spells:loadouts", { ...contextPayload(player, null, context, character), bonusLoadouts: count, managed: true });
             return true;
         });
     }
 
     async function unmanageLoadouts(player: P, context = {}): Promise<boolean> {
-        return change(player, async () => {
+        return change(player, async (save, character) => {
             const value = await read(player);
             if (value.bonusLoadouts === null) return false;
             value.bonusLoadouts = null;
-            await write(player, value);
-            await sync(player);
-            dependencies.emit?.("hmp:spells:loadouts", { ...contextPayload(player, null, context), bonusLoadouts: null, managed: false });
+            await save(value);
+            dependencies.emit?.("hmp:spells:loadouts", { ...contextPayload(player, null, context, character), bonusLoadouts: null, managed: false });
             return true;
         });
     }
@@ -530,7 +558,16 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
             settleLesson(player, pending, "failed", "character-changed", false);
             return false;
         }
-        const granted = status === "completed" && await grant(player, pending.lesson.spell, pending.context);
+        let granted = false;
+        if (status === "completed") {
+            try { granted = await grant(player, pending.lesson.spell, pending.context); }
+            catch (error) {
+                // The switch came while the grant was being saved: the lesson still has to end.
+                if (!error || typeof error !== "object" || (error as { code?: unknown }).code !== CHARACTER_CHANGED) throw error;
+                settleLesson(player, pending, "failed", "character-changed", false);
+                return false;
+            }
+        }
         settleLesson(player, pending, status, status === "completed" ? null : String(result.reason || status).slice(0, 100), granted);
         return granted;
     }
@@ -633,7 +670,7 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
         }),
         status: () => ({ state: stopped ? "stopped" as const : "ready" as const, catalogSize: catalog.list().length, configuredRules: config.rules.length, runtimeRules: runtimeRules.size, providers: runtimeProviders.size, definitions: definitionOwners.size, syncedPlayers: synced.size, castingLocks: casting.count(), uptimeMs: now() - startedAt }),
         stop: () => {
-            stopped = true; synced.clear(); resolved.clear(); runtimeRules.clear(); runtimeProviders.clear();
+            stopped = true; syncing.clear(); synced.clear(); resolved.clear(); runtimeRules.clear(); runtimeProviders.clear();
             for (const entry of [...definitionOwners.values()]) dropDefinition(entry);
             retiredLocks.clear(); pendingLessons.clear(); casting.stop(); cooldowns.stop();
         },

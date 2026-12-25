@@ -53,6 +53,7 @@ export function parseWorldExpedition(id: string, read: (key: string) => string |
 export function createExpeditionStore(options: { store: KeyValueStore; configured: HmpExpedition[]; warn?(message: string): void }) {
     const { store } = options;
     const configured = new Map(options.configured.map((expedition) => [expedition.id, expedition]));
+    const queues = new Map<string, Promise<boolean>>();
 
     function get(id: string): HmpExpedition | null {
         const key = String(id || "").trim().toLowerCase();
@@ -95,13 +96,21 @@ export function createExpeditionStore(options: { store: KeyValueStore; configure
         return value && Number.isSafeInteger(timeMs) && timeMs > 0 ? { timeMs, party: String(value.n || "?"), at: String(value.at || "") } : null;
     }
 
-    async function submit(id: string, timeMs: number, party: string[], at: string): Promise<boolean> {
+    async function saveRecord(id: string, timeMs: number, party: string[], at: string): Promise<boolean> {
         const current = record(id);
         if (current && current.timeMs <= timeMs) return false;
         let names = party.join(", ");
         if (names.length > 160) names = `${names.slice(0, 157)}...`;
         await store.set(RECORDS_SYSTEM, id, JSON.stringify({ t: Math.round(timeMs), n: names, at }));
         return true;
+    }
+
+    // Compare against the last completed write for this expedition, even when two parties finish together.
+    function submit(id: string, timeMs: number, party: string[], at: string): Promise<boolean> {
+        const run = (queues.get(id) || Promise.resolve()).catch(() => undefined)
+            .then(() => saveRecord(id, timeMs, party, at));
+        queues.set(id, run);
+        return run.finally(() => { if (queues.get(id) === run) queues.delete(id); });
     }
 
     return { get, list, save, remove, record, submit };

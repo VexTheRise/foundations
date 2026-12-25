@@ -105,7 +105,7 @@ doorway sees a change the next time they step up. Other players still see that e
 the character or stopping `hmp-houses` takes the access back; a restarted `hmp-houses` gives it again to
 everyone already playing.
 
-Common-room access needs HogwartsMP `1.11` or newer for `player.commonRooms`. On an older host grants are
+Common-room access needs ArcaneMP `1.11` or newer for `player.commonRooms`. On an older host grants are
 still kept, but nobody gets in, and `hmp-houses` logs a warning the first time someone would have.
 
 A common room's entrance can also be barred for one character, their own house's included, for example until
@@ -134,7 +134,7 @@ but every entrance opens as the game decides, and `hmp-houses` logs a warning th
   at the top, which includes no house having any points yet, keeps the banners already hanging.
 
 A change unfurls the new house's banners in place. Stopping `hmp-houses` hands the banners back to the
-game. The banners need HogwartsMP `1.11` or newer for `World.setGreatHallBanners`; on an older host the
+game. The banners need ArcaneMP `1.11` or newer for `World.setGreatHallBanners`; on an older host the
 setting does nothing and `hmp-houses` logs a warning at startup.
 
 ## Reception Hall hourglasses
