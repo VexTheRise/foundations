@@ -105,7 +105,7 @@ Members of the `editorGroup` group at `editorGrade` or above (`admin`, grade 1 b
 /expedition edit export <id>                           write it to the server log as JSON
 ```
 
-For example, `/expedition edit stage Goblin_Melee x3 Spider_Small boss Troll_Forest 6000` adds a fight
+For example, `/expedition edit stage Goblin_Grunt x3 Spider_Venomous boss Troll_Forest 6000` adds a fight
 with three goblins, a spider and a troll boss with 6000 health. Every enemy id is checked against the
 `hmp-npcs` catalog. An expedition holds 1-12 stages of up to six kinds of enemy each.
 
@@ -141,7 +141,7 @@ it. Clear-time records live in `expedition-records`.
       "experience": 500,
       "entrance": { "x": 0, "y": 0, "z": 0, "yaw": 0 },
       "stages": [
-        { "x": 1000, "y": 0, "z": 0, "enemies": [{ "id": "Goblin_Melee", "count": 3 }] },
+        { "x": 1000, "y": 0, "z": 0, "enemies": [{ "id": "Goblin_Grunt", "count": 3 }] },
         { "x": 2000, "y": 0, "z": 0, "enemies": [], "boss": { "id": "Troll_Forest", "health": 6000 } }
       ]
     }
