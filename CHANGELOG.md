@@ -5,6 +5,16 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-25
+
+### Changed
+
+- Set the pack, all thirty resources, all five gamemodes, and internal dependency pins to lockstep version
+  `0.16.0`.
+- The pack, every resource and every gamemode are now under the [MafiaHub OSS license v2](LICENSE). Using,
+  changing, translating or sharing them no longer needs written permission, on servers that make money too.
+  Selling Foundations or a changed version of it is not allowed.
+
 ### Fixed
 
 - `hmp-mysql` reads an IPv6 address in brackets, as in `mysql://user@[::1]/db`, as the address itself. `[::1]`
@@ -65,11 +75,6 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
   the run and set a record with nobody to fight. A refused enemy now waits until another falls, and the run
   ends as a loss when none is left standing. It also ends when an enemy is gone without `npcDied`, as after
   an `hmp-npcs` restart, where it used to wait until the host stopped it.
-### Changed
-
-- The pack, every resource and every gamemode are now under the [MafiaHub OSS license v2](LICENSE). Using,
-  changing, translating or sharing them no longer needs written permission, on servers that make money too.
-  Selling Foundations or a changed version of it is not allowed.
 
 ## [0.15.0] - 2026-12-25
 
@@ -1825,6 +1830,7 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 - The initial admin resource focuses on moderation and corrective operations; spectate, noclip, and
   god mode are not included.
 
+[0.16.0]: https://github.com/arcane-mp/foundations/releases/tag/v0.16.0
 [0.15.0]: https://github.com/arcane-mp/foundations/releases/tag/v0.15.0
 [0.14.0]: https://github.com/arcane-mp/foundations/releases/tag/v0.14.0
 [0.13.0]: https://github.com/arcane-mp/foundations/releases/tag/v0.13.0

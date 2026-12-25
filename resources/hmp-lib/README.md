@@ -21,7 +21,7 @@ server-only.
 Declare the dependency:
 
 ```json
-"resourceDependencies": [{ "name": "hmp-lib", "version": "0.15.0" }]
+"resourceDependencies": [{ "name": "hmp-lib", "version": "0.16.0" }]
 ```
 
 Then import its exports:
