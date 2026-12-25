@@ -5,6 +5,16 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Changed
+
+- `hmp-mysql` moves `mysql2` from 3.25.0 to 3.27.0. The driver no longer asks a MySQL 8 server for its
+  public key over a connection without TLS unless allowed, as a forged key gives the password away.
+  `allowPublicKeyRetrieval` (`HMP_MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL`) allows it, and defaults to on for a
+  database on the same machine and off for any other host. **A server that reaches MySQL 8 on another host
+  or container without TLS must turn on TLS or this option before it updates**; see
+  [DATABASE.md](DATABASE.md#mysql-8-on-another-host-without-tls). MariaDB needs no change.
+- `hmp-mysql` says why it could not connect at startup, not only to which host.
+
 ## [0.14.0] - 2026-12-24
 
 ### Added

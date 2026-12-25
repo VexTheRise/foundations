@@ -236,6 +236,18 @@ function configurationContract() {
         assert.strictEqual(granular.enabled, true);
         assert.strictEqual(granular.pool.database, "hogwartsmp");
 
+        // Without TLS a MySQL 8 login may ask the server for its public key: allowed unasked only on this machine.
+        const keyRetrieval = (env: Record<string, string>) => loadConfig({ cwd: temp, env }).pool.allowPublicKeyRetrieval;
+        for (const host of ["127.0.0.1", "127.0.1.1", "localhost", "LOCALHOST", "::1"]) assert.strictEqual(keyRetrieval({ HMP_MYSQL_HOST: host }), true, host);
+        for (const host of ["mysql", "db.example", "10.0.0.5", "127.0.0.1.example", "localhost.example"]) assert.strictEqual(keyRetrieval({ HMP_MYSQL_HOST: host }), false, host);
+        assert.strictEqual(keyRetrieval({ HMP_MYSQL_URL: "mysql://user@127.0.0.1/game" }), true);
+        assert.strictEqual(keyRetrieval({ HMP_MYSQL_URL: "mysql://user@db.example/game" }), false);
+        assert.strictEqual(keyRetrieval({ HMP_MYSQL_HOST: "mysql", HMP_MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL: "true" }), true);
+        assert.strictEqual(keyRetrieval({ HMP_MYSQL_HOST: "127.0.0.1", HMP_MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL: "false" }), false);
+        fs.writeFileSync(path.join(temp, "key.json"), JSON.stringify({ host: "mysql", allowPublicKeyRetrieval: true }));
+        assert.strictEqual(keyRetrieval({ HMP_MYSQL_CONFIG: "key.json" }), true);
+        assert.strictEqual(keyRetrieval({ HMP_MYSQL_CONFIG: "key.json", HMP_MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL: "false" }), false, "the environment wins over the file");
+
         const disabled = loadConfig({ cwd: temp, env: { HMP_MYSQL_ENABLED: "false" } });
         assert.strictEqual(disabled.enabled, false);
         assert.strictEqual(disabled.source, "none");
