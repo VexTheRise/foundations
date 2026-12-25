@@ -4,7 +4,7 @@
 `hmp-characters` selects a character, this resource offers configured destinations and that
 character's last saved position, then performs a server-issued streamed teleport.
 
-The streamed teleport is the HogwartsMP Framework's supported path. It roots destination streaming,
+The streamed teleport is the ArcaneMP client's supported path. It roots destination streaming,
 waits until the area is ready, optionally performs capsule-aware ground placement, moves the pawn,
 and reports a structured completion through `playerTeleportComplete`. The resource accepts success
 only with the client-observed final transform and saves that landing point rather than the requested
@@ -90,7 +90,7 @@ host's spawn points around it, both off by default:
   character clears it until that one lands, and a landing outside `Overland` clears it. Leave it off
   when another resource sets players' spawn points.
 
-Both need HogwartsMP `1.10` or newer for `World.setSpawn` and `player.setSpawn`. On an older host,
+Both need ArcaneMP `1.10` or newer for `World.setSpawn` and `player.setSpawn`. On an older host,
 `worldSpawn` logs a warning and players load into the dormitory, `respawnAtSpawn` does nothing, and
 the selector, last location and teleport work as before.
 

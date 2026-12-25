@@ -7,22 +7,22 @@ target.
 |---|---|---|---|
 | HMP Foundations | `0.15.0` pack and resources | Supported | All thirty resources must use the same version. |
 | HMP Gamemodes | `0.15.0` | Supported | Optional; each gamemode must match the core pack's version. |
-| HogwartsMP scripting host | `1.11` or newer | Supported | Provides the scripting capabilities listed below. |
-| ArcaneMP scripting host | `1.18` (`@hogwartsmp/types` `1.18.0`) | Supported | Every call Foundations makes is in the `1.18.0` contract and feature-detected, so `1.16` and `1.17` hosts keep their behaviour. `1.16` removed `World.suppressLoot`; see [ArcaneMP 1.16](#arcanemp-116) and [ArcaneMP 1.17 and 1.18](#arcanemp-117-and-118) for what changes and what an older host still gets. |
+| ArcaneMP scripting host, minimum | `1.11` or newer | Supported | Provides the scripting capabilities listed below. ArcaneMP was called HogwartsMP in older releases. |
+| ArcaneMP scripting host, recommended | `1.18` (`@hogwartsmp/types` `1.18.0`) | Supported | Every call Foundations makes is in the `1.18.0` contract and feature-detected, so `1.16` and `1.17` hosts keep their behaviour. `1.16` removed `World.suppressLoot`; see [ArcaneMP 1.16](#arcanemp-116) and [ArcaneMP 1.17 and 1.18](#arcanemp-117-and-118) for what changes and what an older host still gets. |
 | MafiaHub Framework | `16.2.0` or newer | Supported | Required for the `fw://` local resource scheme. On `16.1.x` and older every resource-served page, font, and icon fails to load. |
 | Hogwarts Legacy client data | Steam build ID `20773316` | Supported baseline | The native inventory catalog declares this game-data build. Other builds require revalidation. |
-| Hogwarts Legacy, Epic Games copy | Epic Games account ID | Experimental | `hmp-core` picks the account by the host's proven `player.accountId` (`host-account`, verified) where the host supplies it, and links the client-reported Epic Games account ID (`client-epic`) below `hardwareId`. Whether a client runs on an Epic Games copy is up to the HogwartsMP launcher, and its game data needs the same revalidation as any other build. |
+| Hogwarts Legacy, Epic Games copy | Epic Games account ID | Experimental | `hmp-core` picks the account by the host's proven `player.accountId` (`host-account`, verified) where the host supplies it, and links the client-reported Epic Games account ID (`client-epic`) below `hardwareId`. Whether a client runs on an Epic Games copy is up to the ArcaneMP launcher, and its game data needs the same revalidation as any other build. |
 | Dedicated-server JavaScript | Embedded Node.js 22 runtime | Supported | Release resources contain bundled dependencies. |
 | Source build | Node.js 22 or newer and npm | Supported | `npm ci` followed by `npm run verify`. |
 | Database | MySQL 8.x | Supported | `utf8mb4`, UTC, transactional InnoDB tables recommended. |
 | Database | MariaDB 10.6 or newer | Supported | Validate a production replica before changing database families. |
-| Dedicated server OS | Windows x64 | Supported | Use the Windows server archive and `HogwartsMPServer.exe`. |
-| Dedicated server OS | Linux x86-64 | Supported | Use the native Linux server archive and `HogwartsMPServer`; do not use the Windows binary through Wine. |
-| Client OS | Windows x64 | Supported | Matches the current Hogwarts Legacy/HogwartsMP client. |
+| Dedicated server OS | Windows x64 | Supported | Use the Windows server archive and `ArcaneMPServer.exe`. |
+| Dedicated server OS | Linux x86-64 | Supported | Use the native Linux server archive and `ArcaneMPServer`; do not use the Windows binary through Wine. |
+| Client OS | Windows x64 | Supported | Matches the current Hogwarts Legacy/ArcaneMP client. |
 
 ## Required scripting capabilities
 
-HogwartsMP `1.11` provides the required scripting capabilities below. Compatible newer releases must
+ArcaneMP `1.11` provides the required scripting capabilities below. Compatible newer releases must
 preserve them:
 
 - manifest resource dependencies, priorities, exports, and `Imports.get()`;
@@ -44,8 +44,8 @@ preserve them:
 - the server-authoritative `player.house` property, including deferred world-ready application and the
   native robe/crest character rebuild;
 - client `Doors` logical-lock, Alohomora, physical-door diagnostic, and streaming-aware policy builtins;
-- client `Breakables` repairable-object watch, listing, and streaming-aware state apply builtins with the native `breakableState` event (HogwartsMP `1.9` or newer);
-- server `World.setEncounterPolicy` (`"suppressed"` or `"server"`), the server-owned enemy encounter policy used by `hmp-world` (HogwartsMP `1.9` or newer);
+- client `Breakables` repairable-object watch, listing, and streaming-aware state apply builtins with the native `breakableState` event (ArcaneMP `1.9` or newer);
+- server `World.setEncounterPolicy` (`"suppressed"` or `"server"`), the server-owned enemy encounter policy used by `hmp-world` (ArcaneMP `1.9` or newer);
 - synchronized `LocalPlayer.playClip`, ability playback/cancellation, emote preview/placement, and
   prop/sound animation-notify replay;
 - client key binding, controls, position, browser UI, and resource HTTP assets.
@@ -59,20 +59,20 @@ preserve them:
   availability, point, purchase, grant, level, removal, refund, and reset operations.
 - server-owned `Pvp` relations: rules (`configure`, `getRules`, `pvpRulesChanged`), pair overrides
   (`setPair`) and the `pvpDefeat` event; the hit policy with live-health `minHp` floors and the vitals
-  view; `Player.setHealthRecovery`; and the client opponent meter (HogwartsMP `1.9` or newer).
+  view; `Player.setHealthRecovery`; and the client opponent meter (ArcaneMP `1.9` or newer).
 - server `NPC.create`, NPC mutation/destruction, `NPCManager`, and `npcDied` events using the verified
   enemy identifiers documented by `hmp-npcs`, and from ArcaneMP `1.16` the mod enemy class paths its
   `moddedEnemies` lists; an older host leaves those out.
 - server `Lootables` placement, contents, per-player views and the `lootableTaken` event, used by
   `hmp-loot`; a build without them leaves `hmp-loot` degraded with nothing placed. To switch the game's
-  own loot off it uses `World.setLootPolicy` for moonstones and foragables (HogwartsMP `1.11` or newer),
-  and for chests and coin pouches `World.suppressLoot` up to HogwartsMP `1.15` or the client
+  own loot off it uses `World.setLootPolicy` for moonstones and foragables (ArcaneMP `1.11` or newer),
+  and for chests and coin pouches `World.suppressLoot` up to ArcaneMP `1.15` or the client
   `worldLootRequest` event and `WorldLoot.refresh` from ArcaneMP `1.16`.
 - server beast capture: `Beast.bagOf`, `Beast.giveCaptured`, `Beast.takeCaptured` and the
-  `beastCaptured` / `beastReleased` events (HogwartsMP `1.9` or newer), used by `hmp-beasts`; a
+  `beastCaptured` / `beastReleased` events (ArcaneMP `1.9` or newer), used by `hmp-beasts`; a
   build without them leaves `hmp-beasts` degraded with no bags kept.
 - server `WandLink` (`start`, `of`, `push`, `end`, `ratio`, `connected`, `active`) and the
-  `wandLinkEnded` event (HogwartsMP `1.9` or newer), with `player.setHealth`, `player.hold` and client
+  `wandLinkEnded` event (ArcaneMP `1.9` or newer), with `player.setHealth`, `player.hold` and client
   `LocalPlayer.stopPlayerInput` and `Key.getLabel`, used by the `hmp-duels` wand clash; a build without
   `WandLink` keeps the clash mode off with one warning, and duels work as before.
 
@@ -89,7 +89,7 @@ Foundations is checked against the ArcaneMP `1.16.2` contract: no resource calls
 declare. The debug builtins `1.16` renamed with a `_` prefix and left out of the contract (in `Blips`,
 `Races`, `Portrait`, `Spells` and `World`) were never used.
 
-Every call new in `1.16` is feature-detected, so a HogwartsMP `1.11` to `1.15` host runs the same pack
+Every call new in `1.16` is feature-detected, so an ArcaneMP `1.11` to `1.15` host runs the same pack
 and keeps the behaviour it had. What each resource uses on `1.16`, and what an older host keeps:
 
 - `hmp-loot`: `1.16` removed `World.suppressLoot` and `World.lootSuppressed`. Moonstones and foragables
@@ -108,7 +108,7 @@ and keeps the behaviour it had. What each resource uses on `1.16`, and what an o
   Hogsmeade maps with their labels. An older host sizes player blips with `setBlipScale`.
 - `hmp-interact`: moving interactions draw their prompt over the followed body with the client's
   `Hud.showPromptOn`; the server finds the entities through `PlayerManager`, `NPCManager`,
-  `BeastManager`, `WorldObjectManager` and `CharacterManager`, which HogwartsMP `1.15` already has.
+  `BeastManager`, `WorldObjectManager` and `CharacterManager`, which ArcaneMP `1.15` already has.
   While one of its prompts shows, the client takes F from the game with `Game.setKeySwallowed`, and seats
   anchor with `LocalPlayer.anchor`'s `seated: true`. An older client shows no prompt for moving
   interactions and shares F with the game, so one press near a game chair can still run both, and its
@@ -256,5 +256,5 @@ Foundations follows Semantic Versioning at the pack boundary with these pre-`1.0
 
 `npm run release:check` enforces lockstep resource versions, internal pins, dependency ordering,
 configuration examples, package-lock metadata, and the matching changelog entry. The current
-HogwartsMP loader parses dependency version fields but does not yet enforce them at runtime, so this
+ArcaneMP loader parses dependency version fields but does not yet enforce them at runtime, so this
 release check and installing the pack atomically are the safeguards against mixed versions.

@@ -214,7 +214,7 @@ number from 1 to 200, or `null` for the game's own limit, 20 plus the Merlin tri
 sends it ahead of the inventory rows, so `hmp-inventory` sets it on the player before every character
 load's restore, and the restored gear and any starting gear are held to it. Gear already past a lower
 capacity is kept; the game refuses only new pieces. Left at `null`, `hmp-inventory` never sets it, so a
-capacity another resource sets stands. It needs HogwartsMP `1.11` or newer for
+capacity another resource sets stands. It needs ArcaneMP `1.11` or newer for
 `player.inventory.gearCapacity`; an older host logs a warning and keeps the game's limit.
 
 To change one player's capacity at runtime, such as for a bag upgrade:

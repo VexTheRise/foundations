@@ -1,7 +1,7 @@
 # Database setup
 
 HMP Foundations requires MySQL 8.x or MariaDB 10.6 or newer. The database may run on the same machine
-as the HogwartsMP server, on another machine, or in a container.
+as the ArcaneMP server, on another machine, or in a container.
 
 Foundations creates and upgrades its own tables at startup. There is no schema file to import. The
 operator only creates an empty database and a database-scoped user.
@@ -35,7 +35,7 @@ Schema privileges are required because Foundations resources run versioned migra
 are identified by both user and host, so an “access denied” error can mean the password is right but
 the allowed host is wrong.
 
-Verify the account from the same machine that will run HogwartsMP:
+Verify the account from the same machine that will run ArcaneMP:
 
 ```sh
 mysql --host=127.0.0.1 --port=3306 --user=hogwartsmp --password --database=hogwartsmp --execute="SELECT 1"
@@ -56,7 +56,7 @@ docker run --name hogwartsmp-mysql --restart unless-stopped -e MYSQL_ROOT_PASSWO
 Wait until `docker logs hogwartsmp-mysql` reports that the server is ready, then configure Foundations
 with `REPLACE_GAME_PASSWORD`. Keep the root password separate; Foundations never needs it.
 
-If HogwartsMP also runs in a container, `127.0.0.1` means that game-server container, not the database
+If ArcaneMP also runs in a container, `127.0.0.1` means that game-server container, not the database
 container. Put both services on the same private container network and use the database service/container
 name as `HMP_MYSQL_HOST` instead. That host counts as remote, so see
 [MySQL 8 on another host without TLS](#mysql-8-on-another-host-without-tls).
@@ -67,7 +67,7 @@ Choose either environment variables or a JSON file. Environment values override 
 
 ### Environment variables
 
-Set a connection URL in the process that launches the HogwartsMP dedicated server:
+Set a connection URL in the process that launches the ArcaneMP dedicated server:
 
 ```text
 HMP_MYSQL_URL=mysql://hogwartsmp:REPLACE_GAME_PASSWORD@127.0.0.1:3306/hogwartsmp
@@ -91,9 +91,9 @@ or the shell that actually starts the server.
 For a one-session PowerShell launch, environment variables can be set immediately before the server:
 
 ```powershell
-Set-Location C:\HogwartsMPServer
+Set-Location C:\ArcaneMPServer
 $env:HMP_MYSQL_URL = "mysql://hogwartsmp:REPLACE_GAME_PASSWORD@127.0.0.1:3306/hogwartsmp"
-.\HogwartsMPServer.exe
+.\ArcaneMPServer.exe
 ```
 
 Closing that PowerShell window discards the variables. A production service must define them in its
@@ -102,9 +102,9 @@ own service/container configuration.
 For a one-session Linux shell launch:
 
 ```sh
-cd /opt/hogwartsmp
+cd /opt/arcanemp
 export HMP_MYSQL_URL='mysql://hogwartsmp:REPLACE_GAME_PASSWORD@127.0.0.1:3306/hogwartsmp'
-./HogwartsMPServer
+./ArcaneMPServer
 ```
 
 Closing that shell discards the variable. For systemd, put the individual `HMP_MYSQL_*` values in the
@@ -134,15 +134,15 @@ Alternatively, create `<server-root>/data/hmp-mysql.json`:
 ```
 
 Restrict access to this file because it contains a database password. `<server-root>` means the
-server process's working directory, normally the directory containing `HogwartsMPServer.exe` on
-Windows or `HogwartsMPServer` on Linux. On Linux, make the file readable only by the service account:
+server process's working directory, normally the directory containing `ArcaneMPServer.exe` on
+Windows or `ArcaneMPServer` on Linux. On Linux, make the file readable only by the service account:
 
 ```sh
-sudo chown hogwartsmp:hogwartsmp /opt/hogwartsmp/data/hmp-mysql.json
-sudo chmod 600 /opt/hogwartsmp/data/hmp-mysql.json
+sudo chown arcanemp:arcanemp /opt/arcanemp/data/hmp-mysql.json
+sudo chmod 600 /opt/arcanemp/data/hmp-mysql.json
 ```
 
-Replace `hogwartsmp:hogwartsmp` when the service uses a different account.
+Replace `arcanemp:arcanemp` when the service uses a different account.
 
 For a remote database with a publicly trusted TLS certificate, set `ssl` or `HMP_MYSQL_SSL` to `true`.
 Foundations then requires certificate verification; do not disable verification to work around an
@@ -168,7 +168,7 @@ MariaDB accounts do not use this login by default and need no change.
 
 ## First connection and migrations
 
-Start the HogwartsMP server from `<server-root>`. A successful database connection logs:
+Start the ArcaneMP server from `<server-root>`. A successful database connection logs:
 
 ```text
 [hmp-mysql] connected to HOST:PORT/DATABASE
@@ -177,7 +177,7 @@ Start the HogwartsMP server from `<server-root>`. A successful database connecti
 The remaining resources then create their tables. Applied migration versions and checksums are stored
 in `hmp_schema_migrations`. Do not edit that table or manually create individual Foundations tables.
 If startup fails, stop the server and correct the database problem before allowing players to connect.
-The database must already be accepting connections before HogwartsMP starts.
+The database must already be accepting connections before ArcaneMP starts.
 
 Useful checks from a database administrator session:
 
