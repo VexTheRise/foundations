@@ -7,6 +7,12 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-spells` no longer saves a character's spells or loadout onto the next one. A grant, revoke, clear,
+  loadout count or slot change read one character and wrote to whichever was active when the read came back,
+  so a switch in between replaced the new character's spells for good. The change is now refused with
+  `HMP_SPELLS_CHARACTER_CHANGED`.
+- `hmp-spells` sends only the newest of a player's policy refreshes, and none for a character they have left. A
+  slow older one unlocked a revoked spell again, or the earlier character's spells.
 - `hmp-gauntlet` now saves personal bests for characters who finish a ranked run even if they
   disconnect while the server record is being saved.
 - `/activities start` now directs hosts of Racing, Expeditions and Gauntlet lobbies to the

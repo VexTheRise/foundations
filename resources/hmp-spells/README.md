@@ -252,11 +252,14 @@ fails at once as `unsupported`, the player is told so, and nothing is granted.
 
 - `catalog.resolve/get/list` normalize names, raw lock IDs and defined spells' ids.
 - `policy.resolve/sync/syncAll` inspect or push complete policies. `sync` returns `null` and `syncAll`
-  skips a player with no `hmp-core` session yet; `hmp:session:ready` syncs them moments later.
+  skips a player with no `hmp-core` session yet; `hmp:session:ready` syncs them moments later. `sync` also
+  returns `null` when a newer one replaced it, or the player left the character, before it was sent.
 - `rules.register/unregister/clear/list/refresh` manage runtime rules.
 - `providers.register/unregister/clear/get/list/resolve` manage cast adapters and spell definitions.
 - `definitions.supported/register/unregister/clear/get/list` manage server-defined spells.
-- `grants.list/grant/revoke/clear` manage persistent character grants.
+- `grants.list/grant/revoke/clear` manage persistent character grants. These, `loadouts.set/unmanage` and
+  `loadouts.setSlot` reject with code `HMP_SPELLS_CHARACTER_CHANGED` when the player switches character
+  before the change is saved; nothing is written then.
 - `lessons.list/offer/cancel` run the configured lessons that grant a spell.
 - `loadouts.get/set/unmanage` manage the 0-3 bonus diamonds.
 - `loadouts.getAssignments/setAssignments/setSlot` inspect or change character-scoped slots.
