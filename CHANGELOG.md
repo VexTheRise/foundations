@@ -9,6 +9,49 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 - `hmp-racing` now counts gates crossed in order between position samples, even when a racer flies
   past the finish line before the next sample.
+- `hmp-quidditch` releases players if a match stops while its activity is being created. The late
+  activity could start on an empty pitch and keep everyone from joining another activity.
+- `hmp-quidditch` starts the called match when a manager picks the panel's start option, or a resource calls
+  `start`, while a lobby is open. A second session started beside the lobby, and the match players had
+  picked positions for never began once its clock ran out.
+- `hmp-quidditch` tells whoever starts a called match when nobody has picked a side yet. The message went to
+  seated players only, and nobody is seated at that point.
+- `hmp-spawn` now releases the fade and controls after a successful teleport even if saving the
+  character's last location fails. The server logs the failed save and can save the position again
+  on the next autosave.
+- `hmp-beasts` puts a bag change into the player's game when it is made while their bag still loads, as from
+  another resource's `hmp:character:loaded` handler. A beast given then stayed out of the game until the
+  next login, and one taken stayed in it and could still be set free.
+- `hmp-beasts` undoes a bag change the database refuses to save. The call rejected but the beast stayed, so
+  a caller that tried again gave two.
+- `hmp-houses` no longer gives a character the house or common rooms of the one the player just left. A read or
+  a change still waiting on the database at the switch was applied to the new character.
+- `hmp-progression` drops a profile read for a character the player has since left. A slow read finished after
+  the next character's, whose game then took the earlier one's XP, talents and talent points.
+- `/progression add`, `set` and `level` no longer ask staff to check a reference when the value itself was
+  refused and nothing was written.
+- `hmp-progression` restores the latest accepted Field Guide when a character reloads before a save
+  finishes. Previously, switching back could reset the guide and overwrite the character's progress.
+- `hmp-spells` no longer saves a character's spells or loadout onto the next one. A grant, revoke, clear,
+  loadout count or slot change read one character and wrote to whichever was active when the read came back,
+  so a switch in between replaced the new character's spells for good. The change is now refused with
+  `HMP_SPELLS_CHARACTER_CHANGED`.
+- `hmp-spells` sends only the newest of a player's policy refreshes, and none for a character they have left. A
+  slow older one unlocked a revoked spell again, or the earlier character's spells.
+- `hmp-gauntlet` now saves personal bests for characters who finish a ranked run even if they
+  disconnect while the server record is being saved.
+- `/activities start` now directs hosts of Racing, Expeditions and Gauntlet lobbies to the
+  gamemode's start command. Previously it could mark the activity as running without starting
+  the game, leaving the lobby unable to accept players or start normally.
+- `hmp-gauntlet` no longer counts a wave as cleared when its enemies could not be spawned, which could win
+  the run and set a record with nobody to fight. A refused enemy now waits until another falls, and the run
+  ends as a loss when none is left standing. It also ends when an enemy is gone without `npcDied`, as after
+  an `hmp-npcs` restart, where it used to wait until the host stopped it.
+### Changed
+
+- The pack, every resource and every gamemode are now under the [MafiaHub OSS license v2](LICENSE). Using,
+  changing, translating or sharing them no longer needs written permission, on servers that make money too.
+  Selling Foundations or a changed version of it is not allowed.
 
 ## [0.15.0] - 2026-12-25
 

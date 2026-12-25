@@ -12,7 +12,7 @@ what each character is offered when it loads.
 
 It can also hand the game's own Overland moonstone deposits and foragables to the server (`gameLoot`):
 each spot the game spawns becomes one copy for everyone instead of every player's own, emptied by a take
-until it restocks. HogwartsMP runs the spots; `hmp-loot` picks the policy and tunes their respawn and yield.
+until it restocks. ArcaneMP runs the spots; `hmp-loot` picks the policy and tunes their respawn and yield.
 
 The server build must carry the `Lootables` and `World` builtins. Older builds log an error at startup and
 place nothing.
@@ -57,8 +57,8 @@ Copy `examples/config/data/hmp-loot.json` to `<server-root>/data/hmp-loot.json`:
 
 - `suppressGameLoot` switches the game's own chests, moonstones, foragables and coin pouches off while the
   resource runs, and back on when it stops. Families left out, or `false`, keep the game's loot. `pouches`
-  needs HogwartsMP `1.9` or newer. How each family goes off depends on the host:
-  - Moonstones and foragables: `World.setLootPolicy` `"suppressed"` (HogwartsMP `1.11` or newer), or
+  needs ArcaneMP `1.9` or newer. How each family goes off depends on the host:
+  - Moonstones and foragables: `World.setLootPolicy` `"suppressed"` (ArcaneMP `1.11` or newer), or
     `World.suppressLoot` on an older host. The Overland spawns go from areas that load after startup, so a
     client that joins sees none.
   - Chests and coin pouches ("Search Pouch"), ArcaneMP `1.16` or newer: the host no longer switches them off
@@ -66,7 +66,7 @@ Copy `examples/config/data/hmp-loot.json` to `<server-root>/data/hmp-loot.json`:
     in the world, but offer no prompt and the interact button does nothing on them. The server tells each
     client which kinds to refuse when its `hmp-loot` client starts (`hmp-loot:ready`) and every connected
     client once startup is done; the refusals end when the resource stops.
-  - Chests and coin pouches, HogwartsMP `1.15` or older: `World.suppressLoot` hides them on every client.
+  - Chests and coin pouches, ArcaneMP `1.15` or older: `World.suppressLoot` hides them on every client.
   - `coins`, the loose Knut stacks lying in the world (`worldLootRequest` kind `"coins"`): `false` by default,
     so they stay collectable. `true` has the `hmp-loot` client refuse them like chests and pouches, on ArcaneMP
     `1.16` or newer only. `World.suppressLoot` never covered them, so an older host logs a warning and leaves
@@ -77,7 +77,7 @@ Copy `examples/config/data/hmp-loot.json` to `<server-root>/data/hmp-loot.json`:
   `gameLoot` names wins over `suppressGameLoot`; one it leaves out follows `suppressGameLoot` (`true` is
   `"suppressed"`). `"native"`, the default, leaves the family as the resource found it. On stop, each family
   it changed goes back to the policy it found, so another resource's server spots are left running. It needs
-  HogwartsMP `1.11` or newer for `World.setLootPolicy`; on an older host `"server"` logs a warning and the
+  ArcaneMP `1.11` or newer for `World.setLootPolicy`; on an older host `"server"` logs a warning and the
   family follows `suppressGameLoot`.
 - A take from a server spot goes into the taker's game inventory as a lootable's does, so `hmp-inventory`
   saves it with the character's other game items. Spot takes are not recorded: the host keeps which spots
@@ -89,7 +89,7 @@ Copy `examples/config/data/hmp-loot.json` to `<server-root>/data/hmp-loot.json`:
   (`moonstones`, `foragables`) or per kind (`Moonstone_S`, `Moonstone_M`, `Moonstone_L`, `AshwinderEgg_Nest`,
   `Horklump`, `LacewingFly`, `LeapingToadstool`, `LeechForagable`); a kind wins over its family, and both
   over the values for every kind. A kind the host does not list is logged and skipped, and anything left
-  out keeps the host's setting. Settings last for the server's run. It needs HogwartsMP `1.11` or newer for
+  out keeps the host's setting. Settings last for the server's run. It needs ArcaneMP `1.11` or newer for
   `LootSpots`; an older host logs a warning and ignores it.
 - `key` names a lootable for good: takes are recorded against it, so renaming one forgets who looted it.
 - `kind` is `chest`, `moonstone` or `foragable`; `model` (a Blueprint class path) is optional and

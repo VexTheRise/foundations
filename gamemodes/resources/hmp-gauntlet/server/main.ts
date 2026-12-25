@@ -18,6 +18,9 @@ import { handOff } from "./owners";
 
 const RESOURCE = "hmp-gauntlet";
 const ACTIVITY_ID = "hmp-gauntlet:survival";
+// npcDied comes half a second after a death, so an enemy is given longer than that before it counts as vanished.
+const VANISH_GRACE_MS = 5000;
+const VANISH_CHECK_MS = 2000;
 const Hmp = Imports.get<HmpLibServer<GauntletPlayer>>("hmp-lib");
 const Core = Imports.get<HmpCore<GauntletPlayer>>("hmp-core");
 const Activities = Imports.get<HmpActivities<GauntletPlayer>>("hmp-activities");
@@ -61,6 +64,9 @@ interface RunState {
     spawnIdx: number;
     down: Set<number>;
     interTimer: ReturnType<typeof setTimeout> | null;
+    checkTimer: ReturnType<typeof setInterval> | null;
+    /** Standing enemies hmp-npcs no longer reports alive, and since when. */
+    missing: Map<number, number>;
     bucket: Bucket;
     ranked: boolean;
 }
@@ -189,6 +195,8 @@ Activities.definitions.register({
     defaultVisibility: "public",
     scope: "areaAndVirtualWorld",
     lobbyTtlSeconds: Math.max(60, Math.round(CONFIG.players.lobbyTtlSeconds)),
+    // Starting the activity alone would close the lobby without starting the waves.
+    canStart: ({ session, resource }) => !run || session?.id !== run.activitySessionId || resource === RESOURCE || "Use /gauntlet begin to start this lobby",
 });
 
 function nextOwner(): number | undefined {
@@ -265,6 +273,8 @@ async function startRun(host: GauntletPlayer, rawConfigValue: unknown): Promise<
             spawnIdx: 0,
             down: new Set(),
             interTimer: null,
+            checkTimer: null,
+            missing: new Map(),
             bucket: "solo",
             ranked: isStandardConfig(cfg),
         };
@@ -284,6 +294,8 @@ async function beginRun(host: GauntletPlayer): Promise<void> {
     const tag = run.ranked ? `ranked · ${BUCKETS[run.bucket]}` : "custom (unranked)";
     broadcast(`⚔ THE GAUNTLET BEGINS — ${run.cfg.waves === 0 ? "endless" : `${run.cfg.waves} waves`} · ${run.cfg.preset} · ${run.participants.length} fighter(s) · ${tag}`);
     pushHud();
+    const state = run;
+    state.checkTimer = setInterval(() => checkEnemies(state), VANISH_CHECK_MS);
     nextWave();
 }
 
@@ -320,9 +332,12 @@ function nextWave(): void {
 
 function pumpSpawns(): void {
     if (!run) return;
-    while (run.pending.length && run.active.size < run.cfg.maxAlive) {
-        const spec = run.pending.shift();
-        if (spec && !spawnOne(spec)) run.remaining -= 1;
+    // A refused enemy stays in the wave and is tried again at the next death, which may make room for it.
+    while (run.pending.length && run.active.size < run.cfg.maxAlive && spawnOne(run.pending[0])) run.pending.shift();
+    if (run.pending.length && !run.active.size) {
+        broadcast(`⚠ Wave ${run.wave}'s enemies could not be summoned.`);
+        endRun(false);
+        return;
     }
     if (run.remaining <= 0 && !run.pending.length && !run.active.size) intermission();
 }
@@ -354,6 +369,22 @@ function spawnOne(spec: SpawnSpec): boolean {
     }
 }
 
+/** Ends the run when a standing enemy is gone with no npcDied, as after an hmp-npcs restart: its wave could not clear. */
+function checkEnemies(state: RunState): void {
+    if (run !== state) return;
+    for (const id of state.active) {
+        let alive = false;
+        try { alive = Npcs.get(id)?.alive === true; } catch { /* gone */ }
+        if (alive) { state.missing.delete(id); continue; }
+        const since = state.missing.get(id);
+        if (since === undefined) { state.missing.set(id, Date.now()); continue; }
+        if (Date.now() - since < VANISH_GRACE_MS) continue;
+        broadcast(`⚠ Wave ${state.wave}'s enemies vanished.`);
+        endRun(false);
+        return;
+    }
+}
+
 function intermission(): void {
     if (!run) return;
     if (run.cfg.waves > 0 && run.wave >= run.cfg.waves) { endRun(true); return; }
@@ -367,11 +398,14 @@ function intermission(): void {
 }
 
 function destroyEnemies(state: RunState): void {
-    for (const id of state.all) Npcs.destroy(id, RESOURCE);
+    for (const id of state.all) {
+        try { Npcs.destroy(id, RESOURCE); } catch { /* gone, or hmp-npcs stopped */ }
+    }
 }
 
 function abandonRun(state: RunState): void {
     if (state.interTimer !== null) clearTimeout(state.interTimer);
+    if (state.checkTimer !== null) clearInterval(state.checkTimer);
     felledAt.clear();
     destroyEnemies(state);
     pushHudTo(state.participants, { active: false });
@@ -454,6 +488,16 @@ function parseScoreRecord(value: string | null): ScoreRecord | null {
 
 async function recordScore(state: RunState, won: boolean): Promise<void> {
     if (!state.ranked) return;
+    // A finisher can leave while the board or another fighter's best is being saved.
+    const finishers = connectedParticipantsFor(state).flatMap((player) => {
+        try {
+            const character = Core.characters.active(player);
+            return character ? [{ id: character.id, name: character.name }] : [];
+        } catch (error) {
+            logger.warn(`Could not identify Gauntlet finisher #${player.id}: ${errorMessage(error)}`);
+            return [];
+        }
+    });
     const key = boardKey(state.cfg.preset, state.bucket);
     const previous = parseScoreRecord(WorldState.state.get(BOARD, key));
     if (!previous || state.score > previous.score) {
@@ -473,9 +517,7 @@ async function recordScore(state: RunState, won: boolean): Promise<void> {
         }
     }
 
-    for (const player of connectedParticipantsFor(state)) {
-        const character = Core.characters.active(player);
-        if (!character) continue;
+    for (const character of finishers) {
         try {
             const bests = await Core.metadata.getCharacter<CharacterBests>(character.id, `${RESOURCE}:bests`) || {};
             const keyName = `${state.cfg.preset}:${state.bucket}`;
@@ -522,6 +564,7 @@ function waveBanner(wave: number, specs: readonly SpawnSpec[], bossWave: boolean
 Events.on("npcDied", (npcId: number) => {
     if (!run || !run.active.has(npcId)) return;
     run.active.delete(npcId);
+    run.missing.delete(npcId);
     run.score += 1;
     run.remaining -= 1;
     pushHud();
