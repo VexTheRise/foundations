@@ -7,6 +7,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-beasts` puts a bag change into the player's game when it is made while their bag still loads, as from
+  another resource's `hmp:character:loaded` handler. A beast given then stayed out of the game until the
+  next login, and one taken stayed in it and could still be set free.
+- `hmp-beasts` undoes a bag change the database refuses to save. The call rejected but the beast stayed, so
+  a caller that tried again gave two.
 - `hmp-houses` no longer gives a character the house or common rooms of the one the player just left. A read or
   a change still waiting on the database at the switch was applied to the new character.
 - `hmp-progression` drops a profile read for a character the player has since left. A slow read finished after
