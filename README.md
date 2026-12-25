@@ -116,3 +116,16 @@ it, on public or private servers, as long as the copyright notice and the licens
 The Arcane MP client and server and the [MafiaHub Framework](https://github.com/MafiaHub/Framework) are separate
 projects with their own licenses. The Cinzel and Spectral fonts stay under the
 [SIL Open Font License](https://openfontlicense.org).
+
+### Server monetization
+
+You choose how to monetize your server, and running Foundations on it needs no extra permission. The
+[Arcane MP terms](https://arcane.mp/terms) still apply to every server:
+
+- Never give access to Warner Bros. content in exchange for a payment, whether you sell it or offer it as a
+  reward for a donation or subscription. A cat or hippogriff companion model from Hogwarts Legacy is one example.
+- You can sell or reward original content, such as a companion you designed yourself and deliver through a
+  server-streamed mod.
+
+The MIT license covers the code in this repository only. It gives no rights to Hogwarts Legacy or the Wizarding
+World. If this section and the terms ever differ, follow the terms.
