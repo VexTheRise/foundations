@@ -29,15 +29,19 @@ const npcs = {
             { id: "Mandrake", label: "Mandrake" },
         ],
     },
-    spawn: (input) => { const npc = { id: 1000 + spawned.length, enemyId: input.enemyId }; spawned.push({ ...input, id: npc.id }); return npc; },
-    destroy: (id, resource) => { destroyed.push({ id, resource }); return true; },
+    spawn: (input) => { if (spawnsLeft <= 0) throw new Error("hmp-npcs managed NPC limit reached"); spawnsLeft -= 1; const npc = { id: 1000 + spawned.length, enemyId: input.enemyId }; spawned.push({ ...input, id: npc.id }); return npc; },
+    destroy: (id, resource) => { if (npcsStopped) throw new Error("hmp-npcs is stopped"); destroyed.push({ id, resource }); return true; },
     clear: () => 0,
     // An ArcaneMP 1.18 host: owners move, and a claim is possible for any NPC still standing.
-    get: (id) => { const npc = spawned.find((entry) => entry.id === id); return npc ? { id, enemyId: npc.enemyId, ownerId: npc.ownerId } : null; },
+    get: (id) => { if (npcsStopped) throw new Error("hmp-npcs is stopped"); const npc = gone.has(id) ? null : spawned.find((entry) => entry.id === id); return npc ? { id, enemyId: npc.enemyId, ownerId: npc.ownerId, alive: true } : null; },
     setOwner: (id, resource, playerId) => { owned.push([id, resource, playerId]); spawned.find((entry) => entry.id === id).ownerId = playerId; return true; },
     verifyClaim: (id) => { const npc = spawned.find((entry) => entry.id === id); return npc && !destroyed.some((entry) => entry.id === id) ? { id, enemyId: npc.enemyId } : null; },
 };
 const owned = [];
+let spawnsLeft = Infinity;
+/** Enemies hmp-npcs no longer knows. */
+const gone = new Set();
+let npcsStopped = false;
 
 const definitions = [];
 const lifecycle = [];
@@ -93,6 +97,25 @@ global.Events = {
 };
 const realSetTimeout = global.setTimeout;
 global.setTimeout = (handler) => { timers.push(handler); return { unref() {} }; };
+const realSetInterval = global.setInterval;
+const realClearInterval = global.clearInterval;
+const realNow = Date.now;
+const intervals = new Map();
+let skipped = 0;
+global.setInterval = (handler, ms) => { const id = intervals.size + skipped + 1; intervals.set(id, { handler, ms }); return id; };
+global.clearInterval = (id) => { if (intervals.delete(id)) skipped += 1; };
+/** Moves the clock on, running the enemy check as often as it asks to be. */
+const elapse = (ms) => {
+    const until = Date.now() + ms;
+    while (intervals.size) {
+        const [{ handler, ms: every }] = intervals.values();
+        if (Date.now() + every > until) break;
+        const at = Date.now() + every;
+        Date.now = () => at;
+        handler();
+    }
+    Date.now = () => until;
+};
 
 async function runServer() {
     require(path.resolve(__dirname, "..", "dist", "server.js"));
@@ -109,6 +132,10 @@ async function runServer() {
     assert.deepStrictEqual(menu.presets, ["easy", "normal", "nightmare"]);
 
     await gauntlet({ player: host, args: ["start"] });
+    const canStart = (target, resource) => definitions[0].canStart?.({ session: target, resource }) ?? true;
+    assert.strictEqual(canStart(session), "Use /gauntlet begin to start this lobby");
+    assert.strictEqual(canStart(session, "hmp-gauntlet"), true);
+    assert.strictEqual(canStart({ id: "other" }), true, "leave generic activity sessions alone");
     await gauntlet({ player: guest, args: ["join"] });
     serverHandlers.get("playerDied")(host, null);
     serverHandlers.get("playerDied")(guest, null);
@@ -144,7 +171,11 @@ async function runServer() {
     assert.ok(!guest.messages.some((line) => line.startsWith("[GAUNTLET] Character 2 was felled")), "the line failed");
     assert.deepStrictEqual(owned.at(-1).slice(1), ["hmp-gauntlet", host.id], "the guest counts as down: their enemies move to the host");
     serverHandlers.get("playerDied")(host, null);
+    // The run is over. The guest disconnects before the leaderboard write resolves.
+    assert.strictEqual(emitted.at(-1).name, "hmp-gauntlet:complete");
+    players.pop();
     await tick();
+    players.push(guest);
     assert.deepStrictEqual(lifecycle.at(-1).result, { won: false, score: 7, wave: 2 });
     assert.deepStrictEqual(destroyed.map((entry) => entry.id).sort(), spawned.map((npc) => npc.id).sort());
     assert.deepStrictEqual(guest.sent.at(-1), { event: "hmp-gauntlet:hud", payload: { active: false } });
@@ -153,6 +184,7 @@ async function runServer() {
     assert.strictEqual(completion.bucket, "duo");
     assert.deepStrictEqual(completion.participants.map((entry) => entry.character), ["Character 1", "Character 2"]);
     assert.strictEqual(JSON.parse(board.get("normal:duo")).score, 7);
+    assert.deepStrictEqual(bests.get("10:hmp-gauntlet:bests"), { "normal:duo": { score: 7, wave: 2 } });
     assert.deepStrictEqual(bests.get("20:hmp-gauntlet:bests"), { "normal:duo": { score: 7, wave: 2 } });
 
     await gauntlet({ player: guest, args: ["top"] });
@@ -189,6 +221,71 @@ async function runServer() {
     host.messages.length = 0;
     await gauntlet({ player: host, args: ["status"] });
     assert.deepStrictEqual(host.messages, ["[GAUNTLET] idle"]);
+
+    // Refused spawns wait for room: wave 1 brings all 4 enemies, though hmp-npcs has room for 2 at first.
+    const solo = async () => {
+        chat.length = 0; timers.length = 0; board.clear();
+        await gauntlet({ player: host, args: ["start"] });
+        await gauntlet({ player: host, args: ["begin"] });
+    };
+    let from = spawned.length;
+    spawnsLeft = 2;
+    await solo();
+    assert.strictEqual(spawned.length, from + 2);
+    spawnsLeft = 1;
+    serverHandlers.get("npcDied")(spawned[from].id);
+    assert.strictEqual(spawned.length, from + 3, "a death makes room for a waiting enemy");
+    assert.strictEqual(host.sent.at(-1).payload.enemies, 3);
+    spawnsLeft = 1;
+    serverHandlers.get("npcDied")(spawned[from + 1].id);
+    for (const npc of spawned.slice(from + 2)) serverHandlers.get("npcDied")(npc.id);
+    assert.ok(chat.some((line) => line.includes("Wave 1 cleared! Score 4")));
+
+    // With no enemy left to make room, a refused wave ends the run as a loss instead of counting as cleared.
+    let ended = completions();
+    spawnsLeft = 0;
+    timers.shift()();
+    await tick();
+    assert.strictEqual(completions(), ended + 1);
+    const refused = emitted.at(-1).payload;
+    assert.deepStrictEqual([refused.won, refused.cancelled, refused.wave, refused.score], [false, false, 2, 4]);
+    assert.ok(chat.some((line) => line.includes("could not be summoned")) && !chat.some((line) => line.includes("Wave 2 cleared")));
+    assert.strictEqual(intervals.size, 0, "a run that ended checks nothing");
+    spawnsLeft = Infinity;
+
+    // npcDied comes half a second after a death, so an enemy only just gone is given time.
+    from = spawned.length;
+    await solo();
+    ended = completions();
+    gone.add(spawned[from].id);
+    elapse(4000);
+    serverHandlers.get("npcDied")(spawned[from].id);
+    elapse(20000);
+    assert.strictEqual(completions(), ended, "a late npcDied is a kill, not a vanished enemy");
+    // An hmp-npcs restart removes every enemy with no npcDied.
+    for (const npc of spawned.slice(from)) gone.add(npc.id);
+    elapse(10000);
+    await tick();
+    assert.strictEqual(completions(), ended + 1, "a run whose enemies are gone cannot go on");
+    assert.deepStrictEqual([emitted.at(-1).payload.won, emitted.at(-1).payload.score], [false, 1]);
+    assert.ok(chat.some((line) => line.includes("vanished")));
+    assert.strictEqual(intervals.size, 0);
+
+    // A stopped hmp-npcs throws at every call. The run still ends whole: score, completion, activity and HUD.
+    from = spawned.length;
+    await solo();
+    ended = completions();
+    serverHandlers.get("npcDied")(spawned[from].id);
+    npcsStopped = true;
+    elapse(10000);
+    await tick();
+    npcsStopped = false;
+    assert.strictEqual(completions(), ended + 1, "the run ended halfway");
+    assert.deepStrictEqual([emitted.at(-1).payload.won, emitted.at(-1).payload.score], [false, 1]);
+    assert.strictEqual(JSON.parse(board.get("normal:solo")).score, 1);
+    assert.deepStrictEqual([lifecycle.at(-1).type, lifecycle.at(-1).result], ["complete", { won: false, score: 1, wave: 1 }]);
+    assert.deepStrictEqual(host.sent.at(-1), { event: "hmp-gauntlet:hud", payload: { active: false } });
+    assert.strictEqual(intervals.size, 0);
 }
 
 function runClient() {
@@ -227,5 +324,5 @@ function runClient() {
 runServer()
     .then(runClient)
     .then(() => console.log("hmp-gauntlet bundle contract passed"))
-    .finally(() => { global.setTimeout = realSetTimeout; })
+    .finally(() => { global.setTimeout = realSetTimeout; global.setInterval = realSetInterval; global.clearInterval = realClearInterval; Date.now = realNow; })
     .catch((error) => { console.error(error); process.exitCode = 1; });

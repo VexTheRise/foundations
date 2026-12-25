@@ -1,7 +1,7 @@
 # Example Foundations configuration
 
 Copy the contents of `data` to `<server-root>/data`, where `<server-root>` is the working directory
-used to launch `HogwartsMPServer.exe` on Windows or `HogwartsMPServer` on Linux. Edit the copies;
+used to launch `ArcaneMPServer.exe` on Windows or `ArcaneMPServer` on Linux. Edit the copies;
 these are safe starting values, not production secrets. See the top-level `INSTALL.md` and
 `DATABASE.md` for the complete setup procedure.
 
@@ -28,7 +28,7 @@ jump/sprint policy applied to every client, and leaves the Room of Requirement's
 common-room entrance holds (`commonRooms`, ArcaneMP `1.16` or newer).
 `hmp-loot` includes two example lootables in a Hogwarts courtyard, switches the game's own chests and coin
 pouches off, and runs its moonstones and foragables as shared server loot spots that restock after the
-game's own three in-game days. The spots need HogwartsMP `1.11` or newer for `World.setLootPolicy`; an
+game's own three in-game days. The spots need ArcaneMP `1.11` or newer for `World.setLootPolicy`; an
 older host switches them off instead, with a warning.
 `hmp-beasts` includes the `/beasts` menu command and the release policy: released beasts come back into the
 world, not catchable again.
@@ -45,8 +45,8 @@ ArcaneMP `1.16` or newer.
 (`nativeIcons`, nothing hidden), and private probes.
 `hmp-spells` includes a closed-testing starter kit, group rules, admin commands, cast-report limits, and
 one server-defined spell, Firestorm, which stays locked until granted (`/spells grant me Firestorm`) and
-needs HogwartsMP `1.10` or newer for `Spells.define`; an older host skips it with a warning. Its lesson,
-`FirestormLesson`, grants it once completed (`/spells teach me FirestormLesson`) and needs HogwartsMP
+needs ArcaneMP `1.10` or newer for `Spells.define`; an older host skips it with a warning. Its lesson,
+`FirestormLesson`, grants it once completed (`/spells teach me FirestormLesson`) and needs ArcaneMP
 `1.10` or newer for `SpellLearning.define`; on an older host it fails as unsupported and grants nothing.
 Its `castingLock` locks nothing by itself (`whileDowned` off, no `whileHeldBy` owners) until a resource
 asks through `casting.lock`. `castTargets` is off; turned on, it refuses a defined spell's cast aimed at a

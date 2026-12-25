@@ -46,14 +46,24 @@ function distanceSquared(a: HmpRacingVector3, b: HmpRacingVector3): number {
  * segment is tested, not only where the racer ended up.
  */
 export function crossed(from: HmpRacingVector3 | null, to: HmpRacingVector3, gate: HmpRacingCheckpoint): boolean {
+    return gateEntry(from, to, gate, 0) !== null;
+}
+
+/** First point inside the gate on the remaining part of the sample, as a fraction of the flight. */
+function gateEntry(from: HmpRacingVector3 | null, to: HmpRacingVector3, gate: HmpRacingCheckpoint, start: number): number | null {
     const radiusSquared = gate.radius * gate.radius;
-    if (distanceSquared(to, gate) <= radiusSquared) return true;
-    if (!from) return false;
+    if (!from) return distanceSquared(to, gate) <= radiusSquared ? 1 : null;
     const sx = to.x - from.x, sy = to.y - from.y, sz = to.z - from.z;
     const lengthSquared = sx * sx + sy * sy + sz * sz;
-    if (lengthSquared === 0) return false;
-    const t = Math.max(0, Math.min(1, ((gate.x - from.x) * sx + (gate.y - from.y) * sy + (gate.z - from.z) * sz) / lengthSquared));
-    return distanceSquared({ x: from.x + sx * t, y: from.y + sy * t, z: from.z + sz * t }, gate) <= radiusSquared;
+    if (lengthSquared === 0) return distanceSquared(to, gate) <= radiusSquared ? start : null;
+    const center = ((gate.x - from.x) * sx + (gate.y - from.y) * sy + (gate.z - from.z) * sz) / lengthSquared;
+    const nearest = Math.max(start, Math.min(1, center));
+    const nearestSquared = distanceSquared({ x: from.x + sx * nearest, y: from.y + sy * nearest, z: from.z + sz * nearest }, gate);
+    if (nearestSquared > radiusSquared) return null;
+    if (center <= start) return start;
+    // Back up to the entry point, including when the sample ends inside the gate.
+    const halfChord = Math.sqrt((radiusSquared - nearestSquared) / lengthSquared + (center - nearest) ** 2);
+    return Math.max(start, center - halfChord);
 }
 
 function finite(position: HmpRacingVector3 | null | undefined): position is HmpRacingVector3 {
@@ -132,12 +142,13 @@ export class Race {
         racer.last = { x: position.x, y: position.y, z: position.z };
         racer.lastAt = at;
         const count = this.track.checkpoints.length;
-        // One sample may cross two close gates; each must still be passed in order.
-        let segmentStart = from;
-        while (racer.status === "racing") {
+        // Follow the remaining segment in order. A straight line can enter each gate at most once.
+        let start = 0;
+        for (let i = 0; i < count && racer.status === "racing"; i++) {
             const gate = this.track.checkpoints[racer.passed % count];
-            if (!crossed(segmentStart, position, gate)) break;
-            segmentStart = null;
+            const entry = gateEntry(from, position, gate, start);
+            if (entry === null) break;
+            start = entry;
             racer.passed += 1;
             const elapsed = Math.max(0, at - this.startedAt);
             const lapDone = racer.passed % count === 0;

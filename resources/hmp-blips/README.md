@@ -184,7 +184,7 @@ clamps it), and ends with `unshare`, `waypoints.clear(resource)`, the owning res
 sharer leaving. Call `markers.sync()` after the audience changes, as for any marker. Nothing is shared
 unless a resource asks.
 
-Waypoints need HogwartsMP `1.10` or newer for `Blips.waypoint`. On an older host clients report none, so
+Waypoints need ArcaneMP `1.10` or newer for `Blips.waypoint`. On an older host clients report none, so
 `waypoints.get()` is null and a share shows nothing.
 
 ## The game's own map icons
@@ -209,7 +209,7 @@ keeps it. The client's `MapIcons.categories()` and `MapIcons.list()` name every 
 Each client applies it as `hmp-blips`'s own rules when it joins, and they go when `hmp-blips` stops. Script
 markers are never affected. Nothing is hidden or retitled by default.
 
-The game's own icons need HogwartsMP `1.11` or newer for `MapIcons`. An older host leaves them as they are,
+The game's own icons need ArcaneMP `1.11` or newer for `MapIcons`. An older host leaves them as they are,
 and each client logs one warning when the config asks for something.
 
 ## Configuration

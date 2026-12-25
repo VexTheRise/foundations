@@ -76,7 +76,7 @@ let rejectEmits = false;
 const service = createProgressionService({
     repository,
     core: {
-        characters: { active: (candidate: Player) => candidate === player ? character as never : null },
+        characters: { active: (candidate: Player | number) => candidate === player || candidate === player.id ? character as never : null },
         sessions: { all: () => (online ? [{ player, character }] : []) as never },
     } as never,
     events: {
@@ -240,6 +240,52 @@ async function run(): Promise<void> {
     assert.equal(changed(), changedBefore + 2, "a recovered reward was not announced");
     await service.stop();
     assert.equal(service.status().state, "stopped");
+
+    // A switch while the first character's profile is still being read: only the new character reaches the game.
+    const sent: Array<{ characterId: number; experiencePoints: number }> = [];
+    const switcher = { id: 9, nickname: "Switcher", emit: (_name: string, payload: string) => { sent.push(JSON.parse(payload)); } } as unknown as Player;
+    let playing: { id: number } | null = { id: 1 };
+    // As on the host, a player who left can no longer be passed to another resource; their id can.
+    const hostActive = (target: Player | number) => {
+        if (typeof target !== "number" && !playing) throw new Error("Entity handle '9' is not valid!");
+        return playing;
+    };
+    let answer = () => {};
+    let slowRead = Promise.resolve();
+    const holdReads = () => { slowRead = new Promise<void>((resolve) => { answer = resolve; }); };
+    const switching = createProgressionService({
+        repository: { ...repository, profile: async (id: number) => { await slowRead; return { ...freshProfile(id), experiencePoints: id * 100 }; } },
+        core: { characters: { active: hostActive }, sessions: { all: () => playing ? [{ player: switcher, character: playing }] : [] } } as never,
+        events: { emit: () => undefined },
+        logger: { info() {}, warn(message: string) { warnings.push(message); }, error() {} } as never,
+        config: { enableCommands: true, command: "progression", adminGroups: [], maximumExperience: 1000, maximumTalentPoints: 10, nativeRequestTimeoutMs: 1000, flooFlames: true, fieldGuide: true, gameSave: false, gameSaveLimit: 2000 },
+        migrations: [],
+    });
+    await switching.start();
+    warnings.length = 0;
+    holdReads();
+    const slowSync = switching.characterLoaded(switcher);
+    // The first character's read is waiting on the database by now.
+    await new Promise((resolve) => setImmediate(resolve));
+    switching.disconnect(switcher);
+    playing = { id: 2 };
+    slowRead = Promise.resolve();
+    await switching.characterLoaded(switcher);
+    answer();
+    await slowSync;
+    assert.deepEqual(sent.map((entry) => [entry.characterId, entry.experiencePoints]), [[2, 200]], "the earlier character's progression reached the new one");
+    assert.deepEqual(warnings, []);
+
+    // The same when they leave the server instead: the reward is stored, and nothing fails.
+    holdReads();
+    const adding = switching.progression.add(switcher, 5, { reference: "left:during-sync", resource: "test" });
+    await new Promise((resolve) => setImmediate(resolve));
+    playing = null;
+    answer();
+    slowRead = Promise.resolve();
+    assert.equal((await adding).status, "completed");
+    assert.equal(sent.length, 1);
+    await switching.stop();
 
     let failMigrations = 1;
     const flaky = createProgressionService({
