@@ -129,7 +129,7 @@ never renders, so check the client log if a prop's prompt appears without its me
 `promptDistance` is held under it, so a player always has the prop before its prompt can show. The
 host's `motion`, `ttl`, `endFx` and `shrinkOut` are refused: a prop that moves leaves its fixed zone,
 and one with a lifetime is gone while its interaction still stands. `streamRange` and `drawDistance`
-need HogwartsMP 1.9.2 or newer, and `animation`, `material` and `startFx` a host whose
+need ArcaneMP 1.9.2 or newer, and `animation`, `material` and `startFx` a host whose
 `WorldObject.create` takes them; an older host ignores them and draws the mesh as it is.
 
 ## Optional characters
@@ -212,7 +212,7 @@ Interact.register({
 The character still never walks: its prompt and radius are measured from the fixed `position`, so
 `hmp-interact` offers no path or follow that would carry the body away from them.
 
-These need HogwartsMP `1.11` or newer for `Character.create`'s `look` and the character's
+These need ArcaneMP `1.11` or newer for `Character.create`'s `look` and the character's
 `playClip`, `setWand` and `equipProp`. An older host ignores them: the character stands in its id's
 own look and idle, empty-handed.
 
@@ -260,7 +260,7 @@ Interact.register({
   when `hmp-interact` stops. Death, a kneel, mounting, a server hold or teleport, a fast travel and a
   map load end the seat on the host's side, and the seat is free again.
 
-Seats need HogwartsMP `1.10` or newer for `LocalPlayer.anchor`. On an older host the interaction still
+Seats need ArcaneMP `1.10` or newer for `LocalPlayer.anchor`. On an older host the interaction still
 runs its handler, the player stays standing, and the seat is free again at once. A host before ArcaneMP
 `1.16` that refuses `seated` seats the player without it, and they can cast while seated.
 
@@ -465,7 +465,7 @@ which turns `enableCommands` on, or set `HMP_INTERACT_COMMANDS=true`; `command` 
 `HMP_INTERACT_CONFIG` and `HMP_INTERACT_COMMAND` override the file. A client receives the activation
 radius only while its outlines are on. Turn `enableCommands` off after testing.
 
-Outlines need HogwartsMP `1.10` or newer for `Shapes`. On an older host the client shows a notice and
+Outlines need ArcaneMP `1.10` or newer for `Shapes`. On an older host the client shows a notice and
 draws nothing. A host draws at most 1024 shapes per client, so a crowded area can leave some
 zones unringed.
 

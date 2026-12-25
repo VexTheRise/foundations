@@ -210,9 +210,9 @@ created test transaction after its state has been inspected.
   the durable ledger changes.
 - Switch characters and confirm XP, level, talent points, and managed talents do not leak. Local XP
   earned outside a server reward must not silently become durable Foundations XP.
-- On HogwartsMP `1.11` or newer, find a Floo flame, reconnect, and confirm it is lit again for that
+- On ArcaneMP `1.11` or newer, find a Floo flame, reconnect, and confirm it is lit again for that
   character. Switch to another character and confirm the flame is dimmed unless that character found it.
-- On HogwartsMP `1.11` or newer, collect a Revelio page, wait a few seconds, reconnect, and confirm the
+- On ArcaneMP `1.11` or newer, collect a Revelio page, wait a few seconds, reconnect, and confirm the
   Field Guide still lists it for that character. Switch to a second character and confirm its Field Guide
   does not; enter and leave a dungeon and confirm the page spot and map icon match the selected character.
 - Report duplicate XP, revision counters that never converge, talent points multiplying on travel,

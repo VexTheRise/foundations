@@ -14,6 +14,10 @@ session, character, input, NPC, and interaction behavior.
 5. Clearing the configured waves completes the activity. A party wipe completes it as a loss, and
    the host's `/gauntlet stop` cancels it.
 
+An enemy `hmp-npcs` has no room for waits until another falls. If none is left standing to make room, or
+an enemy is gone without `npcDied` (for example, on an `hmp-npcs` restart), the run ends as a loss with
+the score so far.
+
 ## Commands
 
 ```text
