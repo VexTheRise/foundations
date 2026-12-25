@@ -55,6 +55,7 @@ export function createVoiceVolumeStore(options: VoiceVolumeStoreOptions) {
         if (volume === undefined || !store) return;
         lastWrite.set(accountId, options.now());
         store.set(accountId, volume).catch((error: unknown) => {
+            if (!pending.has(accountId) && known.get(accountId) === volume) pending.set(accountId, volume);
             options.warn(`Could not save a voice volume: ${error instanceof Error ? error.message : String(error)}`);
         });
     }
@@ -78,7 +79,7 @@ export function createVoiceVolumeStore(options: VoiceVolumeStoreOptions) {
         return true;
     }
 
-    /** Writes every volume still waiting out its interval, as the resource stops; a later timer finds nothing. */
+    /** Writes pending volumes, including failed saves, as the resource stops; a later timer finds nothing. */
     function flushAll(): number {
         const waiting = [...pending.keys()];
         for (const accountId of waiting) flush(accountId);

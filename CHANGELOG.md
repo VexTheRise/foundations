@@ -7,6 +7,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-audio` keeps the selected voice volume after a failed save and retries it on the next change
+  or when the resource stops, even if the player never touches the slider again.
 - `hmp-banking`, `hmp-shops` and `hmp-business` try their start again after it failed once, for example
   on a lost database connection. Before, every later call failed until the resource was restarted, and
   a bank organization registered during the failed start stayed without an account.
