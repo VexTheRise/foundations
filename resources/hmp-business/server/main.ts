@@ -61,7 +61,12 @@ if (config.commands.enabled) {
 
 Events.on("resourceStart", async (name?: string) => {
     if (name && name !== "hmp-business") { business.onResourceStart(name); return; }
-    await business.start();
+    try {
+        await business.start();
+    } catch (error) {
+        logger.error("Start failed, the next call will retry: " + messageOf(error));
+        return;
+    }
     logger.info("Businesses, counters, offers and the management ledger ready");
     if (config.businesses.length) {
         const created = await business.seed(config.businesses);

@@ -221,7 +221,7 @@ function setup(overrides: { houseCutPercent?: number; jobRegistered?: boolean; b
     });
 
     return {
-        service, josh, clerk, customer, audits, registrations, currencies, stocks, balances, transfers, counts, interactions, notifications, menus, inputs, alerts, emitted,
+        service, repository, josh, clerk, customer, audits, registrations, currencies, stocks, balances, transfers, counts, interactions, notifications, menus, inputs, alerts, emitted,
         contextChoices, inputChoices, alertChoices, duties,
         failAdd(name: string, times = 1) { failAdds.set(name, times); },
         failAdjustOnce() { failAdjust = 1; },
@@ -639,4 +639,21 @@ test("keeps the item of an existing offer, so shelved stock never becomes anothe
 
     await state.service.stock.withdraw(state.josh, "pippins", "hogsmeade", "wiggenweld", 8);
     assert.strictEqual(state.counts.get("native:edurus_potion") ?? 0, 0);
+});
+
+function failMigrateOnce(target: unknown): void {
+    const repository = target as { migrate(...args: unknown[]): Promise<unknown> };
+    const migrate = repository.migrate.bind(repository);
+    let failures = 1;
+    repository.migrate = async (...args: unknown[]) => {
+        if (failures-- > 0) throw new Error("connection lost");
+        return migrate(...args);
+    };
+}
+
+test("retries a start that failed once", async () => {
+    const state = setup();
+    failMigrateOnce(state.repository);
+    await assert.rejects(state.service.start(), /connection lost/);
+    await state.service.start();
 });
