@@ -55,6 +55,12 @@ async function run(): Promise<void> {
     const running = await service.sessions.start(created.id, { actor: leader });
     assert.strictEqual(running.state, "running");
     assert.strictEqual(lifecycle[0], "started");
+    await assert.rejects(service.sessions.complete(created.id, { summary: "x".repeat(1024) }, { resource: "hmp-dungeon" }), /activity result exceeds/);
+    assert.deepStrictEqual(service.sessions.get(created.id), running, "a rejected result leaves the run available for retry");
+    await assert.rejects(service.sessions.cancel(created.id, { resource: "hmp-dungeon", reason: "x".repeat(501) }), /activity end reason/);
+    assert.deepStrictEqual(service.sessions.get(created.id), running, "a rejected reason does not change the session state");
+    assert.deepStrictEqual(lifecycle, ["started"]);
+    assert.ok(!emitted.some((entry) => entry.name === "hmp:activities:completed" || entry.name === "hmp:activities:cancelled"));
     const completed = await service.sessions.complete(created.id, { score: 100 }, { resource: "hmp-dungeon", reason: "boss defeated" });
     assert.strictEqual(completed.state, "completed");
     assert.strictEqual(service.sessions.get(created.id), null);

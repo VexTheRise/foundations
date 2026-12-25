@@ -195,8 +195,8 @@ function createActivityService<P extends HmpActivityPlayer>(dependencies: Activi
     function touch(record: InternalSession<P>): void { record.revision++; record.updatedAt = new Date(now()).toISOString(); }
 
     function removeTerminal(record: InternalSession<P>, state: "completed" | "cancelled", reason: string): HmpActivitySession {
-        record.state = state;
         record.endReason = cleanText(reason, "activity end reason", 500) || state;
+        record.state = state;
         record.endedAt = new Date(now()).toISOString();
         record.expiresAt = null;
         touch(record);
@@ -349,8 +349,8 @@ function createActivityService<P extends HmpActivityPlayer>(dependencies: Activi
             const record = findRecord(sessionId); assertAuthorized(record, context);
             if (state === "completed" && record.state !== "running") fail("HMP_ACTIVITY_NOT_RUNNING", "Only a running activity can be completed");
             const definition = definitions.get(record.activityId)!;
-            const final = removeTerminal(record, state, context.reason || state);
             const safeResult = result === undefined ? undefined : metadata(result, "activity result");
+            const final = removeTerminal(record, state, context.reason || state);
             emit(state === "completed" ? "hmp:activities:completed" : "hmp:activities:cancelled", final, { player: context.actor || null, reason: final.endReason, result: safeResult });
             safeHook(`${definition.id}.${state === "completed" ? "onCompleted" : "onCancelled"}`, () => state === "completed"
                 ? definition.onCompleted?.({ session: final, player: context.actor, reason: final.endReason || undefined, result: safeResult })
