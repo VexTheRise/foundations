@@ -57,6 +57,26 @@ assert.ok(commands.has("worldstate"));
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.strictEqual(serverExports.get("breakables").get(7), "repaired");
     assert.strictEqual(player.emitted.at(-1).name, "hmp-worldstate:change");
+    const breakables = serverExports.get("breakables");
+    const state = serverExports.get("state");
+    const changes = [];
+    const unsubscribe = state.subscribe("breakables", (change) => changes.push([change.previous, change.value]));
+    assert.deepStrictEqual(await Promise.all([
+        breakables.set(42, "repaired"), breakables.set(42, "broken"), breakables.set(42, "broken"),
+    ]), [true, true, false]);
+    assert.strictEqual(breakables.get(42), "broken");
+    assert.deepStrictEqual(changes, [["broken", "repaired"], ["repaired", "broken"]]);
+    unsubscribe();
+
+    serverExports.get("systems").register("doors", { maxEntries: 1 });
+    assert.deepStrictEqual(await Promise.all([state.set("doors", "a", "open"), state.delete("doors", "a")]), [true, true]);
+    assert.deepStrictEqual(await Promise.all([state.set("doors", "b", "open"), state.clear("doors")]), [true, 1]);
+    assert.deepStrictEqual(state.list("doors"), []);
+    const first = state.set("doors", "a", "open");
+    await assert.rejects(state.set("doors", "b", "open"), /is full/);
+    assert.strictEqual(await first, true);
+    assert.strictEqual(await state.delete("doors", "a"), true);
+
     await serverHandlers.get("chatCommand")(player, "/worldstate status", "worldstate", ["status"]);
     await serverHandlers.get("chatCommand")(player, "/worldstate commonroom gryffindor open", "worldstate", ["commonroom", "gryffindor", "open"]);
     await new Promise((resolve) => setTimeout(resolve, 20));

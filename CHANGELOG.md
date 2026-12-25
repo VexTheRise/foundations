@@ -5,6 +5,12 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-worldstate` applies overlapping writes in order within each system. Breaking a recently
+  repaired object again, deleting a new entry or clearing the system now takes effect even while
+  the previous change is still being saved.
+
 ## [0.15.0] - 2026-12-25
 
 ### Changed
