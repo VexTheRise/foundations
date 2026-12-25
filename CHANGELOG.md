@@ -7,6 +7,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-expeditions` counts a cleared stage in the results even if the run ends before the next
+  stage starts.
 - `hmp-activities` keeps the session intact when it rejects a result or end reason, so the owner can
   correct it and try again.
 - `hmp-activities` no longer lists a lobby when the only open slots for the requested role are on

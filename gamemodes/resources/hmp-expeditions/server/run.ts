@@ -27,6 +27,7 @@ export class Run {
     private readonly scaling: Scaling;
     private readonly down = new Set<number>();
     private readonly alive = new Set<number>();
+    private clearedStages = 0;
     stage = -1;
     defeated = 0;
     /** A stage was cut below `maxEnemiesPerStage` by a lower limit (the free hmp-npcs slots), so a clear is not a fair record. */
@@ -48,7 +49,7 @@ export class Run {
 
     get remaining(): number { return this.alive.size; }
 
-    get cleared(): number { return this.result === "cleared" ? this.expedition.stages.length : Math.max(0, this.stage); }
+    get cleared(): number { return this.result === "cleared" ? this.expedition.stages.length : this.clearedStages; }
 
     /** Moves on to the next stage and says what to spawn there, scaled to the party still in. */
     advance(limit = this.scaling.maxEnemiesPerStage): SpawnOrder[] {
@@ -87,7 +88,9 @@ export class Run {
     killed(npcId: number): boolean {
         if (!this.alive.delete(npcId)) return false;
         this.defeated += 1;
-        return this.alive.size === 0;
+        if (this.alive.size) return false;
+        this.clearedStages = this.stage + 1;
+        return true;
     }
 
     /** The NPC ids still standing, for cleanup. */
