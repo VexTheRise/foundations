@@ -7,6 +7,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-express` no longer starts scheduled trains when the server time is changed while the clock is
+  frozen. Missed departures stay skipped when the clock resumes.
 - `hmp-quidditch` refuses match control when the staff check fails. A database error used to count as
   "not staff", so with `anyoneWhenNoStaff` any player could run the match while staff were online.
 - `hmp-audio` keeps the selected voice volume after a failed save and retries it on the next change

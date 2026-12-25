@@ -1,5 +1,5 @@
 import type { HmpExpressMoveOptions, HmpExpressPosition, HmpExpressServer, HmpExpressStatus } from "../types";
-import type { ExpressServiceOptions } from "./internal";
+import type { ExpressClock, ExpressServiceOptions } from "./internal";
 
 const WEEK_MINUTES = 7 * 1440;
 // A clock set forward further than this (or three seconds of a fast clock) skips the departures in between instead
@@ -59,8 +59,7 @@ function createExpressService(options: ExpressServiceOptions): ExpressService {
         }
     }
 
-    function minuteOfWeek(): number | null {
-        const { hour, minute, day, month, year } = clock();
+    function minuteOfWeek({ hour, minute, day, month, year }: ExpressClock): number | null {
         const date = new Date(0);
         date.setUTCFullYear(year || config.year, month - 1, day);
         const minutes = date.getUTCDay() * 1440 + hour * 60 + minute;
@@ -100,14 +99,17 @@ function createExpressService(options: ExpressServiceOptions): ExpressService {
         native!.despawn();
     }
 
-    let last = minuteOfWeek();
+    let last = minuteOfWeek(clock());
     function tick(): void {
-        const current = minuteOfWeek();
+        const snapshot = clock();
+        const current = minuteOfWeek(snapshot);
         if (current === null) return;
         const previous = last ?? current;
         last = current;
+        // Remember manual time changes while frozen so they don't trigger departures on resume.
+        if (snapshot.timeScale === 0) return;
         const step = (current - previous + WEEK_MINUTES) % WEEK_MINUTES;
-        if (step === 0 || step > Math.max(MAX_STEP_MINUTES, 3 * (Number(clock().timeScale) || 0))) return;
+        if (step === 0 || step > Math.max(MAX_STEP_MINUTES, 3 * (Number(snapshot.timeScale) || 0))) return;
         for (const departure of config.departures) {
             for (const day of departure.days) {
                 const ahead = (day * 1440 + departure.minute - previous + WEEK_MINUTES) % WEEK_MINUTES;

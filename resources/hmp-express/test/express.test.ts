@@ -180,6 +180,20 @@ bad({ year: 0 }, /year must be an integer/);
 }
 
 {
+    // Setting the time while frozen does not run a departure, even after the clock resumes.
+    const train = fakeTrain();
+    const { at, clock } = harness({ departures: [{ time: "10:00" }, { time: "10:02" }] }, train);
+    clock.timeScale = 0;
+    at(10, 0);
+    assert.deepStrictEqual(train.calls, [], "no departure on a frozen clock");
+    clock.timeScale = 1;
+    at(10, 1);
+    assert.deepStrictEqual(train.calls, [], "no catch-up for the skipped departure");
+    at(10, 2);
+    assert.strictEqual(train.calls[0], "spawn 0", "the next departure runs normally");
+}
+
+{
     // A clock set forward past an hour skips the departures in between; a fast clock may step further.
     const train = fakeTrain();
     const { at, clock } = harness({}, train);
