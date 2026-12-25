@@ -7,6 +7,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-progression` restores the latest accepted Field Guide when a character reloads before a save
+  finishes. Previously, switching back could reset the guide and overwrite the character's progress.
 - `hmp-spells` no longer saves a character's spells or loadout onto the next one. A grant, revoke, clear,
   loadout count or slot change read one character and wrote to whichever was active when the read came back,
   so a switch in between replaced the new character's spells for good. The change is now refused with
