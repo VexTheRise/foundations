@@ -7,6 +7,9 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-spawn` now releases the fade and controls after a successful teleport even if saving the
+  character's last location fails. The server logs the failed save and can save the position again
+  on the next autosave.
 - `hmp-beasts` puts a bag change into the player's game when it is made while their bag still loads, as from
   another resource's `hmp:character:loaded` handler. A beast given then stayed out of the game until the
   next login, and one taken stayed in it and could still be set free.
