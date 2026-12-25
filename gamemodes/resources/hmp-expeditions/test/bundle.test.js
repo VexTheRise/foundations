@@ -92,6 +92,10 @@ async function runServer() {
     assert.match((await run("edit", "enemies", "troll"))[0], /^Troll_Forest$/);
 
     assert.match((await run("host", "camp"))[0], /Leading Poacher Camp/);
+    const canStart = (target, resource) => definitions[0].canStart?.({ session: target, resource }) ?? true;
+    assert.strictEqual(canStart(session), "Use /expedition start to start this lobby");
+    assert.strictEqual(canStart(session, "hmp-expeditions"), true);
+    assert.strictEqual(canStart({ id: "other" }), true, "leave generic activity sessions alone");
     await run("start");
     await new Promise((resolve) => setTimeout(resolve, 1100));
     assert.deepStrictEqual(spawned.map((npc) => [npc.enemyId, npc.maxHealth]), [["Troll_Forest", 3000], ["Goblin_Melee", undefined]]);

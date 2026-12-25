@@ -224,6 +224,8 @@ export function createExpeditionService(dependencies: ExpeditionDependencies) {
         defaultVisibility: "public",
         scope: "area",
         lobbyTtlSeconds: config.lobbyTtlSeconds,
+        // Starting the activity alone would close the lobby without starting the expedition.
+        canStart: ({ session, resource }) => !session || !parties.has(session.id) || resource === RESOURCE || `Use /${config.command} start to start this lobby`,
         onJoined: ({ session, player }) => { if (player) byPlayer.set(player.id, session.id); },
         onLeft: ({ session, player }) => { if (player) departed(session.id, player.id); },
         // The last member leaving cancels the activity: a running party ends as abandoned.

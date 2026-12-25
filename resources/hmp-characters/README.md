@@ -6,7 +6,7 @@ creator over the live avatar, and persists the resulting JSON look against the s
 The creator is driven by the Framework's headless `Creator` and `CreatorPreview` APIs and does not
 depend on the Framework's built-in creator overlay or a remotely hosted page.
 
-The bundled renderer uses the same portrait-card presentation as HogwartsMP's original wardrobe
+The bundled renderer uses the same portrait-card presentation as ArcaneMP's original wardrobe
 selector. Cards appear immediately, then their saved looks are rendered locally and filled in one at
 a time. Portraits are cached by look for the client session; a missing or failed capture
 falls back to character initials instead of blocking selection.
@@ -21,7 +21,7 @@ On ArcaneMP `1.18` or newer both copies go through the game's own clipboard (`Ga
 another program holds the clipboard the page tries its own copy and, failing that, says so; an older host
 keeps the page's copy, falling back to selecting the text for a manual copy.
 
-On HogwartsMP `1.11` or newer the creator offers two more choices. The final page asks for a
+On ArcaneMP `1.11` or newer the creator offers two more choices. The final page asks for a
 **Dormitory**, Witch or Wizard: the server saves the pick in the new character's look, and each time
 that character loads the game's dormitory staircases follow it. An imported look brings its own pick.
 Under **Hair Colour**, **Details** opens a colour picker (or a typed `#rrggbb`) that dresses the hair in
@@ -29,7 +29,7 @@ any colour in place of the preset; the look saves it, and choosing a preset on t
 it. While Details is closed, the custom colour being worn shows beside it. An older host
 offers neither and does not ask for a dormitory.
 
-**Facial Hair Colour** has the same **Details** picker, on any host that offers facial hair (HogwartsMP
+**Facial Hair Colour** has the same **Details** picker, on any host that offers facial hair (ArcaneMP
 `1.10` or newer): a picked colour replaces the slider's, and moving the slider again clears it.
 
 ## Responsibilities
@@ -58,7 +58,7 @@ JSON looks written under the transitional `appearance` key are migrated lazily. 
 cannot be converted by the JSON-only mod API; those characters use initials until a new look is saved.
 
 Portrait cards call the Framework-provided client `Portrait` API directly. They do not require or
-load the mod repository's standalone `portrait` resource. The supported HogwartsMP client supplies
+load the mod repository's standalone `portrait` resource. The supported ArcaneMP client supplies
 the off-screen avatar asset used by that API; unsupported clients degrade to initials.
 
 Use `/characters` to reopen the selector after joining. Other resources can use the server exports:
@@ -159,7 +159,7 @@ After a successful selection it emits `hmp:character:selected` with `{ session, 
 ## Starting gear
 
 The base game silently and unconditionally grants four cosmetic `_Basic` gear items during the first
-main quest, `WEK_01` (Walking With Weasley). HogwartsMP enters through
+main quest, `WEK_01` (Walking With Weasley). ArcaneMP enters through
 `FreerideLoader::TryAutoLoad()` and never runs that mission, so a new multiplayer character would
 otherwise be missing all four items. `startingGear` restores that vanilla grant; it is not a server
 perk. The items are identified but left unworn by default, matching vanilla and avoiding stat or
