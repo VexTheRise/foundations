@@ -16,9 +16,15 @@ function levelStart(level: number): number {
     return level <= 1 ? 0 : LEVEL_ENDS[level - 2];
 }
 
+function levelNumber(value: unknown): number {
+    const level = Number(value);
+    if (!Number.isSafeInteger(level) || level < 1 || level > MAXIMUM_LEVEL) throw new TypeError(`level must be a whole number between 1 and ${MAXIMUM_LEVEL}`);
+    return level;
+}
+
 // The game pays one talent point for each level reached from 5 up.
 function talentPointsBetween(paidLevel: number, level: number): number {
     return Math.max(0, level - Math.max(4, paidLevel));
 }
 
-export = { MAXIMUM_LEVEL, levelFor, levelStart, talentPointsBetween };
+export = { MAXIMUM_LEVEL, levelNumber, levelFor, levelStart, talentPointsBetween };

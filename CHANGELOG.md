@@ -7,6 +7,10 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-progression` drops a profile read for a character the player has since left. A slow read finished after
+  the next character's, whose game then took the earlier one's XP, talents and talent points.
+- `/progression add`, `set` and `level` no longer ask staff to check a reference when the value itself was
+  refused and nothing was written.
 - `hmp-progression` restores the latest accepted Field Guide when a character reloads before a save
   finishes. Previously, switching back could reset the guide and overwrite the character's progress.
 - `hmp-spells` no longer saves a character's spells or loadout onto the next one. A grant, revoke, clear,
