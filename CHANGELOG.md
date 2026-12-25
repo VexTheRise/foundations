@@ -5,6 +5,13 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Changed
+
+- `hmp-core` now always uses the host's proven `player.accountId` whenever the host supplies it,
+  even if a custom `identityOrder` (such as an older `data/hmp-core.json` or `HMP_CORE_IDENTITY_ORDER`)
+  omits `accountId`. `identityOrder` still controls which client-reported IDs are linked and their
+  fallback order on hosts that do not supply `accountId`.
+
 ## [0.16.0] - 2026-12-25
 
 ### Changed
