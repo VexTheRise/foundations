@@ -457,6 +457,7 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
                 lastError = "";
                 ensureTreasury();
                 publishAll();
+                void seedConfigured();
             })
             .catch((error) => {
                 state = "degraded";
@@ -465,6 +466,17 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
                 throw error;
             });
         return startPromise;
+    }
+
+    /** Runs after whichever start succeeds, so a first one that failed does not leave them out until a restart. */
+    async function seedConfigured(): Promise<void> {
+        if (!config.businesses.length) return;
+        try {
+            const created = await seed(config.businesses);
+            if (created) logger.info(`[hmp-business] created ${created}/${config.businesses.length} configured business(es)`);
+        } catch (error) {
+            logger.error(`[hmp-business] could not create the configured businesses: ${messageOf(error)}`);
+        }
     }
 
     async function seed(entries: SeedBusiness[]): Promise<number> {

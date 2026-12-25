@@ -1312,6 +1312,19 @@ async function recordLeaderboard(seat, kind) {
  */
 let LOBBY = null;
 
+// A stopped match can still be waiting for its exclusive activity. Release it before a
+// replacement match or lobby tries to seat the same players.
+let activityCreation = Promise.resolve();
+function createActivity(owner, leader, options) {
+    activityCreation = activityCreation.then(async () => {
+        if (owner !== S && owner !== LOBBY) return;
+        const activity = await Activities.sessions.create(leader, ACTIVITY_ID, options);
+        if (owner === S || owner === LOBBY) owner.activitySessionId = activity.id;
+        else await Activities.sessions.cancel(activity.id, { resource: RESOURCE, reason: "session already closed" });
+    }).catch((error) => logger.warn(`Could not mirror Quidditch activity: ${error}`));
+    return activityCreation;
+}
+
 const LOBBY_ID = () => (CONFIG.lobby && CONFIG.lobby.panelId) || "quidditch:lobby";
 const lineup = () => (CONFIG.lobby && CONFIG.lobby.lineup) || { chaser: 3, beater: 2, keeper: 1, seeker: 1 };
 const lobbyTeams = () => (LOBBY && LOBBY.teams) || (CONFIG.lobby && CONFIG.lobby.teams)
@@ -1362,16 +1375,12 @@ function openLobby(mode, referee, teamA, teamB, ffa) {
         activitySessionId: null,
     };
 
-    lobby.activityPromise = Activities.sessions.create(referee, ACTIVITY_ID, {
+    lobby.activityPromise = createActivity(lobby, referee, {
         title: ffa ? `${spec.label} — open` : `${cap1(a)} vs ${cap1(b)}`,
         visibility: ffa ? "public" : "unlisted",
         metadata: { mode, teams: [a, b], ffa: !!ffa },
         lobbyTtlSeconds: (CONFIG.lobby && CONFIG.lobby.joinSeconds) || 120,
-    }).then((session) => {
-        if (LOBBY === lobby) lobby.activitySessionId = session.id;
-        else void Activities.sessions.cancel(session.id, { resource: RESOURCE, reason: "lobby already closed" });
-        return session;
-    }).catch((error) => logger.warn(`Could not mirror lobby into hmp-activities: ${error}`));
+    });
 
     // Told only to the two houses playing. announce() would reach the whole session, which is not
     // what a fixture between two houses means. A small unfocused card, not the picker: most of the
@@ -1491,7 +1500,7 @@ async function showLobby(player) {
     if (choice === "pitch") { goToPitch(player); return; }
     if (choice === "leave") { lobby.picks.delete(player.id); pushLobbyCards(); return; }
     if (player.id !== lobby.refereeId) return;
-    if (choice === "start") { void startFromLobby(true).catch((error) => logger.warn(`Lobby start failed: ${error}`)); return; }
+    if (choice === "start") { void startFromLobby(player).catch((error) => logger.warn(`Lobby start failed: ${error}`)); return; }
     if (choice === "cancel") closeLobby("The match was called off.");
 }
 
@@ -1610,7 +1619,7 @@ function lobbyRoster() {
     return out;
 }
 
-async function startFromLobby(byReferee) {
+async function startFromLobby(starter) {
     if (!LOBBY) return;
     const lobby = LOBBY;
     if (lobby.starting) return;
@@ -1619,7 +1628,8 @@ async function startFromLobby(byReferee) {
     if (LOBBY !== lobby) return;
     const roster = lobbyRoster();
     if (!roster.length) {
-        if (byReferee) announce("Nobody has picked a side yet.");
+        // announce() only reaches seated players, and nobody is seated before the session starts.
+        if (starter) { try { starter.sendChat("Nobody has picked a side yet."); } catch (_) {} }
         lobby.starting = false;
         return;
     }
@@ -1636,10 +1646,20 @@ async function startFromLobby(byReferee) {
     startSession(mode, null, true, roster, fixture, activitySessionId);
 }
 
+/**
+ * Start by hand. A called lobby wins: it seats the sides people picked instead of discarding them and
+ * dealing roles round-robin. Everything outside the lobby starts through here, because a session started
+ * beside an open lobby leaves that lobby with nothing to start when its clock runs out.
+ */
+function startMatch(mode, starter, solo) {
+    if (LOBBY) { void startFromLobby(starter).catch((error) => logger.warn(`Lobby start failed: ${error}`)); return; }
+    startSession(mode, starter, solo);
+}
+
 // The join clock. Starts the match if anybody claimed a slot, and quietly gives up if nobody did.
 setInterval(() => {
     if (!LOBBY || Date.now() < LOBBY.endsAt) return;
-    if (LOBBY.picks.size) void startFromLobby(false).catch((error) => logger.warn(`Automatic lobby start failed: ${error}`));
+    if (LOBBY.picks.size) void startFromLobby(null).catch((error) => logger.warn(`Automatic lobby start failed: ${error}`));
     else closeLobby("Nobody joined — the match was called off.");
 }, 1000);
 
@@ -1883,21 +1903,21 @@ function startSession(mode, starter, solo, roster, fixture, activitySessionId) {
 
     // hmp-activities owns discovery/exclusivity and lifecycle. The gameplay simulation remains
     // authoritative here, while the shared activity record mirrors its participants and state.
+    const match = S;
     void (async () => {
-        let id = S && S.activitySessionId;
-        if (!id && starter) {
-            const activity = await Activities.sessions.create(starter, ACTIVITY_ID, {
+        if (!match.activitySessionId && starter) {
+            await createActivity(match, starter, {
                 title: `${spec.label} session`, visibility: "unlisted", metadata: { mode },
             });
-            id = activity.id;
-            if (S) S.activitySessionId = id;
         }
-        if (!id) return;
+        const id = match.activitySessionId;
+        if (S !== match || !id) return;
         const current = Activities.sessions.get(id);
         const joined = new Set((current && current.participants || []).map((p) => p.playerId));
         for (const entry of seating) {
             if (!joined.has(entry.player.id)) {
                 try { await Activities.sessions.join(entry.player, id); } catch (error) { logger.warn(`Activity join failed for ${entry.player.id}: ${error}`); }
+                if (S !== match) return;
             }
         }
         await Activities.sessions.start(id, { resource: RESOURCE, actor: starter || undefined, reason: "match started" });
@@ -2332,8 +2352,7 @@ Events.onClient("quidditch:manageStart", async (player, raw) => {
     if (d.stop) { endSession("manager"); return; }
     // Call opens the lobby instead of starting immediately — the referee still presses Start.
     if (d.call) { openLobby(d.mode || "match", player, d.teamA, d.teamB, !!d.ffa); return; }
-    if (LOBBY) { void startFromLobby(true).catch((error) => logger.warn(`Lobby start failed: ${error}`)); return; }
-    startSession(d.mode || "snitchHunt", player, !!d.solo);
+    startMatch(d.mode || "snitchHunt", player, !!d.solo);
 });
 
 Events.onClient("quidditch:pickup", (player) => {
@@ -2597,7 +2616,9 @@ async function showManager(player) {
         description: S ? `${(CONFIG.modes[S.mode] || {}).label || S.mode} is running.` : "Call or start a session.",
         options: [
             { id: "call", title: "Call a match", description: "Open a house lineup through Foundations UI." },
-            { id: "start", title: "Start immediately", description: "Start a closed-test session with connected players." },
+            LOBBY
+                ? { id: "start", title: "Start the called match", description: "Begin with the current lineup." }
+                : { id: "start", title: "Start immediately", description: "Start a closed-test session with connected players." },
             { id: "lobby", title: "Open current lobby", disabled: !LOBBY },
             { id: "tune", title: "Tune the pitch", description: "Live sliders for the snitch, bludgers, keeper, bat, banners and hoops." },
             { id: "snitch", title: "Snitch controls", description: "Freeze, summon, release or reset the snitch.", disabled: !S },
@@ -2617,13 +2638,15 @@ async function showManager(player) {
     if (choice === "bludgers") { await showBludgerControls(player); return; }
     if (choice === "bat") { await showBatChoice(player); return; }
     if (choice === "start") {
+        // The called match already has its mode.
+        if (LOBBY) { startMatch(LOBBY.mode, player, true); return; }
         const result = await Ui.input(player, {
             title: "Start Quidditch",
             fields: [{ name: "mode", label: "Mode", type: "select", default: MGR_MODE,
                 options: Object.keys(CONFIG.modes).map((value) => ({ value, label: CONFIG.modes[value].label || value })) }],
             submitLabel: "Start",
         });
-        if (result) { MGR_MODE = String(result.mode || MGR_MODE); startSession(MGR_MODE, player, true); }
+        if (result) { MGR_MODE = String(result.mode || MGR_MODE); startMatch(MGR_MODE, player, true); }
         return;
     }
     const result = await Ui.input(player, {
@@ -2807,11 +2830,8 @@ Events.on("chatCommand", async (player, message, command, args) => {
         return;
     }
     if (sub === "start") {
-        // A called lobby wins: starting by hand should still seat the sides people picked, not
-        // discard them and deal roles round-robin.
-        if (LOBBY) { void startFromLobby(true).catch((error) => logger.warn(`Lobby start failed: ${error}`)); return; }
         const solo = String(args[2] || "").toLowerCase() === "solo" || String(args[2] || "").toLowerCase() === "force";
-        startSession(args[1] || "snitchHunt", player, solo);
+        startMatch(args[1] || "snitchHunt", player, solo);
         return;
     }
     if (sub === "stop") { endSession("stopped"); return; }
@@ -3046,7 +3066,7 @@ function status() {
 
 Exports.register("status", status);
 Exports.register("call", (referee, mode = "match", teamA, teamB, ffa = false) => openLobby(mode, referee, teamA, teamB, ffa));
-Exports.register("start", (starter, mode = "match", solo = false) => startSession(mode, starter, solo));
+Exports.register("start", (starter, mode = "match", solo = false) => startMatch(mode, starter, solo));
 Exports.register("stop", (reason = "external") => endSession(reason));
 
 // Eligibility is the character's house, and a connecting client is not yet listening, so a call in

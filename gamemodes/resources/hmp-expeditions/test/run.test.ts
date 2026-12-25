@@ -38,7 +38,7 @@ test("runs stage by stage, scaling enemies and the boss to the party", () => {
     for (let index = 0; index < first.length - 1; index++) assert.strictEqual(trio.killed(100 + index), false);
     assert.strictEqual(trio.killed(999), false, "an NPC of another run counts for nothing");
     assert.strictEqual(trio.killed(100 + first.length - 1), true, "the stage's last enemy clears it");
-    assert.deepStrictEqual([trio.defeated, trio.cleared, trio.onLastStage], [6, 0, false]);
+    assert.deepStrictEqual([trio.defeated, trio.cleared, trio.onLastStage], [6, 1, false]);
 
     const second = trio.advance();
     const boss = second.find((order) => order.boss)!;
@@ -125,6 +125,35 @@ test("stores an in-game expedition one key per stage, and keeps the fastest clea
     assert.deepStrictEqual(store.record("cave"), { timeMs: 90_000, party: "Poppy, Natsai", at: "t1" });
     assert.strictEqual(await store.remove("cave"), true);
     assert.deepStrictEqual([store.get("cave"), kv.data.has(`${RECORDS_SYSTEM}/cave`)], [null, false]);
+});
+
+test("overlapping finishes keep the fastest party and only announce improvements", async () => {
+    const kv = memoryStore();
+    const write = kv.set;
+    kv.set = async (...args) => {
+        await Promise.resolve(); // worldstate exposes a change only after its database write
+        return write(...args);
+    };
+    const store = createExpeditionStore({ store: kv, configured: [ruins()] });
+    const results = await Promise.all([
+        store.submit("ruins", 90_000, ["Poppy"], "t1"),
+        store.submit("ruins", 95_000, ["Sebastian"], "t2"),
+        store.submit("ruins", 90_000, ["Natsai"], "t3"),
+    ]);
+    assert.deepStrictEqual(results, [true, false, false]);
+    assert.deepStrictEqual(store.record("ruins"), { timeMs: 90_000, party: "Poppy", at: "t1" });
+});
+
+test("a failed record write does not block the next party", async () => {
+    const kv = memoryStore();
+    const write = kv.set;
+    kv.set = async () => { kv.set = write; throw new Error("write failed"); };
+    const store = createExpeditionStore({ store: kv, configured: [ruins()] });
+    const failed = store.submit("ruins", 90_000, ["Poppy"], "t1");
+    const next = store.submit("ruins", 95_000, ["Natsai"], "t2");
+    await assert.rejects(failed, /write failed/);
+    assert.strictEqual(await next, true);
+    assert.strictEqual(store.record("ruins")?.party, "Natsai");
 });
 
 test("builds an expedition in game: entrance, stages with a boss, save", async () => {

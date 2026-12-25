@@ -32,8 +32,8 @@ function decode(value: string): string {
 }
 
 /** The database runs on this machine, so nobody on a network sits between it and the server. */
-function isLoopback(host: unknown): boolean {
-    const name = String(host).trim().toLowerCase();
+function isLoopback(host: string): boolean {
+    const name = host.toLowerCase();
     return name === "localhost" || name === "::1" || /^127(\.\d{1,3}){3}$/.test(name);
 }
 
@@ -100,7 +100,8 @@ function loadConfig(options: { env?: NodeJS.ProcessEnv; cwd?: string; configPath
     const configured = Boolean(connectionUrl || loaded.exists || configuredByEnvironment);
     const enabled = booleanValue(explicitlyEnabled, configured);
 
-    const host = envOrFile(env, "HMP_MYSQL_HOST", file, "host", fromUrl.host || "127.0.0.1");
+    // A URL keeps the brackets around an IPv6 address, which are no part of the address itself.
+    const host = String(envOrFile(env, "HMP_MYSQL_HOST", file, "host", fromUrl.host) || "127.0.0.1").trim().replace(/^\[(.*)\]$/, "$1");
     const port = integerValue(
         envOrFile(env, "HMP_MYSQL_PORT", file, "port", fromUrl.port),
         3306,
@@ -168,8 +169,8 @@ function loadConfig(options: { env?: NodeJS.ProcessEnv; cwd?: string; configPath
 
     return {
         enabled,
-        source: loaded.exists ? configPath : (connectionUrl || configuredByEnvironment ? "environment" : "none"),
-        target: `${host}:${port}/${database}`,
+        source: env.HMP_MYSQL_URL ? "environment" : loaded.exists ? configPath : (connectionUrl || configuredByEnvironment ? "environment" : "none"),
+        target: `${host.includes(":") ? `[${host}]` : host}:${port}/${database}`,
         pool,
     };
 }

@@ -127,7 +127,7 @@ export interface BusinessDependencies {
     events: BusinessEvents;
     logger: Logger;
     migrations: HmpMySQLMigration[];
-    config: Pick<BusinessConfig, "prices" | "houseCut">;
+    config: Pick<BusinessConfig, "prices" | "houseCut" | "businesses">;
     now?: () => number;
     /** Local calendar day used for the daily sales tally. */
     today?: () => string;

@@ -90,6 +90,14 @@ function createHousesService(dependencies: HousesDependencies): HousesService {
         return core.sessions.all().find((session) => session.character?.id === characterId)?.player || null;
     }
 
+    // The host's house and common rooms belong to the connection, so what was read for one character must not be
+    // applied once the player is on another. Made before the read and asked by id: a player who left meanwhile cannot
+    // be passed to another resource.
+    function stillPlaying(player: Player, characterId: number): () => boolean {
+        const id = playerId(player);
+        return () => core.characters.active(id)?.id === characterId;
+    }
+
     function optionalText(value: unknown, maximum: number): string {
         return String(value || "").trim().slice(0, maximum);
     }
@@ -113,9 +121,10 @@ function createHousesService(dependencies: HousesDependencies): HousesService {
     async function sync(player: Player) {
         await start();
         const character = activeCharacter(player);
+        const current = stillPlaying(player, character.id);
         const membership = await repository.membership(character.id);
         await project(character.id, membership?.house || null);
-        applyNative(player, membership?.house || null);
+        if (current()) applyNative(player, membership?.house || null);
         return membership;
     }
 
@@ -137,7 +146,7 @@ function createHousesService(dependencies: HousesDependencies): HousesService {
             reason: optionalText(options.reason, 191),
         });
         await project(targetCharacterId, house);
-        const player = typeof target === "number" ? onlinePlayer(targetCharacterId) : target;
+        const player = onlinePlayer(targetCharacterId);
         if (player) applyNative(player, house);
         if (result.previousHouse !== house) emit("hmp:houses:changed", { player, character: player ? core.characters.active(player) : null, membership: result.membership, previousHouse: result.previousHouse });
         return result.membership;
@@ -149,7 +158,7 @@ function createHousesService(dependencies: HousesDependencies): HousesService {
         const targetCharacterId = characterId(target);
         const previousHouse = await repository.clearMembership(targetCharacterId, actorCharacterId(options.actor), resource(options.resource), optionalText(options.reason, 191));
         await project(targetCharacterId, null);
-        const player = typeof target === "number" ? onlinePlayer(targetCharacterId) : target;
+        const player = onlinePlayer(targetCharacterId);
         if (player) applyNative(player, null);
         if (previousHouse) emit("hmp:houses:changed", { player, character: player ? core.characters.active(player) : null, membership: null, previousHouse });
         return previousHouse !== null;
@@ -291,8 +300,10 @@ function createHousesService(dependencies: HousesDependencies): HousesService {
     async function syncCommonRooms(player: Player): Promise<HmpHouseId[] | null> {
         await start();
         const character = activeCharacter(player);
+        const current = stillPlaying(player, character.id);
         const granted = grantedRooms(await core.metadata.getCharacter(character.id, COMMON_ROOMS_KEY));
         const access = config.commonRoomGroups.length && granted.length < HOUSES.length && inCommonRoomGroups(await core.groups.effective(player)) ? [...HOUSES] : granted;
+        if (!current()) return null;
         if (!Array.isArray(player.commonRooms)) {
             if (access.length && !warnedCommonRooms) {
                 warnedCommonRooms = true;
@@ -314,7 +325,10 @@ function createHousesService(dependencies: HousesDependencies): HousesService {
 
     // ArcaneMP 1.18 keeps a barred entrance shut for this player alone, their own house's included.
     async function syncBarredRooms(player: Player): Promise<HmpHouseId[] | null> {
-        const barred = grantedRooms(await core.metadata.getCharacter(activeCharacter(player).id, BARRED_ROOMS_KEY));
+        const character = activeCharacter(player);
+        const current = stillPlaying(player, character.id);
+        const barred = grantedRooms(await core.metadata.getCharacter(character.id, BARRED_ROOMS_KEY));
+        if (!current()) return null;
         if (!Array.isArray(player.commonRoomsBarred)) {
             if (barred.length && !warnedBarred) {
                 warnedBarred = true;

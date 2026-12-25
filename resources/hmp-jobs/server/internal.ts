@@ -39,6 +39,8 @@ export interface AuditDraft {
 export interface JobsRepository {
     migrate(migrations: HmpMySQLMigration[]): Promise<unknown>;
     get(characterId: number, jobId: string): Promise<HmpEmployment | null>;
+    /** The employment while it can be paid: current, and the character not deleted. */
+    payable(characterId: number, jobId: string): Promise<HmpEmployment | null>;
     list(characterId: number): Promise<HmpEmployment[]>;
     employees(jobId: string, includeTerminated?: boolean): Promise<HmpEmployment[]>;
     hire(mutation: EmploymentMutation): Promise<HmpEmployment>;

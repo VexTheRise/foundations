@@ -195,8 +195,8 @@ function createActivityService<P extends HmpActivityPlayer>(dependencies: Activi
     function touch(record: InternalSession<P>): void { record.revision++; record.updatedAt = new Date(now()).toISOString(); }
 
     function removeTerminal(record: InternalSession<P>, state: "completed" | "cancelled", reason: string): HmpActivitySession {
-        record.state = state;
         record.endReason = cleanText(reason, "activity end reason", 500) || state;
+        record.state = state;
         record.endedAt = new Date(now()).toISOString();
         record.expiresAt = null;
         touch(record);
@@ -349,8 +349,8 @@ function createActivityService<P extends HmpActivityPlayer>(dependencies: Activi
             const record = findRecord(sessionId); assertAuthorized(record, context);
             if (state === "completed" && record.state !== "running") fail("HMP_ACTIVITY_NOT_RUNNING", "Only a running activity can be completed");
             const definition = definitions.get(record.activityId)!;
-            const final = removeTerminal(record, state, context.reason || state);
             const safeResult = result === undefined ? undefined : metadata(result, "activity result");
+            const final = removeTerminal(record, state, context.reason || state);
             emit(state === "completed" ? "hmp:activities:completed" : "hmp:activities:cancelled", final, { player: context.actor || null, reason: final.endReason, result: safeResult });
             safeHook(`${definition.id}.${state === "completed" ? "onCompleted" : "onCancelled"}`, () => state === "completed"
                 ? definition.onCompleted?.({ session: final, player: context.actor, reason: final.endReason || undefined, result: safeResult })
@@ -515,13 +515,14 @@ function createActivityService<P extends HmpActivityPlayer>(dependencies: Activi
             if (filter.regionId && !same(filter.regionId, record.scope.regionId)) return false;
             if (filter.virtualWorld !== undefined && record.scope.virtualWorld !== Number(filter.virtualWorld)) return false;
             if (role || team) {
-                const slots = composition(record, definitions.get(record.activityId)!);
-                if (role && !slots.some((slot) => slot.id === role && (!team || slot.team === team) && slot.open > 0)) return false;
-                if (team) {
-                    const definition = definitions.get(record.activityId)!;
-                    const teamDefinition = definition.teams.find((candidate) => candidate.id === team);
-                    if (!teamDefinition || record.participants.filter((entry) => entry.team === team).length >= teamDefinition.max) return false;
-                }
+                const definition = definitions.get(record.activityId)!;
+                const teamHasRoom = (id: string) => {
+                    const target = definition.teams.find((candidate) => candidate.id === id);
+                    return !!target && record.participants.filter((entry) => entry.team === id).length < target.max;
+                };
+                if (role) return composition(record, definition).some((slot) =>
+                    slot.id === role && slot.open > 0 && (!team || slot.team === team) && (!slot.team || teamHasRoom(slot.team)));
+                if (team && !teamHasRoom(team)) return false;
             }
             return true;
         }).map(snapshot).sort((left, right) => left.createdAt.localeCompare(right.createdAt));

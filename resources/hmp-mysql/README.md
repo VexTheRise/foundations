@@ -9,7 +9,7 @@ creation, Docker deployment, credentials, first-boot migrations, backups, and tr
 
 `hmp-mysql` is server-only. SQLite is deliberately outside this resource: its embedded deployment,
 locking model and SQL behavior are different enough to deserve a future `hmp-sqlite` resource.
-HogwartsMP's built-in `Storage` remains the zero-configuration choice for simple key/value state.
+ArcaneMP's built-in `Storage` remains the zero-configuration choice for simple key/value state.
 
 ## Distribution
 
@@ -66,7 +66,7 @@ Multiple SQL statements are always disabled.
 Declare the dependency so `hmp-mysql` starts first:
 
 ```json
-"resourceDependencies": [{ "name": "hmp-mysql", "version": "0.15.0" }]
+"resourceDependencies": [{ "name": "hmp-mysql", "version": "0.16.0" }]
 ```
 
 Then import its exports:
