@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-activities` keeps the session intact when it rejects a result or end reason, so the owner can
+  correct it and try again.
+
 ## [0.15.0] - 2026-12-25
 
 ### Changed
