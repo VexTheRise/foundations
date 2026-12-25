@@ -45,8 +45,9 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
     const startedAt = now();
     const shops = new Map<string, ShopRecord>();
     const currencies = new Map<string, HmpShopCurrencyProvider<Player>>();
-    const activeTransactions = new Set<number>();
-    const openPlayers = new Set<number>();
+    const activeTransactions = new Map<number, symbol>();
+    const openPlayers = new Map<number, symbol>();
+    const characterTransactions = new Map<number, Set<Promise<void>>>();
     let sequence = 0;
     let state: "starting" | "ready" | "degraded" | "stopped" = "starting";
     let lastError = "";
@@ -62,6 +63,51 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
         const character = core.characters.active(player);
         if (!character) throw shopError("HMP_SHOP_CHARACTER", "Select a character before using a shop.");
         return character;
+    }
+
+    function isNativeItem(name: string): boolean {
+        const item = inventory.items.get(name);
+        return Boolean(item?.native || item?.nativeId || name.startsWith("native:"));
+    }
+
+    // Asked by id: a player who left or switched meanwhile cannot be passed across resources.
+    function sameCharacter(owner: number, expectedCharacterId: number): boolean {
+        return core.characters.active(owner)?.id === expectedCharacterId;
+    }
+
+    function assertSameCharacter(owner: number, expectedCharacterId: number): void {
+        if (!sameCharacter(owner, expectedCharacterId)) {
+            throw shopError("HMP_SHOP_CHARACTER", "Your active character changed during the shop transaction.");
+        }
+    }
+
+    function inventoryTarget(player: Player, owner: number, characterId: number, itemName: string): Player | number {
+        if (sameCharacter(owner, characterId)) return player;
+        if (!isNativeItem(itemName)) return characterId;
+        throw shopError("HMP_SHOP_CHARACTER", "Your active character changed during the shop transaction.");
+    }
+
+    function trackCharacterTransaction(characterId: number): () => void {
+        let done!: () => void;
+        const settled = new Promise<void>((resolve) => { done = resolve; });
+        let set = characterTransactions.get(characterId);
+        if (!set) {
+            set = new Set();
+            characterTransactions.set(characterId, set);
+        }
+        set.add(settled);
+        return () => {
+            done();
+            const current = characterTransactions.get(characterId);
+            if (!current) return;
+            current.delete(settled);
+            if (!current.size) characterTransactions.delete(characterId);
+        };
+    }
+
+    async function onCharacterUnloading(id: number): Promise<void> {
+        const active = characterTransactions.get(id);
+        if (active?.size) await Promise.all([...active]);
     }
 
     async function gate(requirements: HmpShopRequirements<Player> | undefined, context: HmpShopAccessContext<Player>): Promise<GateResult> {
@@ -271,11 +317,13 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
     async function buy(player: Player, shopId: string, offerId: string, quantity = 1, options?: HmpShopTransactionOptions): Promise<HmpShopTransaction> {
         const owner = playerId(player);
         if (activeTransactions.has(owner)) throw shopError("HMP_SHOP_BUSY", "A shop transaction is already in progress.");
-        activeTransactions.add(owner);
+        const token = Symbol(`buy:${owner}`);
+        activeTransactions.set(owner, token);
+        let releaseCharacter: (() => void) | null = null;
         let reference = "";
         let stockReserved = false;
         let charged = false;
-        let granted = false;
+        let grantedAmount = 0;
         let transactionState: { shop: HmpShopDefinition<Player>; offer: HmpShopOffer<Player>; provider: HmpShopCurrencyProvider<Player>; characterId: number; amount: number; total: number } | null = null;
         try {
             const { record, shop, offer } = find(shopId, offerId);
@@ -284,28 +332,32 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
             const started = await begin(player, shop, offer, "buy", quantity, options);
             if (started.existing) return started.existing;
             reference = started.reference;
+            releaseCharacter = trackCharacterTransaction(started.character.id);
             const provider = providerFor(shop);
             transactionState = { shop, offer, provider, characterId: started.character.id, amount: started.amount, total: started.unitPrice * started.amount };
             const currencyContext: HmpShopCurrencyContext<Player> = { player, characterId: started.character.id, shop, offer, direction: "buy", reference };
+            assertSameCharacter(owner, started.character.id);
             if (offer.stock !== null && offer.stock !== undefined) {
                 stockReserved = await repository.reserveStock(shop.id, offer.id, started.amount);
                 if (!stockReserved) throw shopError("HMP_SHOP_OUT_OF_STOCK", "That item is out of stock.");
             }
             const total = transactionState.total;
             if (total > 0) {
+                assertSameCharacter(owner, started.character.id);
                 charged = await provider.debit(player, total, currencyContext);
                 if (!charged) throw shopError("HMP_SHOP_FUNDS", `You do not have enough ${provider.label}.`);
             }
+            assertSameCharacter(owner, started.character.id);
             const moved = await inventory.inventory.add(player, offer.item, started.amount, offer.itemOptions);
+            if (moved > 0) grantedAmount = moved;
             if (moved !== started.amount) throw new Error("inventory accepted only part of the purchase");
-            granted = true;
             const completed = await repository.finish(reference, "completed");
             void Promise.resolve(events.emit("hmp:shop:purchased", { player, character: started.character, shop, offer, transaction: completed })).catch((error: unknown) => { logger.warn("A purchase listener failed", error); });
             return completed;
         } catch (error) {
             if (reference) {
                 let compensated = true;
-                let buyerHasItem = granted;
+                let buyerHasItem = grantedAmount > 0;
                 const undo = async (step: (state: NonNullable<typeof transactionState>) => Promise<void>) => {
                     try {
                         if (!transactionState) throw new Error("purchase compensation state is unavailable");
@@ -315,30 +367,35 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
                         logger.error(`[hmp-shops] purchase '${reference}' compensation failed`, compensationError);
                     }
                 };
-                await undo(async ({ shop, offer, provider, characterId, amount, total }) => {
+                await undo(async ({ shop, offer, provider, characterId, total }) => {
                     const context: HmpShopCurrencyContext<Player> = { player, characterId, shop, offer, direction: "buy", reference };
-                    if (granted) await inventory.inventory.remove(player, offer.item, amount, offer.itemOptions);
-                    buyerHasItem = false;
+                    if (grantedAmount > 0) {
+                        await inventory.inventory.remove(inventoryTarget(player, owner, characterId, offer.item), offer.item, grantedAmount, offer.itemOptions);
+                        buyerHasItem = false;
+                    }
                     if (charged && !await provider.credit(player, total, context)) compensated = false;
                 });
                 // The stock returns even when the refund fails, unless the buyer still has the item.
                 if (stockReserved && !buyerHasItem) await undo(async ({ shop, offer, amount }) => { await repository.adjustStock(shop.id, offer.id, amount); });
-                try { await repository.finish(reference, compensated && (charged || granted) ? "compensated" : "failed", messageOf(error)); }
+                try { await repository.finish(reference, compensated && (charged || grantedAmount > 0) ? "compensated" : "failed", messageOf(error)); }
                 catch (ledgerError) { logger.error(`[hmp-shops] purchase '${reference}' ledger update failed`, ledgerError); }
             }
             throw error;
         } finally {
-            activeTransactions.delete(owner);
+            releaseCharacter?.();
+            if (activeTransactions.get(owner) === token) activeTransactions.delete(owner);
         }
     }
 
     async function sell(player: Player, shopId: string, offerId: string, quantity = 1, options?: HmpShopTransactionOptions): Promise<HmpShopTransaction> {
         const owner = playerId(player);
         if (activeTransactions.has(owner)) throw shopError("HMP_SHOP_BUSY", "A shop transaction is already in progress.");
-        activeTransactions.add(owner);
+        const token = Symbol(`sell:${owner}`);
+        activeTransactions.set(owner, token);
+        let releaseCharacter: (() => void) | null = null;
         let reference = "";
         let stockRaised = false;
-        let removed = false;
+        let removedAmount = 0;
         let paid = false;
         let transactionState: { shop: HmpShopDefinition<Player>; offer: HmpShopOffer<Player>; provider: HmpShopCurrencyProvider<Player>; characterId: number; amount: number; total: number } | null = null;
         try {
@@ -348,45 +405,61 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
             const started = await begin(player, shop, offer, "sell", quantity, options);
             if (started.existing) return started.existing;
             reference = started.reference;
+            releaseCharacter = trackCharacterTransaction(started.character.id);
             const provider = providerFor(shop);
             transactionState = { shop, offer, provider, characterId: started.character.id, amount: started.amount, total: started.unitPrice * started.amount };
             const currencyContext: HmpShopCurrencyContext<Player> = { player, characterId: started.character.id, shop, offer, direction: "sell", reference };
+            assertSameCharacter(owner, started.character.id);
             if (!await inventory.inventory.has(player, offer.item, started.amount, offer.itemOptions)) throw shopError("HMP_SHOP_ITEMS", "You do not have enough of that item.");
-            if (offer.stock !== null && offer.stock !== undefined) {
-                await repository.adjustStock(shop.id, offer.id, started.amount);
-                stockRaised = true;
-            }
+            assertSameCharacter(owner, started.character.id);
             const moved = await inventory.inventory.remove(player, offer.item, started.amount, offer.itemOptions);
+            if (moved > 0) removedAmount = moved;
             if (moved !== started.amount) throw new Error("inventory removed only part of the sale");
-            removed = true;
             const total = transactionState.total;
             if (total > 0) {
                 paid = await provider.credit(player, total, currencyContext);
                 if (!paid) throw new Error(`currency provider '${provider.id}' refused the sale payment`);
+            }
+            // Raise finite stock only after the item is secured and the seller is paid, so a failed sale never exposes phantom stock.
+            if (offer.stock !== null && offer.stock !== undefined) {
+                await repository.adjustStock(shop.id, offer.id, started.amount);
+                stockRaised = true;
             }
             const completed = await repository.finish(reference, "completed");
             void Promise.resolve(events.emit("hmp:shop:sold", { player, character: started.character, shop, offer, transaction: completed })).catch((error: unknown) => { logger.warn("A sale listener failed", error); });
             return completed;
         } catch (error) {
             if (reference) {
+                const hadActivity = paid || removedAmount > 0 || stockRaised;
                 let compensated = true;
                 try {
                     if (!transactionState) throw new Error("sale compensation state is unavailable");
                     const { shop, offer, provider, characterId, amount, total } = transactionState;
                     const context: HmpShopCurrencyContext<Player> = { player, characterId, shop, offer, direction: "sell", reference };
-                    if (paid && !await provider.debit(player, total, context)) compensated = false;
-                    if (removed) await inventory.inventory.add(player, offer.item, amount, offer.itemOptions);
-                    if (stockRaised) await repository.adjustStock(shop.id, offer.id, -amount);
+                    // Undo in reverse order and stop if stock was already bought or payout cannot be recovered, so an item is never duplicated.
+                    if (stockRaised) {
+                        await repository.adjustStock(shop.id, offer.id, -amount);
+                        stockRaised = false;
+                    }
+                    if (!stockRaised && paid) {
+                        if (await provider.debit(player, total, context)) paid = false;
+                        else compensated = false;
+                    }
+                    if (!stockRaised && !paid && removedAmount > 0) {
+                        await inventory.inventory.add(inventoryTarget(player, owner, characterId, offer.item), offer.item, removedAmount, offer.itemOptions);
+                        removedAmount = 0;
+                    }
                 } catch (compensationError) {
                     compensated = false;
                     logger.error(`[hmp-shops] sale '${reference}' compensation failed`, compensationError);
                 }
-                try { await repository.finish(reference, compensated && (paid || removed) ? "compensated" : "failed", messageOf(error)); }
+                try { await repository.finish(reference, compensated && hadActivity ? "compensated" : "failed", messageOf(error)); }
                 catch (ledgerError) { logger.error(`[hmp-shops] sale '${reference}' ledger update failed`, ledgerError); }
             }
             throw error;
         } finally {
-            activeTransactions.delete(owner);
+            releaseCharacter?.();
+            if (activeTransactions.get(owner) === token) activeTransactions.delete(owner);
         }
     }
 
@@ -411,9 +484,10 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
         const shopId = String(rawShopId || "").trim();
         const record = shops.get(shopId);
         if (!record || openPlayers.has(owner)) return null;
-        openPlayers.add(owner);
+        const openToken = Symbol(`open:${owner}`);
+        openPlayers.set(owner, openToken);
         try {
-            characterOf(player);
+            const openingCharacter = characterOf(player);
             await shopReady(record);
             const shop = record.definition;
             const shopGate = await gate(shop.requirements, accessContext(player, shop, null, null));
@@ -477,6 +551,10 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
                 cancel: true,
             });
             if (confirmation !== "confirm") return null;
+            if (!sameCharacter(owner, openingCharacter.id)) {
+                ui.notify(player, { description: "Your active character changed while the shop was open.", tone: "warning" });
+                return null;
+            }
             try {
                 const transaction = direction === "buy" ? await buy(player, shop.id, offer.id, quantity, { unitPrice: price }) : await sell(player, shop.id, offer.id, quantity, { unitPrice: price });
                 ui.notify(player, { description: `${direction === "buy" ? "Purchased" : "Sold"} ${quantity} × ${offer.label || inventory.items.get(offer.item)?.label || offer.item}.`, tone: "success" });
@@ -490,7 +568,7 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
             ui.notify(player, { description: messageOf(error), tone: "error" });
             return null;
         } finally {
-            openPlayers.delete(owner);
+            if (openPlayers.get(owner) === openToken) openPlayers.delete(owner);
         }
     }
 
@@ -513,7 +591,6 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
     function disconnect(player: Player): boolean {
         const owner = playerId(player);
         openPlayers.delete(owner);
-        activeTransactions.delete(owner);
         return true;
     }
 
@@ -525,6 +602,7 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
         currencies.clear();
         openPlayers.clear();
         activeTransactions.clear();
+        characterTransactions.clear();
     }
 
     registerCurrency({
@@ -533,11 +611,13 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
         label: "Galleons",
         symbol: "Ⓖ",
         balance: (player) => inventory.inventory.count(player, "native:galleons"),
-        async debit(player, amount) {
+        async debit(player, amount, context) {
+            if (!sameCharacter(playerId(player), context.characterId)) return false;
             if (!await inventory.inventory.has(player, "native:galleons", amount)) return false;
             return (await inventory.inventory.remove(player, "native:galleons", amount)) === amount;
         },
-        async credit(player, amount) {
+        async credit(player, amount, context) {
+            if (!sameCharacter(playerId(player), context.characterId)) return false;
             return (await inventory.inventory.add(player, "native:galleons", amount)) === amount;
         },
     });
@@ -559,6 +639,7 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
         status: () => ({ state, lastError, shops: shops.size, currencies: currencies.size, activeTransactions: activeTransactions.size, uptimeMs: now() - startedAt }),
         start,
         removeForResource,
+        onCharacterUnloading,
         disconnect,
         stop,
     });

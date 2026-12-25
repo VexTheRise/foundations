@@ -114,7 +114,8 @@ await Shops.stock.set("gladrags", "school-robe", 20);
 await Shops.stock.adjust("gladrags", "school-robe", 5);
 ```
 
-Buying reserves limited stock before charging. Selling adds the item back to limited stock.
+Buying reserves limited stock before charging. Selling adds the item back to limited stock only after
+removing the item and paying the seller.
 
 ## Custom currencies
 

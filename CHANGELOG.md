@@ -5,6 +5,14 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-shops` now raises finite shop stock on a sale only after removing the item and paying the seller,
+  keeps buys, sells, compensations, built-in Galleons and shop menus bound to the character that started
+  them, and drains active transactions on `hmp:character:unloading`. Previously, a seller switching
+  characters during a finite-stock sale could expose credited stock to a concurrent buyer before item
+  removal failed, duplicating the item.
+
 ## [0.16.0] - 2026-12-25
 
 ### Changed
