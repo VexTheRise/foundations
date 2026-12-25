@@ -111,6 +111,14 @@ function createRepository(database: Database): JobsRepository {
         return getWith(database, characterId, jobId);
     }
 
+    async function payable(characterId: number, jobId: string): Promise<HmpEmployment | null> {
+        const row = await database.single<EmploymentRow>(
+            `${EMPLOYMENT_SELECT} WHERE employment.character_id = ? AND employment.job_id = ? AND employment.status = 'employed' AND character_row.status = 'active'`,
+            [characterId, jobId],
+        );
+        return row ? mapEmployment(row) : null;
+    }
+
     async function list(characterId: number): Promise<HmpEmployment[]> {
         const rows = await database.query<EmploymentRow[]>(`${EMPLOYMENT_SELECT} WHERE employment.character_id = ? ORDER BY employment.status, employment.is_active DESC, employment.job_id`, [characterId]);
         return rows.map(mapEmployment);
@@ -199,7 +207,7 @@ function createRepository(database: Database): JobsRepository {
 
     return Object.freeze({
         migrate: (migrations: HmpMySQLMigration[]) => database.migrate("hmp-jobs", migrations),
-        get, list, employees, hire, fire, setGrade, setActive, markPaid, audit, history,
+        get, payable, list, employees, hire, fire, setGrade, setActive, markPaid, audit, history,
     });
 }
 

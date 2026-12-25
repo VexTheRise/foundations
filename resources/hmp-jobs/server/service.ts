@@ -386,8 +386,8 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
         if (activePayments.has(key)) throw jobsError("HMP_JOBS_PAYROLL_BUSY", "A salary payment is already in progress.");
         activePayments.add(key);
         try {
-            const employment = await repository.get(targetCharacterId, job.id);
-            if (!employment || employment.status !== "employed") throw jobsError("HMP_JOBS_EMPLOYMENT", "Active employment was not found.");
+            const employment = await repository.payable(targetCharacterId, job.id);
+            if (!employment) throw jobsError("HMP_JOBS_EMPLOYMENT", "Active employment was not found.");
             const grade = gradeValue(job, employment.grade);
             const amount = integer(grade.salary, 0, 0, MAX_SAFE);
             if (amount < 1) throw jobsError("HMP_JOBS_PAYROLL", `${grade.label} has no salary configured.`);

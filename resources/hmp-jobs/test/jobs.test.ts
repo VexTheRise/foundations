@@ -58,6 +58,7 @@ function setup() {
     const uiRequests: unknown[] = [];
     const uiAnswers: unknown[] = [];
     const answer = async (_player: Player, request: unknown) => { uiRequests.push(request); return uiAnswers.shift() ?? null; };
+    const deletedCharacters = new Set<number>();
     const accounts = new Map<string, HmpBankAccount>();
     const transactions: HmpBankTransaction[] = [];
     let ledgerReads = 0;
@@ -74,6 +75,7 @@ function setup() {
     const repository: JobsRepository = {
         async migrate() {},
         async get(characterId, jobId) { const value = employments.get(key(characterId, jobId)); return value ? copy(value) : null; },
+        async payable(characterId, jobId) { const value = employments.get(key(characterId, jobId)); return value?.status === "employed" && !deletedCharacters.has(characterId) ? copy(value) : null; },
         async list(characterId) { return [...employments.values()].filter((entry) => entry.characterId === characterId).map(copy); },
         async employees(jobId, includeTerminated = false) { return [...employments.values()].filter((entry) => entry.jobId === jobId && (includeTerminated || entry.status === "employed")).map(copy); },
         async hire(mutation: EmploymentMutation) {
@@ -168,7 +170,7 @@ function setup() {
         clearInterval: (() => undefined) as never,
     });
 
-    return { service, player, activeCharacters, employments, audit, groups, interactions, organizations, emitted, accounts, transactions, uiRequests, uiAnswers,
+    return { service, player, activeCharacters, deletedCharacters, employments, audit, groups, interactions, organizations, emitted, accounts, transactions, uiRequests, uiAnswers,
         advance(milliseconds: number) { clock += milliseconds; },
         ledgerReads: () => ledgerReads,
         failTransfers(value: boolean) { transfersFail = value; },
@@ -289,6 +291,18 @@ test("pays funded salaries only when due and on duty", async () => {
     assert.strictEqual(state.accounts.get("personal:12")?.balance, 25);
     assert.ok(state.audit.some((entry) => entry.action === "paid"));
     assert.strictEqual((await state.service.payroll.run("professor")).length, 0);
+});
+
+test("refuses a direct payment to a deleted character", async () => {
+    const state = setup();
+    await state.service.start();
+    state.service.jobs.register(definition());
+    await state.service.employment.hire(state.player, "professor", 5, { resource: "test" });
+    await state.service.duty.set(state.player, "professor", true);
+    state.deletedCharacters.add(12);
+    await assert.rejects(state.service.payroll.pay(12, "professor"), { code: "HMP_JOBS_EMPLOYMENT" });
+    assert.strictEqual(state.transactions.length, 0);
+    assert.strictEqual(state.accounts.get("personal:12")?.balance ?? 0, 0);
 });
 
 test("leaves the ledger alone while the employer is short and pays after the top-up", async () => {
@@ -478,4 +492,11 @@ test("leaves a deleted character out of a job's current employees, and so out of
     await repository.employees("professor", true);
     assert.match(queries[0]!, /employment\.status = 'employed' AND character_row\.status = 'active'/);
     assert.doesNotMatch(queries[1]!, /character_row\.status/, "the full history still names them");
+});
+
+test("reads only current employment of a character that still exists as payable", async () => {
+    const statements: string[] = [];
+    const repository = createRepository({ transaction: async () => undefined, single: async (sql: string) => { statements.push(sql); return null; } } as unknown as Database);
+    assert.strictEqual(await repository.payable(12, "professor"), null);
+    assert.match(statements[0], /employment\.status = 'employed' AND character_row\.status = 'active'/);
 });

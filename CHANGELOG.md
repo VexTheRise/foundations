@@ -7,6 +7,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-jobs` refuses `payroll.pay` for a deleted character with `HMP_JOBS_EMPLOYMENT`, as the scheduler already
+  skips them. A direct call still moved the salary out of the employer's account.
 - `hmp-business` creates the businesses in `data/hmp-business.json` once a start succeeds, also when the first
   one failed. They waited for a restart, though everything else recovered.
 - The `hmp-expeditions` editor and configuration examples now use enemy IDs from the built-in
