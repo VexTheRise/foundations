@@ -1,6 +1,6 @@
 # hmp-quidditch
 
-`hmp-quidditch` is the Foundations version of the HogwartsMP Quidditch resource. It keeps the
+`hmp-quidditch` is the Foundations version of the ArcaneMP Quidditch resource. It keeps the
 server-authoritative pitch simulation: the physical Quaffle, the flying Snitch, hoops, bludgers, roles,
 scoring, reconnectable seats, goal banners, scoreboard and results overlay. Its shared concerns run on
 Foundations.
@@ -22,7 +22,7 @@ No client reports where anything is, so no client can move the ball or the snitc
 Every pitch object is created with `drawDistance: pitch.propDrawDistance`, which defaults to **0**:
 never cull. A client draws it from anywhere it streams to (every player within 500 m), so the ball,
 snitch, bludgers, hoops and banners stay visible across the whole pitch and stands. Without it the
-game hides a small spawned prop past about 15 to 20 m. It needs HogwartsMP `1.10` or newer, whose
+game hides a small spawned prop past about 15 to 20 m. It needs ArcaneMP `1.10` or newer, whose
 `WorldObject.create` takes `drawDistance`; an older host ignores the option and keeps that limit.
 
 ## Foundations integration
@@ -133,5 +133,5 @@ npm run smoke -w hmp-quidditch
 ```
 
 `npm test` runs the integration contract and a behaviour test of the server script against fakes. The
-pitch needs a HogwartsMP build whose `WorldObject` supports physics objects, carried objects and
+pitch needs an ArcaneMP build whose `WorldObject` supports physics objects, carried objects and
 simulated Blueprints (`physics`, `simulated`, `attachTo`, `setVelocity`).

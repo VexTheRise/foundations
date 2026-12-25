@@ -194,6 +194,8 @@ export function createRacingService(dependencies: RacingDependencies) {
         defaultVisibility: "public",
         scope: "area",
         lobbyTtlSeconds: config.lobbyTtlSeconds,
+        // Starting the activity alone would close the lobby without starting the race.
+        canStart: ({ session, resource }) => !session || !races.has(session.id) || resource === RESOURCE || `Use /${config.command} start to start this lobby`,
         onJoined: ({ session, player }) => { if (player) byPlayer.set(player.id, session.id); },
         onLeft: ({ session, player }) => { if (player) left(session.id, player.id); },
         onCancelled: ({ session }) => { const record = races.get(session.id); if (record) release(record); },
