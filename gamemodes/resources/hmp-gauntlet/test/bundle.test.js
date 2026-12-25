@@ -109,6 +109,10 @@ async function runServer() {
     assert.deepStrictEqual(menu.presets, ["easy", "normal", "nightmare"]);
 
     await gauntlet({ player: host, args: ["start"] });
+    const canStart = (target, resource) => definitions[0].canStart?.({ session: target, resource }) ?? true;
+    assert.strictEqual(canStart(session), "Use /gauntlet begin to start this lobby");
+    assert.strictEqual(canStart(session, "hmp-gauntlet"), true);
+    assert.strictEqual(canStart({ id: "other" }), true, "leave generic activity sessions alone");
     await gauntlet({ player: guest, args: ["join"] });
     serverHandlers.get("playerDied")(host, null);
     serverHandlers.get("playerDied")(guest, null);

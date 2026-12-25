@@ -5,6 +5,12 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `/activities start` now directs hosts of Racing, Expeditions and Gauntlet lobbies to the
+  gamemode's start command. Previously it could mark the activity as running without starting
+  the game, leaving the lobby unable to accept players or start normally.
+
 ## [0.15.0] - 2026-12-25
 
 ### Changed
