@@ -7,6 +7,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-activities` no longer lists a lobby when the only open slots for the requested role are on
+  full teams.
 - `hmp-racing` keeps the winner's time and publishes the results when the last racers disconnect
   during the grace period.
 - `hmp-racing` now counts gates crossed in order between position samples, even when a racer flies

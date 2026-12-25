@@ -515,13 +515,14 @@ function createActivityService<P extends HmpActivityPlayer>(dependencies: Activi
             if (filter.regionId && !same(filter.regionId, record.scope.regionId)) return false;
             if (filter.virtualWorld !== undefined && record.scope.virtualWorld !== Number(filter.virtualWorld)) return false;
             if (role || team) {
-                const slots = composition(record, definitions.get(record.activityId)!);
-                if (role && !slots.some((slot) => slot.id === role && (!team || slot.team === team) && slot.open > 0)) return false;
-                if (team) {
-                    const definition = definitions.get(record.activityId)!;
-                    const teamDefinition = definition.teams.find((candidate) => candidate.id === team);
-                    if (!teamDefinition || record.participants.filter((entry) => entry.team === team).length >= teamDefinition.max) return false;
-                }
+                const definition = definitions.get(record.activityId)!;
+                const teamHasRoom = (id: string) => {
+                    const target = definition.teams.find((candidate) => candidate.id === id);
+                    return !!target && record.participants.filter((entry) => entry.team === id).length < target.max;
+                };
+                if (role) return composition(record, definition).some((slot) =>
+                    slot.id === role && slot.open > 0 && (!team || slot.team === team) && (!slot.team || teamHasRoom(slot.team)));
+                if (team && !teamHasRoom(team)) return false;
             }
             return true;
         }).map(snapshot).sort((left, right) => left.createdAt.localeCompare(right.createdAt));
