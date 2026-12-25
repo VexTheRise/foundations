@@ -7,7 +7,7 @@ import serviceModule = require("../server/service");
 import screenModule = require("../server/screen");
 import type { HmpShopCurrencyProvider, HmpShopDefinition } from "../../hmp-shops/types";
 import type { HmpBusiness, HmpBusinessAuditEntry, HmpBusinessOffer, HmpBusinessShop } from "../types";
-import type { AuditDraft, BusinessRepository, BusinessService, CommandConfig, Core, Logger, Player } from "../server/internal";
+import type { AuditDraft, BusinessRepository, BusinessService, CommandConfig, Core, Logger, Player, SeedBusiness } from "../server/internal";
 import type { HmpCommandContext, HmpCommandRouter } from "../../hmp-lib/types";
 
 const { normalizeConfig } = configModule;
@@ -43,7 +43,7 @@ test("opens the business console from the bare command while keeping fallbacks a
 const COUNTER = { x: 1000, y: 2000, z: 300 };
 const JOB = { id: "pippins", resource: "hmp-hogsmeade", label: "J. Pippin's Potions", group: "job:pippins", grades: [], banking: { organizationId: "pippins", currency: "galleons" } };
 
-function setup(overrides: { houseCutPercent?: number; jobRegistered?: boolean; buybacks?: boolean } = {}) {
+function setup(overrides: { houseCutPercent?: number; jobRegistered?: boolean; buybacks?: boolean; businesses?: SeedBusiness[] } = {}) {
     let clock = 1_000_000;
     let nextAuditId = 1;
     const josh = { id: 7, nickname: "Josh", position: { x: 0, y: 0, z: 0 }, emit() {}, teleport: () => 0 } as unknown as Player;
@@ -215,7 +215,7 @@ function setup(overrides: { houseCutPercent?: number; jobRegistered?: boolean; b
         events: { emit(name, payload) { emitted.push({ name, payload }); } },
         logger: { info: () => true, warn: () => true, error: () => true },
         migrations: [],
-        config: { prices: { floor: 1, ceiling: 100000, ceilings: {}, buybacks: { enabled: overrides.buybacks === true, maxRatio: 0.5, referenceValues: { "native:wiggenweld_potion": 20 } } }, houseCut: { percent: overrides.houseCutPercent ?? 0, organizationId: "treasury", label: "Treasury", currency: "galleons" } },
+        config: { businesses: overrides.businesses ?? [], prices: { floor: 1, ceiling: 100000, ceilings: {}, buybacks: { enabled: overrides.buybacks === true, maxRatio: 0.5, referenceValues: { "native:wiggenweld_potion": 20 } } }, houseCut: { percent: overrides.houseCutPercent ?? 0, organizationId: "treasury", label: "Treasury", currency: "galleons" } },
         now: () => clock,
         today: () => "2026-09-05",
     });
@@ -656,4 +656,19 @@ test("retries a start that failed once", async () => {
     failMigrateOnce(state.repository);
     await assert.rejects(state.service.start(), /connection lost/);
     await state.service.start();
+});
+
+test("creates the configured businesses when a later start succeeds", async () => {
+    const configured = [{ id: "pippins", jobId: "pippins", label: "J. Pippin's Potions", shops: [{ id: "hogsmeade", position: COUNTER, offers: [{ id: "wiggenweld", item: "native:wiggenweld_potion", buyPrice: 25, stock: 12 }] }] }];
+    const state = setup({ businesses: configured });
+    failMigrateOnce(state.repository);
+    await assert.rejects(state.service.start(), /connection lost/);
+    assert.deepStrictEqual(state.service.businesses.list(), []);
+    await state.service.start();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepStrictEqual(state.service.businesses.list().map((business) => business.id), ["pippins"]);
+    assert.strictEqual(state.stocks.get(`${key}:wiggenweld`), 12);
+    await state.service.start();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.strictEqual(state.service.businesses.list().length, 1);
 });

@@ -68,8 +68,4 @@ Events.on("resourceStart", async (name?: string) => {
         return;
     }
     logger.info("Businesses, counters, offers and the management ledger ready");
-    if (config.businesses.length) {
-        const created = await business.seed(config.businesses);
-        if (created) logger.info(`Created ${created}/${config.businesses.length} configured business(es)`);
-    }
 });
