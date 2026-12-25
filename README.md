@@ -155,7 +155,7 @@ only holds files for building a server image and does not run by itself. Server 
 ## Contributing
 
 Bug reports and pull requests are welcome. Before you open a pull request, run `npm run verify` and describe the
-change under `Unreleased` in the [changelog](CHANGELOG.md). Contributions are made under the MIT license. The
+change under `Unreleased` in the [changelog](CHANGELOG.md). Contributions are made under the [license](#license) of this repository. The
 [beta testing guide](BETA_TESTING.md) lists what to try in game and what to put in a report.
 
 For help, join the [ArcaneMP Discord](https://discord.gg/RzqENjGe99).
@@ -168,8 +168,12 @@ compatible. See the [version policy](COMPATIBILITY.md#version-policy).
 
 ## License
 
-HMP Foundations is available under the [MIT license](LICENSE). You can use, change, translate, share and sell
-it, on public or private servers, as long as the copyright notice and the license text stay with it.
+HMP Foundations is available under the [MafiaHub OSS license v2](LICENSE). You do not need to ask for permission:
+
+- You can use it on public and private servers, including servers that make money.
+- You can change it, translate it and share your version for free. Keep the copyright notice and the license with it.
+- You cannot sell it, even if you changed or translated it.
+- Resources you write yourself on top of Foundations are yours, and you can sell them.
 
 The ArcaneMP client and server and the [MafiaHub Framework](https://github.com/MafiaHub/Framework) are separate
 projects with their own licenses. The Cinzel and Spectral fonts stay under the
@@ -185,5 +189,5 @@ You choose how to monetize your server, and running Foundations on it needs no e
 - You can sell or reward original content, such as a companion you designed yourself and deliver through a
   server-streamed mod.
 
-The MIT license covers the code in this repository only. It gives no rights to Hogwarts Legacy or the Wizarding
+The Foundations license covers the code in this repository only. It gives no rights to Hogwarts Legacy or the Wizarding
 World. If this section and the terms ever differ, follow the terms.

@@ -2,7 +2,7 @@
   "name": "hogwarts-mp-foundations",
   "version": "0.15.0",
   "private": true,
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "workspaces": [
     "resources/*",
     "gamemodes/resources/*"
