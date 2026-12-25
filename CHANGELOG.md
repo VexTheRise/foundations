@@ -7,6 +7,9 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `/activities start` now directs hosts of Racing, Expeditions and Gauntlet lobbies to the
+  gamemode's start command. Previously it could mark the activity as running without starting
+  the game, leaving the lobby unable to accept players or start normally.
 - `hmp-gauntlet` no longer counts a wave as cleared when its enemies could not be spawned, which could win
   the run and set a record with nobody to fight. A refused enemy now waits until another falls, and the run
   ends as a loss when none is left standing. It also ends when an enemy is gone without `npcDied`, as after

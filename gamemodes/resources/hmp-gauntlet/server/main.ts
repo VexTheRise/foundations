@@ -195,6 +195,8 @@ Activities.definitions.register({
     defaultVisibility: "public",
     scope: "areaAndVirtualWorld",
     lobbyTtlSeconds: Math.max(60, Math.round(CONFIG.players.lobbyTtlSeconds)),
+    // Starting the activity alone would close the lobby without starting the waves.
+    canStart: ({ session, resource }) => !run || session?.id !== run.activitySessionId || resource === RESOURCE || "Use /gauntlet begin to start this lobby",
 });
 
 function nextOwner(): number | undefined {
