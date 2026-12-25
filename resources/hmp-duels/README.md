@@ -19,20 +19,20 @@ off when the duel's rule says so.
 
 The loser's kneel lasts as long as the server's PvP rules say (`kneelSeconds`, 4 s by default) and ends
 by itself. On a server whose rules hold kneels (`kneelSeconds: 0`, down until `player.endKneel`), the duel
-stands its loser up 4 s after the knock-out, or at once if `hmp-duels` stops first. This needs HogwartsMP
+stands its loser up 4 s after the knock-out, or at once if `hmp-duels` stops first. This needs ArcaneMP
 `1.10` or newer for `kneelSeconds` and `player.endKneel`; an older host's kneel always ends by itself.
 
 `cosmeticGear: true` in `data/hmp-duels.json` (default `false`) makes both duelists' worn gear cosmetic
 for the duel: from the countdown on, its Offense, Defense and Cooldown and its traits count for nothing,
 as if neither wore any. However the duel ends (a knock-out, a forfeit, a death, a disconnect or
-`hmp-duels` stopping), each player gets back the gear rules they had before it. This needs HogwartsMP
+`hmp-duels` stopping), each player gets back the gear rules they had before it. This needs ArcaneMP
 `1.10` or newer for `player.setGearStatMultiplier` and `player.setGearTraits`; an older host ignores the
 option and worn gear counts as usual.
 
 `dodge: false` (default `true`) keeps both duelists from dodging for the duel: from the countdown on, the
 dodge button does nothing, covering the roll, the combat dodge and the Swift dash. Each duelist's client
 takes it as `hmp-duels`'s own hold, so holds other resources take are left alone, and however the duel
-ends each player can dodge again. This needs HogwartsMP `1.11` or newer for `LocalPlayer.setDodgeEnabled`;
+ends each player can dodge again. This needs ArcaneMP `1.11` or newer for `LocalPlayer.setDodgeEnabled`;
 on an older host duelists can still dodge, and each client logs one warning.
 
 `resetCooldowns` (default `true`) ends both duelists' spell cooldowns as the fight starts, after the
@@ -166,7 +166,7 @@ clash.cooldown(player); // seconds before this player's character may clash agai
 ```
 
 `maxDistance` is in centimetres. `enabled: false` registers no clash activity and leaves `/clash` to
-other resources. `command` must differ from the duel's. A value out of range stops the resource at startup. The mode needs HogwartsMP `1.9` or
+other resources. `command` must differ from the duel's. A value out of range stops the resource at startup. The mode needs ArcaneMP `1.9` or
 newer for `WandLink`; on an older host it stays off, the server logs one warning, `/clash` says so,
 and duels work as before.
 

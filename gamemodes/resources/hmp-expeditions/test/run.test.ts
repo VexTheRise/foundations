@@ -38,7 +38,7 @@ test("runs stage by stage, scaling enemies and the boss to the party", () => {
     for (let index = 0; index < first.length - 1; index++) assert.strictEqual(trio.killed(100 + index), false);
     assert.strictEqual(trio.killed(999), false, "an NPC of another run counts for nothing");
     assert.strictEqual(trio.killed(100 + first.length - 1), true, "the stage's last enemy clears it");
-    assert.deepStrictEqual([trio.defeated, trio.cleared, trio.onLastStage], [6, 0, false]);
+    assert.deepStrictEqual([trio.defeated, trio.cleared, trio.onLastStage], [6, 1, false]);
 
     const second = trio.advance();
     const boss = second.find((order) => order.boss)!;

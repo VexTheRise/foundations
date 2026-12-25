@@ -5,6 +5,8 @@ import gameSaveModule = require("./gamesave");
 import repositoryModule = require("./repository");
 import schemaModule = require("./schema");
 import serviceModule = require("./service");
+import levelsModule = require("../shared/levels");
+import normalizeModule = require("../shared/normalize");
 import type { Player } from "./internal";
 
 const { loadConfig } = configModule;
@@ -14,6 +16,8 @@ const { createGameSave } = gameSaveModule;
 const { createRepository } = repositoryModule;
 const { migrations } = schemaModule;
 const { createProgressionService } = serviceModule;
+const { levelNumber } = levelsModule;
+const { nonNegative, signed } = normalizeModule;
 const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
 const Hmp = Imports.get("hmp-lib");
@@ -114,20 +118,22 @@ if (config.enableCommands) Events.on("chatCommand", (player: Player, _message: s
         }
         const selected = target(args[1]);
         if (!selected) { reply(`Usage: /${config.command} <add|set|level|grant|revoke|points|reset> <value> [me|nick|#id]`); return; }
+        // Values are checked before the reference is made: a refused one wrote nothing to check.
         if (subcommand === "add") {
-            const amount = Number(args[0]);
+            const amount = signed(args[0], "experience adjustment", config.maximumExperience);
             xpReference = commandReference("add");
             const transaction = await service.progression.add(selected, amount, { ...context, reference: xpReference });
             reply(`${selected.nickname}: ${transaction.balanceBefore} -> ${transaction.balanceAfter} XP.`);
         } else if (subcommand === "set") {
-            const amount = Number(args[0]);
+            const amount = nonNegative(args[0], "experience target", config.maximumExperience);
             xpReference = commandReference("set");
             const transaction = await service.progression.set(selected, amount, { ...context, reference: xpReference });
             reply(`${selected.nickname}: ${transaction.balanceBefore} -> ${transaction.balanceAfter} XP.`);
         } else if (subcommand === "level") {
+            const level = levelNumber(args[0]);
             xpReference = commandReference("level");
-            const transaction = await service.progression.setLevel(selected, Number(args[0]), { ...context, reference: xpReference });
-            reply(`${selected.nickname}: ${transaction.balanceAfter} XP (level ${args[0]} target).`);
+            const transaction = await service.progression.setLevel(selected, level, { ...context, reference: xpReference });
+            reply(`${selected.nickname}: ${transaction.balanceAfter} XP (level ${level} target).`);
         } else if (subcommand === "grant") {
             const talent = await service.talents.grant(selected, args[0], Number(args[2]) || 1, context);
             reply(`Granted ${talent.talentId} to ${selected.nickname}.`);

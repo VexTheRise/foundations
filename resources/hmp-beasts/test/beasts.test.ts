@@ -450,6 +450,60 @@ async function run(): Promise<void> {
         assert.deepStrictEqual(repo.stored(72).map((entry) => entry.species), ["Hippogriff"], order);
     }
 
+    // Another resource changes the bag from its own hmp:character:loaded handler, while the bag still loads: the
+    // player's game follows, as it does once the bag has loaded.
+    {
+        const iris: FakePlayer = { id: 9, nickname: "Iris", characterId: 73 };
+        const { service, native, repo } = setup({ seed: { 73: [beast("t1", "Niffler"), beast("r1", "Hippogriff")] } });
+        await service.ready();
+        await Promise.all([
+            service.attach(iris, 73),
+            service.bag.give(iris, { species: "Hippogriff", name: "Given" }),
+            service.bag.take(iris, "t1"),
+            service.bag.rename(iris, "r1", "Renamed"),
+        ]);
+        const inGame = () => native.native.bagOf(iris).map((entry) => entry.name).sort();
+        assert.deepStrictEqual(repo.stored(73).map((entry) => entry.name).sort(), ["Given", "Renamed"]);
+        assert.deepStrictEqual(inGame(), ["Given", "Renamed"], "the game bag missed a change made while it loaded");
+        const given = repo.stored(73).find((entry) => entry.name === "Given")!;
+        await service.bag.take(iris, given.uid);
+        assert.deepStrictEqual(inGame(), ["Renamed"], "a beast given while the bag loaded is not tied to its entry");
+    }
+
+    // A change the database refuses is undone, so a caller that tries again does not apply it twice.
+    {
+        const jude: FakePlayer = { id: 10, nickname: "Jude", characterId: 74, position: { x: 0, y: 0, z: 0, yaw: 0 } };
+        const { service, native, repo, emitted } = setup({ players: [jude], seed: { 74: [beast("j1", "Niffler"), beast("j2", "Hippogriff")] } });
+        await service.ready();
+        const save = repo.repository.save;
+        const refuseNext = () => { repo.repository.save = async () => { repo.repository.save = save; throw new Error("database gone"); }; };
+        const settledBag = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); return native.native.bagOf(jude).map((entry) => `${entry.species}:${entry.name}`).sort(); };
+        const before = await settledBag();
+        for (const [change, call] of Object.entries({
+            give: () => service.bag.give(jude, { species: "Niffler", name: "New" }),
+            take: () => service.bag.take(jude, "j1"),
+            rename: () => service.bag.rename(jude, "j1", "Coins"),
+            release: () => service.bag.release(jude, "j2"),
+        } as Record<string, () => Promise<unknown>>)) {
+            refuseNext();
+            await assert.rejects(call(), /database gone/, change);
+            assert.deepStrictEqual(await settledBag(), before, `the game kept a refused ${change}`);
+            assert.deepStrictEqual((await service.bag.list(jude)).map((entry) => `${entry.uid}:${entry.name}`).sort(), ["j1:", "j2:"], `the bag kept a refused ${change}`);
+        }
+        assert.strictEqual(native.spawned.length, 0);
+        assert.strictEqual(emitted.length, 0);
+
+        // A later change saved meanwhile carried the refused one with it; the undo is saved after it.
+        refuseNext();
+        const refused = service.bag.give(jude, { species: "Niffler", name: "Refused" });
+        const kept = service.bag.give(jude, { species: "Niffler", name: "Kept" });
+        await assert.rejects(refused, /database gone/);
+        await kept;
+        await settledBag();
+        assert.deepStrictEqual(repo.stored(74).map((entry) => entry.name).sort(), ["", "", "Kept"]);
+        assert.strictEqual((await settledBag()).length, 3);
+    }
+
     // A catch with no character loaded is not kept anywhere.
     {
         const finn: FakePlayer = { id: 6, nickname: "Finn", characterId: null };

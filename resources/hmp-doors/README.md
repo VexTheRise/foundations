@@ -69,7 +69,7 @@ it. Get the path from `/doors list`, which echoes the nearest five doors into ch
 own line, because the F8 console cannot be copied from. On ArcaneMP `1.18` or newer the nearest door's path
 also goes to the clipboard through `Game.setClipboard`, and chat says so, or that another program held the
 clipboard. Every match still goes to the console and to
-`logs/HogwartsMP.log`, so widen the radius and read there when five is not enough.
+`logs/ArcaneMP.log`, so widen the radius and read there when five is not enough.
 
 `lock` needs explicit doors or gates: it is rejected on a `locks` or `alohomora` target, and on `"*"`. A
 locked door is also emitted as an `unlockAllExcept` entry, so a client too old to honour `lockDoors` leaves
@@ -93,7 +93,7 @@ opens. Being the same for everyone, a level cannot follow `match`, so a rule car
 whose rules unlock the door never meets it. Where several rules give a door a level, the strongest wins, and at
 equal priority the higher level. Levels are held when the resource starts and released when it stops.
 
-Lock levels need HogwartsMP `1.10` or newer for `Doors.set` `lockLevel`. On an older host `hmp-doors`
+Lock levels need ArcaneMP `1.10` or newer for `Doors.set` `lockLevel`. On an older host `hmp-doors`
 logs a warning at startup and every padlock keeps the level it shipped with.
 
 ## Pickable locks
@@ -121,7 +121,7 @@ it, the server holds the door unlocked for everyone and raises `doorUnlocked` wi
 `shareUnlocks` says, until `hmp-doors` restarts. Given up, it stays locked; the answer lasts 60 seconds or until
 used. Name both leaves of a double door: each is answered as it refuses.
 
-Pickable locks need HogwartsMP `1.11` or newer for `Doors.allowUnlock`. On an older host `hmp-doors` logs a
+Pickable locks need ArcaneMP `1.11` or newer for `Doors.allowUnlock`. On an older host `hmp-doors` logs a
 warning at startup and holds nothing, so the rule stays a plain lock.
 
 ## Shared unlocks
@@ -136,7 +136,7 @@ found is put back when it stops.
 Either way the host raises `doorUnlocked(player, { name, id, path, shared })` for a lock opened by key or
 Alohomora, so any resource can react to one directly.
 
-Sharing needs HogwartsMP `1.10` or newer for `Doors.setShareUnlocks`. An older host keeps every unlock
+Sharing needs ArcaneMP `1.10` or newer for `Doors.setShareUnlocks`. An older host keeps every unlock
 private; asked to share, `hmp-doors` logs a warning at startup.
 
 ## Gates
@@ -187,7 +187,7 @@ not drive, so two players can see one gate in different places. `"gateSchedule":
 portcullis off its clock; the default, `"local"`, leaves the game's schedule running. A frozen portcullis
 stays off its clock until it streams in again.
 
-Gate rules need HogwartsMP `1.10` or newer for the client `Gates` builtin; an older client ignores them and
+Gate rules need ArcaneMP `1.10` or newer for the client `Gates` builtin; an older client ignores them and
 leaves every gate to the game. The `arithmancyDoor` kind needs ArcaneMP `1.17`: an older client takes the
 rest of the policy without it and leaves its Arithmancy doors to the game. `heldGates`, `gateset` and
 `gatesheld` need `1.10` for the server `Gates` builtin. On an

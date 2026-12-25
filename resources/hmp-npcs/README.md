@@ -66,7 +66,7 @@ npcs.clear("my-gamemode");
 ```
 
 `yaw` is the heading in degrees the NPC spawns facing, -360 to 360: 0 faces +X and 90 faces +Y. It
-needs HogwartsMP `1.11` or newer for `NPC.create`'s options form. An older host refuses that form, so
+needs ArcaneMP `1.11` or newer for `NPC.create`'s options form. An older host refuses that form, so
 `spawn` falls back to the positional one and the NPC faces 0, as before.
 
 `setVirtualWorld(id, resource, world, map?)` moves an NPC the resource spawned into a virtual world
@@ -75,7 +75,7 @@ instance of it. `map` is a `player.location().areaId` (`"Overland"` or `""` for 
 out, the NPC keeps its map. It is false for an NPC another resource spawned. An NPC spawned with an
 `ownerId` starts in that player's world and map by itself on a host that combines them.
 
-Placing an NPC in a map's world needs HogwartsMP `1.10` or newer, whose `setVirtualWorld` takes a map. An
+Placing an NPC in a map's world needs ArcaneMP `1.10` or newer, whose `setVirtualWorld` takes a map. An
 older host ignores `map` and keeps the bare world number, so outside Overland the NPC never reaches
 the players in that world.
 
@@ -140,8 +140,8 @@ npcs.movement.get(guard.id); // { state, waypoints, idle, home }; state.targetId
   NPC, and on a host without NPC movement, where `get` is null. Malformed input throws a `TypeError`,
   and `follow` throws when the host finds no live target.
 
-Movement needs HogwartsMP `1.10` or newer for `NPC.moveAlong`. On an older host every call is false and
-the NPC keeps the game's own behaviour. `follow` needs HogwartsMP `1.11` or newer for `npc.follow`; on
+Movement needs ArcaneMP `1.10` or newer for `NPC.moveAlong`. On an older host every call is false and
+the NPC keeps the game's own behaviour. `follow` needs ArcaneMP `1.11` or newer for `npc.follow`; on
 an older host it is false and `state.targetId` is 0.
 
 ## Events

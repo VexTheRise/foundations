@@ -1,6 +1,6 @@
 # hmp-lib
 
-Shared, dependency-free utilities for HogwartsMP resources. It consolidates the player lookup,
+Shared, dependency-free utilities for ArcaneMP resources. It consolidates the player lookup,
 command routing, input validation, rate limiting, configuration, localization, logging, text,
 number and position helpers that otherwise get reimplemented by every resource. On the client it
 also owns Foundations control leases and arbitrates shortcuts so two eligible resources cannot both
