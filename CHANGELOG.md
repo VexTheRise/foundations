@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-progression` restores the latest accepted Field Guide when a character reloads before a save
+  finishes. Previously, switching back could reset the guide and overwrite the character's progress.
+
 ## [0.15.0] - 2026-12-25
 
 ### Changed
