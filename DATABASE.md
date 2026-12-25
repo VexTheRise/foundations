@@ -58,7 +58,8 @@ with `REPLACE_GAME_PASSWORD`. Keep the root password separate; Foundations never
 
 If HogwartsMP also runs in a container, `127.0.0.1` means that game-server container, not the database
 container. Put both services on the same private container network and use the database service/container
-name as `HMP_MYSQL_HOST` instead.
+name as `HMP_MYSQL_HOST` instead. That host counts as remote, so see
+[MySQL 8 on another host without TLS](#mysql-8-on-another-host-without-tls).
 
 ## Configure Foundations
 
@@ -146,6 +147,24 @@ Replace `hogwartsmp:hogwartsmp` when the service uses a different account.
 For a remote database with a publicly trusted TLS certificate, set `ssl` or `HMP_MYSQL_SSL` to `true`.
 Foundations then requires certificate verification; do not disable verification to work around an
 untrusted certificate.
+
+### MySQL 8 on another host without TLS
+
+MySQL 8 accounts use `caching_sha2_password` by default. Without TLS, such a login may ask the server for
+its public key to encrypt the password. Anyone able to alter the traffic can send their own key and read
+the password, so Foundations allows this unasked only when the host is `localhost`, `127.x.x.x` or `::1`.
+For any other host the connection fails with `Server requested authentication using caching_sha2_password`.
+MySQL skips the key for an account that logged in since the database last started, so the failure may show
+only after a database restart.
+
+Use TLS where you can. If you trust the whole network between the two, such as a private container
+network, set `"allowPublicKeyRetrieval": true` in the JSON file or:
+
+```text
+HMP_MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL=true
+```
+
+MariaDB accounts do not use this login by default and need no change.
 
 ## First connection and migrations
 

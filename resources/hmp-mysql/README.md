@@ -56,6 +56,7 @@ Keep this file out of source control. Environment values override the file:
 | `HMP_MYSQL_CONNECT_TIMEOUT` | Connection timeout in milliseconds; default `10000`. |
 | `HMP_MYSQL_CHARSET`, `HMP_MYSQL_TIMEZONE` | Defaults to `utf8mb4` and `Z`. |
 | `HMP_MYSQL_SSL` | `true` enables TLS with certificate verification. |
+| `HMP_MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL` | Lets a MySQL 8 login without TLS ask the server for its public key (`allowPublicKeyRetrieval` in the file). Defaults to `true` for a database on the same machine and `false` for any other host; see [the setup guide](../../DATABASE.md#mysql-8-on-another-host-without-tls). |
 
 Passwords and connection URLs are never returned by `status()` or written to the normal startup log.
 Multiple SQL statements are always disabled.

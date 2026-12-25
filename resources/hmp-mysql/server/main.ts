@@ -23,7 +23,7 @@ Events.on("resourceStop", (name: unknown) => {
 Events.on("resourceStart", async (name: unknown) => {
     if (name && name !== "hmp-mysql") return;
     if (!config.enabled) throw new Error("hmp-mysql is not configured; set HMP_MYSQL_URL or create data/hmp-mysql.json");
-    if (!await database.api.ready()) throw new Error(`could not connect to ${config.target}`);
+    if (!await database.api.ready()) throw new Error(`could not connect to ${config.target}: ${database.api.status().lastError}`);
     console.info(`[hmp-mysql] connected to ${config.target}`);
 });
 // TypeScript source.

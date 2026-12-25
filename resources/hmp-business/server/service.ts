@@ -461,6 +461,7 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
             .catch((error) => {
                 state = "degraded";
                 lastError = messageOf(error);
+                startPromise = null;
                 throw error;
             });
         return startPromise;

@@ -79,6 +79,7 @@ if (config.enableCommands) Events.on("chatCommand", (player: Player, _message: s
     if (String(rawCommand || "").toLowerCase() !== config.command) return;
     const args = Array.isArray(rawArgs) ? rawArgs.map(String) : [];
     const reply = (message: string) => player.sendChat?.(`[progression] ${message}`);
+    let xpReference: string | undefined;
     void (async () => {
         const subcommand = String(args.shift() || "status").toLowerCase();
         const target = (raw: string | undefined): Player | null => Hmp.player.find(raw || "me", player) as Player | null;
@@ -115,14 +116,17 @@ if (config.enableCommands) Events.on("chatCommand", (player: Player, _message: s
         if (!selected) { reply(`Usage: /${config.command} <add|set|level|grant|revoke|points|reset> <value> [me|nick|#id]`); return; }
         if (subcommand === "add") {
             const amount = Number(args[0]);
-            const transaction = await service.progression.add(selected, amount, { ...context, reference: commandReference("add") });
+            xpReference = commandReference("add");
+            const transaction = await service.progression.add(selected, amount, { ...context, reference: xpReference });
             reply(`${selected.nickname}: ${transaction.balanceBefore} -> ${transaction.balanceAfter} XP.`);
         } else if (subcommand === "set") {
             const amount = Number(args[0]);
-            const transaction = await service.progression.set(selected, amount, { ...context, reference: commandReference("set") });
+            xpReference = commandReference("set");
+            const transaction = await service.progression.set(selected, amount, { ...context, reference: xpReference });
             reply(`${selected.nickname}: ${transaction.balanceBefore} -> ${transaction.balanceAfter} XP.`);
         } else if (subcommand === "level") {
-            const transaction = await service.progression.setLevel(selected, Number(args[0]), { ...context, reference: commandReference("level") });
+            xpReference = commandReference("level");
+            const transaction = await service.progression.setLevel(selected, Number(args[0]), { ...context, reference: xpReference });
             reply(`${selected.nickname}: ${transaction.balanceAfter} XP (level ${args[0]} target).`);
         } else if (subcommand === "grant") {
             const talent = await service.talents.grant(selected, args[0], Number(args[2]) || 1, context);
@@ -136,7 +140,11 @@ if (config.enableCommands) Events.on("chatCommand", (player: Player, _message: s
         } else {
             reply(`Usage: /${config.command} status|talents|buy|add|set|level|grant|revoke|points|reset`);
         }
-    })().catch((error) => { logger.warn(`Command failed: ${messageOf(error)}`); reply(messageOf(error)); });
+    })().catch((error) => {
+        const message = xpReference ? `Check reference ${xpReference} before retrying. ${messageOf(error)}` : messageOf(error);
+        logger.warn(`Command failed: ${message}`);
+        reply(message);
+    });
 });
 
 Events.on("resourceStart", async (name?: string) => {

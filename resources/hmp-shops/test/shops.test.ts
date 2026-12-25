@@ -122,7 +122,7 @@ function setup() {
     });
 
     return {
-        service, player, counts, stocks, transactions, interactions, notifications, menus, inputs, alerts, emitted,
+        service, repository, player, counts, stocks, transactions, interactions, notifications, menus, inputs, alerts, emitted,
         contextChoices, inputChoices, alertChoices, hooks, failAdd(name: string, times = 1) { failAdds.set(name, times); },
         advance(ms: number) { clock += ms; },
     };
@@ -266,4 +266,33 @@ test("drives the whole purchase menu from server-held catalog and prices", async
     assert.strictEqual(state.inputs.length, 1);
     assert.strictEqual(state.alerts.length, 1);
     assert.ok(state.notifications.some((value) => JSON.stringify(value).includes("Purchased")));
+});
+
+function failMigrateOnce(target: unknown): void {
+    const repository = target as { migrate(...args: unknown[]): Promise<unknown> };
+    const migrate = repository.migrate.bind(repository);
+    let failures = 1;
+    repository.migrate = async (...args: unknown[]) => {
+        if (failures-- > 0) throw new Error("connection lost");
+        return migrate(...args);
+    };
+}
+
+test("retries a start that failed once", async () => {
+    const state = setup();
+    failMigrateOnce(state.repository);
+    await assert.rejects(state.service.start(), /connection lost/);
+    await state.service.start();
+});
+
+test("a shop registered during a failed start can sell after recovery", async () => {
+    const state = setup();
+    failMigrateOnce(state.repository);
+    const starting = state.service.start();
+    state.service.shops.register(shop());
+    await assert.rejects(starting, /connection lost/);
+    await state.service.start();
+    const transaction = await state.service.transactions.buy(state.player, "potions", "potion", 2, { reference: "buy-after-retry" });
+    assert.strictEqual(transaction.status, "completed");
+    assert.strictEqual(await state.service.stock.get("potions", "potion"), 3);
 });

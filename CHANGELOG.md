@@ -9,6 +9,31 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 - `hmp-express` keeps a new run on schedule when the previous train's `trainEnded` event arrives late.
   The new train could otherwise get stuck at its first stop.
+- `hmp-express` no longer starts scheduled trains when the server time is changed while the clock is
+  frozen. Missed departures stay skipped when the clock resumes.
+- `hmp-quidditch` refuses match control when the staff check fails. A database error used to count as
+  "not staff", so with `anyoneWhenNoStaff` any player could run the match while staff were online.
+- `hmp-audio` keeps the selected voice volume after a failed save and retries it on the next change
+  or when the resource stops, even if the player never touches the slider again.
+- `hmp-banking`, `hmp-shops` and `hmp-business` try their start again after it failed once, for example
+  on a lost database connection. Before, every later call failed until the resource was restarted, and
+  a bank organization registered during the failed start stayed without an account.
+- `hmp-inventory` no longer skips later saves when a character logs back in while the previous session is still saving.
+### Changed
+
+- `hmp-inventory` writes only the slots a change touches. Every add, remove, move, use and transfer deleted
+  all of a container's rows and inserted them again one at a time, so one more potion in a bag of 30 items
+  took over 30 statements, and a transfer into a large stash hundreds.
+- `hmp-interact` sends a player their interaction snapshot again only when it changed for them. Before,
+  every registry change sent every player the whole list, even a counter registered again for a new price
+  or one in another area, and so did every region a player walked into.
+- `hmp-mysql` moves `mysql2` from 3.25.0 to 3.27.0. The driver no longer asks a MySQL 8 server for its
+  public key over a connection without TLS unless allowed, as a forged key gives the password away.
+  `allowPublicKeyRetrieval` (`HMP_MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL`) allows it, and defaults to on for a
+  database on the same machine and off for any other host. **A server that reaches MySQL 8 on another host
+  or container without TLS must turn on TLS or this option before it updates**; see
+  [DATABASE.md](DATABASE.md#mysql-8-on-another-host-without-tls). MariaDB needs no change.
+- `hmp-mysql` says why it could not connect at startup, not only to which host.
 
 ## [0.14.0] - 2026-12-24
 

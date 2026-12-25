@@ -120,9 +120,21 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
             .catch((error) => {
                 state = "degraded";
                 lastError = messageOf(error);
+                startPromise = null;
                 throw error;
             });
         return startPromise;
+    }
+
+    async function shopReady(record: ShopRecord): Promise<void> {
+        const ready = record.ready;
+        try {
+            await ready;
+        } catch (error) {
+            if (shops.get(record.definition.id) !== record) throw error;
+            if (record.ready === ready) record.ready = start().then(() => initializeShop(record.definition));
+            return record.ready;
+        }
     }
 
     function registerShop(raw: HmpShopDefinition<Player>): () => boolean {
@@ -267,7 +279,7 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
         let transactionState: { shop: HmpShopDefinition<Player>; offer: HmpShopOffer<Player>; provider: HmpShopCurrencyProvider<Player>; characterId: number; amount: number; total: number } | null = null;
         try {
             const { record, shop, offer } = find(shopId, offerId);
-            await record.ready;
+            await shopReady(record);
             await validateAccess(player, shop, offer, "buy");
             const started = await begin(player, shop, offer, "buy", quantity, options);
             if (started.existing) return started.existing;
@@ -331,7 +343,7 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
         let transactionState: { shop: HmpShopDefinition<Player>; offer: HmpShopOffer<Player>; provider: HmpShopCurrencyProvider<Player>; characterId: number; amount: number; total: number } | null = null;
         try {
             const { record, shop, offer } = find(shopId, offerId);
-            await record.ready;
+            await shopReady(record);
             await validateAccess(player, shop, offer, "sell");
             const started = await begin(player, shop, offer, "sell", quantity, options);
             if (started.existing) return started.existing;
@@ -402,7 +414,7 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
         openPlayers.add(owner);
         try {
             characterOf(player);
-            await record.ready;
+            await shopReady(record);
             const shop = record.definition;
             const shopGate = await gate(shop.requirements, accessContext(player, shop, null, null));
             if (!shopGate.ok) { ui.notify(player, { description: shopGate.reason, tone: "warning" }); return null; }

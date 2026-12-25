@@ -900,6 +900,45 @@ test("a character loaded again before its last write lands has its rows written 
     assert.deepStrictEqual(writes, [2, 3], "the rows now in play end up in the database");
 });
 
+test("a relog cannot mark old rows as stored when an unload commits but loses its reply", async () => {
+    const potion = (count: number) => ({ itemId: "WoundCleaning", holder: "HealthPotionStorage", count, kind: "item" as const });
+    for (const failDuringLoad of [true, false]) {
+        let stored: HmpNativeInventoryRow[] = [potion(3)];
+        let commit!: () => void;
+        let writes = 0;
+        const { bridge, inventory, player, setLoad } = changedReportHarness({
+            saveNative: async (_id, rows) => {
+                if (++writes === 1) {
+                    await new Promise<void>((resolve) => { commit = resolve; });
+                    stored = rows;
+                    throw new Error("lost commit reply");
+                }
+                stored = rows;
+                return rows;
+            },
+        });
+        setLoad(async () => stored);
+        await bridge.attach(player, { id: 9 });
+        inventory.rows = [potion(2)];
+        const failed = assert.rejects(bridge.save(player, { id: 9 }), /lost commit reply/);
+        bridge.detach(player);
+        await new Promise((resolve) => setImmediate(resolve));
+        setLoad(async () => {
+            const rows = stored;
+            if (failDuringLoad) { commit(); await failed; }
+            return rows;
+        });
+        await bridge.attach(player, { id: 9 });
+        if (!failDuringLoad) { commit(); await failed; }
+        assert.deepStrictEqual(stored, [potion(2)]);
+        assert.deepStrictEqual(inventory.rows, [potion(3)]);
+        await bridge.save(player, { id: 9 });
+        assert.deepStrictEqual(stored, inventory.rows);
+        await bridge.save(player, { id: 9 });
+        assert.strictEqual(writes, 2);
+    }
+});
+
 test("nothing is kept for a character that unloaded, though its last write lands after", async () => {
     const gates: Array<() => void> = [];
     const writes: number[] = [];

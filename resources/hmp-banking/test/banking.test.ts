@@ -251,7 +251,7 @@ function setup() {
     });
 
     return {
-        service, player, character, live, accounts, transactions, counts, groups, events, notifications, menus, inputs, alerts,
+        service, repository, player, character, live, accounts, transactions, counts, groups, events, notifications, menus, inputs, alerts,
         contextChoices, inputChoices, alertChoices,
         failAdd(name: string, times = 1) { failAdds.set(name, times); },
         advance(ms: number) { clock += ms; },
@@ -475,4 +475,23 @@ test("a menu transfer checks the sender's access again before it moves money", a
     assert.strictEqual(await state.service.ui.open(state.player, org.id), null);
     assert.strictEqual((await state.service.accounts.organization("guild"))!.balance, 100, "organization funds moved without transfer access");
     assert.strictEqual((await state.service.accounts.personal(state.player)).balance, 0);
+});
+
+function failMigrateOnce(target: unknown): void {
+    const repository = target as { migrate(...args: unknown[]): Promise<unknown> };
+    const migrate = repository.migrate.bind(repository);
+    let failures = 1;
+    repository.migrate = async (...args: unknown[]) => {
+        if (failures-- > 0) throw new Error("connection lost");
+        return migrate(...args);
+    };
+}
+
+test("retries a start and an organization account that failed once", async () => {
+    const state = setup();
+    failMigrateOnce(state.repository);
+    state.service.organizations.register({ id: "ministry", resource: "hmp-jobs", label: "Ministry of Magic", rules: [] });
+    await assert.rejects(state.service.start(), /connection lost/);
+    await state.service.start();
+    assert.strictEqual((await state.service.accounts.organization("ministry"))?.organizationId, "ministry");
 });
