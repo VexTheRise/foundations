@@ -111,7 +111,7 @@ export interface HmpHouseCommonRoomsApi<P = HmpHousePlayer> {
     clear(target: P | number): Promise<number>;
     /**
      * Applies the grants, or every common room for `commonRoomGroups`, and the bars; returns the access, null on a host
-     * without `player.commonRooms`.
+     * without `player.commonRooms` or when the player left the character meanwhile.
      */
     sync(player: P): Promise<HmpHouseId[] | null>;
     /** Common rooms whose entrance stays shut for the character, their own house's included, e.g. until they give the password. */

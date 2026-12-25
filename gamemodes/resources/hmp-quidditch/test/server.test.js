@@ -216,6 +216,61 @@ const chat = (player, ...args) => handlers.get("chatCommand")(player, `/quidditc
     assert.deepStrictEqual(emitted(guest, "quidditch:lobbyCard").at(-1), { closed: true });
     assert.strictEqual(contextCalls, contextsBefore + 1, "calling off opened a dialog");
 
+    // While a match is called, every way of starting starts that match with the sides people picked.
+    const status = exportsMap.get("status");
+    const callMatch = async (pick) => {
+        exportsMap.get("call")(admin, "match", "gryffindor", "slytherin", true);
+        await flush();
+        if (!pick) return;
+        uiAnswers.push("join:slytherin:keeper");
+        handlers.get("client:quidditch:lobbyOpen")(guest);
+        await flush();
+    };
+    const calledMatchStarted = (how) => {
+        assert.deepStrictEqual([status().state, status().mode, status().players], ["running", "match", 1], `${how} did not start the called match`);
+        assert.deepStrictEqual(emitted(guest, "quidditch:lobbyCard").at(-1), { closed: true }, `${how} left the call open`);
+    };
+    const manage = () => chat(admin, "manager");
+
+    await callMatch(true);
+    start(admin, "practice", true);
+    await flush();
+    calledMatchStarted("the start export");
+    stop("test");
+    await flush();
+
+    await callMatch(true);
+    inputCall = null;
+    uiAnswers.push("start");
+    await manage();
+    await flush();
+    assert.strictEqual(inputCall, null, "the manager asked for a mode the called match already has");
+    calledMatchStarted("the manager");
+    stop("test");
+    await flush();
+
+    // A match called while the manager is still choosing a mode.
+    uiAnswers.push("start");
+    const choosing = manage();
+    await flush();
+    await callMatch(true);
+    inputCall.resolve({ mode: "practice" });
+    await choosing;
+    await flush();
+    calledMatchStarted("a mode chosen before the call");
+    stop("test");
+    await flush();
+
+    // Nobody picked: nothing starts, and whoever tried is told why.
+    await callMatch(false);
+    admin.chats = [];
+    start(admin, "practice", true);
+    await flush();
+    assert.strictEqual(status().state, "forming", "an empty lineup started a session");
+    assert.deepStrictEqual(admin.chats, ["Nobody has picked a side yet."]);
+    await chat(admin, "cancel");
+    await flush();
+
     const finite = (args) => args.every((n) => Number.isFinite(n));
     start(admin, "practice", true);
     await flush();

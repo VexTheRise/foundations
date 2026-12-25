@@ -357,6 +357,27 @@ test("uses streamed teleport completion before releasing the player", async () =
     assert.ok(emitted.some((event) => event.name === "hmp:spawn:complete"));
 });
 
+test("a failed location save still releases the client after a confirmed landing", async () => {
+    const { flow, core, player, clientEvents, emitted, timers, warnings, metadata } = setup();
+    const save = core.metadata.setCharacter;
+    core.metadata.setCharacter = async () => { throw new Error("location write failed"); };
+
+    const id = await flow.spawn(player, "hogwarts");
+    const landing = teleportCompletion(id, 0, { ...player.position, yaw: 45 });
+    assert.strictEqual(await flow.complete(player, id, 0, landing), true);
+    assert.deepStrictEqual(clientEvents.map((event) => event.name), ["hmp-spawn:transition", "hmp-spawn:complete"]);
+    assert.deepStrictEqual(emitted.map((event) => event.name), ["hmp:spawn:started", "hmp:spawn:complete"]);
+    assert.strictEqual(timers[0].cleared, true);
+    assert.strictEqual(flow.status().pending, 0);
+    assert.match(warnings.join("\n"), /location write failed/);
+    assert.strictEqual(metadata.size, 0);
+
+    core.metadata.setCharacter = save;
+    assert.strictEqual(await flow.saveAll([player]), 1);
+    assert.strictEqual(metadata.size, 1);
+    assert.strictEqual(clientEvents.length, 2);
+});
+
 test("saves live position only after this character successfully spawned", async () => {
     const { flow, player, character, metadata } = setup();
     assert.strictEqual(await flow.save(player, character), false);

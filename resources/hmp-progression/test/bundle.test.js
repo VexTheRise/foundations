@@ -102,6 +102,14 @@ async function commandFailures() {
         assert.ok(message.includes(reference));
         assert.match(message, /lost reply/);
     }
+    // Refused before anything is written, so there is no reference to check.
+    for (const [command, value] of [["add", "abc"], ["add", "0"], ["set", "-1"], ["level", "0"], ["level", "abc"]]) {
+        handlers.get("chatCommand")(admin, "", "progression", [command, value]);
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.strictEqual(references.length, 0);
+        assert.strictEqual(replies.length, 1);
+        assert.doesNotMatch(replies.pop(), /reference/, `/progression ${command} ${value}`);
+    }
     core.groups.has = async () => false;
     core.groups.staff = async () => false;
     handlers.get("chatCommand")(admin, "", "progression", ["add", "2"]);

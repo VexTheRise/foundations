@@ -89,7 +89,7 @@ never silently transferred.
 
 ## Join tickets
 
-A `hogwartsmp://host:port?ticket=…` link, such as a Join button on your website, starts the game and
+A `arcanemp://host:port?ticket=…` link, such as a Join button on your website, starts the game and
 joins with that `ticket`. Every other identifier is whatever the client reports, but a client cannot make
 up a ticket your site issued and checks. `hmp-core` asks the resources that register a ticket redeemer
 about it before the player takes a slot:
@@ -121,7 +121,7 @@ and is null when no ticket was accepted.
 With `tickets.required: true`, a join no redeemer accepted is turned away with `tickets.rejectMessage`
 before it takes a slot. It is off by default, so tickets are only read.
 
-Join tickets need HogwartsMP `1.11` or newer, whose clients pass their link's ticket on. On an older host
+Join tickets need ArcaneMP `1.11` or newer, whose clients pass their link's ticket on. On an older host
 every ticket is empty, so redeemers are never asked, and `tickets.required` is ignored with a warning
 rather than turning everyone away.
 

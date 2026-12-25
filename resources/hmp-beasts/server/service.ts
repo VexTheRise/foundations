@@ -3,7 +3,8 @@ import type { HmpBeastContext, HmpBeastGender, HmpBeastInit, HmpBeastPlayer, Hmp
 import type { BeastsDependencies, BeastsService, NativeBeastHandle, NativeCapturedBeast } from "./internal";
 
 /** What one player's game holds for their current character. */
-interface PlayerBag {
+interface PlayerBag<P> {
+    player: P;
     characterId: number;
     /** The game's bag entry id for each stored beast's uid; entry ids are only good for this connection. */
     entries: Map<number, string>;
@@ -22,7 +23,7 @@ function createBeastService<P extends HmpBeastPlayer>(deps: BeastsDependencies<P
     let state: HmpBeastsStatus["state"] = "starting";
     let lastError = "";
     let readyPromise: Promise<void> | null = null;
-    const bags = new Map<number, PlayerBag>();
+    const bags = new Map<number, PlayerBag<P>>();
     // Bumped on every attach and detach, so a bag still loading for a character the player has left gives up.
     const generations = new Map<number, number>();
     // Only while a character is loaded; everything else reads the database.
@@ -44,7 +45,11 @@ function createBeastService<P extends HmpBeastPlayer>(deps: BeastsDependencies<P
         return next;
     };
     const characterOf = (player: P): number | null => core.characters.active(player)?.id ?? null;
-    const onlinePlayerOf = (characterId: number): P | null => deps.players().find((player) => bags.get(player.id)?.characterId === characterId) ?? null;
+    /** Who has this character's bag in their game right now. Read it after an await: the bag may have loaded or left meanwhile. */
+    const playing = (characterId: number): P | null => {
+        for (const bag of bags.values()) if (bag.characterId === characterId) return bag.player;
+        return null;
+    };
 
     async function settled(): Promise<void> {
         if (state === "starting" && readyPromise) await readyPromise.catch(() => undefined);
@@ -83,7 +88,18 @@ function createBeastService<P extends HmpBeastPlayer>(deps: BeastsDependencies<P
         return next;
     }
 
-    function giveToGame(player: P, bag: PlayerBag, beast: HmpStoredBeast): boolean {
+    /** Saves a bag change; one the database refuses is undone and rejects, so a caller may try it again. */
+    async function commit(characterId: number, beasts: HmpStoredBeast[], undo: () => void): Promise<void> {
+        try { await persist(characterId, beasts); }
+        catch (error) {
+            undo();
+            // A later change saved in the meantime, or a commit whose answer was lost, wrote the undone change too.
+            void persist(characterId, beasts).catch(() => undefined);
+            throw error;
+        }
+    }
+
+    function giveToGame(player: P, bag: PlayerBag<P>, beast: HmpStoredBeast): boolean {
         if (!native) return false;
         try {
             const entry = native.giveCaptured(player, {
@@ -118,7 +134,7 @@ function createBeastService<P extends HmpBeastPlayer>(deps: BeastsDependencies<P
             return;
         }
         if (generations.get(player.id) !== generation || stopped()) return;
-        const bag: PlayerBag = { characterId, entries: new Map() };
+        const bag: PlayerBag<P> = { player, characterId, entries: new Map() };
         bags.set(player.id, bag);
         const caught = early.get(player.id);
         early.delete(player.id);
@@ -182,7 +198,7 @@ function createBeastService<P extends HmpBeastPlayer>(deps: BeastsDependencies<P
     }
 
     /** Drops a beast's game entry, if this connection's bag holds one. */
-    function unmap(player: P | null, bag: PlayerBag | undefined, beastUid: string): boolean {
+    function unmap(player: P | null, bag: PlayerBag<P> | undefined, beastUid: string): boolean {
         if (!player || !bag) return false;
         for (const [entryId, entryUid] of bag.entries) {
             if (entryUid !== beastUid) continue;
@@ -193,15 +209,21 @@ function createBeastService<P extends HmpBeastPlayer>(deps: BeastsDependencies<P
         return false;
     }
 
-    function resolve(target: P | number): { characterId: number; player: P | null } {
+    /** Puts a beast back where it was in the bag, and into the game of whoever plays the character now. */
+    function putBack(characterId: number, beasts: HmpStoredBeast[], beast: HmpStoredBeast, index: number): void {
+        beasts.splice(index, 0, beast);
+        const player = playing(characterId);
+        if (player) giveToGame(player, bags.get(player.id)!, beast);
+    }
+
+    function resolve(target: P | number): number {
         if (typeof target === "number") {
             if (!Number.isSafeInteger(target) || target <= 0) throw new TypeError("A character id must be a positive integer");
-            return { characterId: target, player: onlinePlayerOf(target) };
+            return target;
         }
-        const loaded = bags.get(target.id);
-        const characterId = loaded?.characterId ?? characterOf(target);
+        const characterId = bags.get(target.id)?.characterId ?? characterOf(target);
         if (characterId === null) throw new Error(`${target.nickname} has no character loaded`);
-        return { characterId, player: loaded?.characterId === characterId ? target : null };
+        return characterId;
     }
 
     function ensureUsable(): void {
@@ -232,13 +254,14 @@ function createBeastService<P extends HmpBeastPlayer>(deps: BeastsDependencies<P
         bag: Object.freeze({
             async list(target: P | number) {
                 ensureUsable();
-                return (await stored(resolve(target).characterId)).map(copy);
+                return (await stored(resolve(target))).map(copy);
             },
             async give(target: P | number, init: HmpBeastInit, context?: HmpBeastContext<P>) {
                 ensureUsable();
                 const value = validate(init);
-                const { characterId, player } = resolve(target);
+                const characterId = resolve(target);
                 const beasts = await stored(characterId);
+                const player = playing(characterId);
                 const beast: HmpStoredBeast = {
                     uid: uid(),
                     species: value.species,
@@ -249,19 +272,26 @@ function createBeastService<P extends HmpBeastPlayer>(deps: BeastsDependencies<P
                 };
                 if (player) giveToGame(player, bags.get(player.id)!, beast);
                 beasts.push(beast);
-                await persist(characterId, beasts);
+                await commit(characterId, beasts, () => {
+                    const index = beasts.indexOf(beast);
+                    if (index < 0) return;
+                    beasts.splice(index, 1);
+                    const holder = playing(characterId);
+                    unmap(holder, holder ? bags.get(holder.id) : undefined, beast.uid);
+                });
                 deps.logger?.info(`Gave a ${beast.species} to character ${characterId}${describe(context)}`);
                 return copy(beast);
             },
             async take(target: P | number, beastUid: string, context?: HmpBeastContext<P>) {
                 ensureUsable();
-                const { characterId, player } = resolve(target);
+                const characterId = resolve(target);
                 const beasts = await stored(characterId);
+                const player = playing(characterId);
                 const index = beasts.findIndex((beast) => beast.uid === beastUid);
                 if (index < 0) return false;
                 const [beast] = beasts.splice(index, 1);
                 unmap(player, player ? bags.get(player.id) : undefined, beastUid);
-                await persist(characterId, beasts);
+                await commit(characterId, beasts, () => putBack(characterId, beasts, beast, index));
                 deps.logger?.info(`Took a ${beast.species} from character ${characterId}${describe(context)}`);
                 return true;
             },
@@ -277,7 +307,7 @@ function createBeastService<P extends HmpBeastPlayer>(deps: BeastsDependencies<P
                 if (index < 0) return null;
                 const [beast] = beasts.splice(index, 1);
                 unmap(player, bag, beastUid);
-                await persist(bag.characterId, beasts);
+                await commit(bag.characterId, beasts, () => putBack(bag.characterId, beasts, beast, index));
                 // In front of the player and facing them, so it does not spawn inside them.
                 const radians = where.yaw * Math.PI / 180;
                 const at = { x: where.x + Math.cos(radians) * RELEASE_DISTANCE, y: where.y + Math.sin(radians) * RELEASE_DISTANCE, z: where.z };
@@ -291,16 +321,21 @@ function createBeastService<P extends HmpBeastPlayer>(deps: BeastsDependencies<P
                 if (typeof name !== "string") throw new TypeError("A beast name must be a string");
                 const next = name.trim();
                 if (Buffer.byteLength(next, "utf8") > 64) throw new RangeError("beast.name is over 64 bytes");
-                const { characterId, player } = resolve(target);
+                const characterId = resolve(target);
                 const beasts = await stored(characterId);
                 const beast = beasts.find((entry) => entry.uid === beastUid);
                 if (!beast) return null;
                 if (beast.name === next) return copy(beast);
-                beast.name = next;
-                // The game's bag has no rename, so its entry is swapped for one carrying the new name.
-                const bag = player ? bags.get(player.id) : undefined;
-                if (player && bag && unmap(player, bag, beastUid)) giveToGame(player, bag, beast);
-                await persist(characterId, beasts);
+                const previous = beast.name;
+                const call = (value: string) => {
+                    beast.name = value;
+                    // The game's bag has no rename, so its entry is swapped for one carrying the new name.
+                    const player = playing(characterId);
+                    const bag = player ? bags.get(player.id) : undefined;
+                    if (player && bag && unmap(player, bag, beastUid)) giveToGame(player, bag, beast);
+                };
+                call(next);
+                await commit(characterId, beasts, () => { if (beast.name === next) call(previous); });
                 deps.logger?.info(`Renamed a ${beast.species} of character ${characterId}${describe(context)}`);
                 return copy(beast);
             },
