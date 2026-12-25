@@ -1312,6 +1312,19 @@ async function recordLeaderboard(seat, kind) {
  */
 let LOBBY = null;
 
+// A stopped match can still be waiting for its exclusive activity. Release it before a
+// replacement match or lobby tries to seat the same players.
+let activityCreation = Promise.resolve();
+function createActivity(owner, leader, options) {
+    activityCreation = activityCreation.then(async () => {
+        if (owner !== S && owner !== LOBBY) return;
+        const activity = await Activities.sessions.create(leader, ACTIVITY_ID, options);
+        if (owner === S || owner === LOBBY) owner.activitySessionId = activity.id;
+        else await Activities.sessions.cancel(activity.id, { resource: RESOURCE, reason: "session already closed" });
+    }).catch((error) => logger.warn(`Could not mirror Quidditch activity: ${error}`));
+    return activityCreation;
+}
+
 const LOBBY_ID = () => (CONFIG.lobby && CONFIG.lobby.panelId) || "quidditch:lobby";
 const lineup = () => (CONFIG.lobby && CONFIG.lobby.lineup) || { chaser: 3, beater: 2, keeper: 1, seeker: 1 };
 const lobbyTeams = () => (LOBBY && LOBBY.teams) || (CONFIG.lobby && CONFIG.lobby.teams)
@@ -1362,16 +1375,12 @@ function openLobby(mode, referee, teamA, teamB, ffa) {
         activitySessionId: null,
     };
 
-    lobby.activityPromise = Activities.sessions.create(referee, ACTIVITY_ID, {
+    lobby.activityPromise = createActivity(lobby, referee, {
         title: ffa ? `${spec.label} — open` : `${cap1(a)} vs ${cap1(b)}`,
         visibility: ffa ? "public" : "unlisted",
         metadata: { mode, teams: [a, b], ffa: !!ffa },
         lobbyTtlSeconds: (CONFIG.lobby && CONFIG.lobby.joinSeconds) || 120,
-    }).then((session) => {
-        if (LOBBY === lobby) lobby.activitySessionId = session.id;
-        else void Activities.sessions.cancel(session.id, { resource: RESOURCE, reason: "lobby already closed" });
-        return session;
-    }).catch((error) => logger.warn(`Could not mirror lobby into hmp-activities: ${error}`));
+    });
 
     // Told only to the two houses playing. announce() would reach the whole session, which is not
     // what a fixture between two houses means. A small unfocused card, not the picker: most of the
@@ -1883,21 +1892,21 @@ function startSession(mode, starter, solo, roster, fixture, activitySessionId) {
 
     // hmp-activities owns discovery/exclusivity and lifecycle. The gameplay simulation remains
     // authoritative here, while the shared activity record mirrors its participants and state.
+    const match = S;
     void (async () => {
-        let id = S && S.activitySessionId;
-        if (!id && starter) {
-            const activity = await Activities.sessions.create(starter, ACTIVITY_ID, {
+        if (!match.activitySessionId && starter) {
+            await createActivity(match, starter, {
                 title: `${spec.label} session`, visibility: "unlisted", metadata: { mode },
             });
-            id = activity.id;
-            if (S) S.activitySessionId = id;
         }
-        if (!id) return;
+        const id = match.activitySessionId;
+        if (S !== match || !id) return;
         const current = Activities.sessions.get(id);
         const joined = new Set((current && current.participants || []).map((p) => p.playerId));
         for (const entry of seating) {
             if (!joined.has(entry.player.id)) {
                 try { await Activities.sessions.join(entry.player, id); } catch (error) { logger.warn(`Activity join failed for ${entry.player.id}: ${error}`); }
+                if (S !== match) return;
             }
         }
         await Activities.sessions.start(id, { resource: RESOURCE, actor: starter || undefined, reason: "match started" });

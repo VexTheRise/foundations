@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-quidditch` releases players if a match stops while its activity is being created. The late
+  activity could start on an empty pitch and keep everyone from joining another activity.
+
 ## [0.15.0] - 2026-12-25
 
 ### Changed
