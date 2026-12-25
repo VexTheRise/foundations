@@ -110,4 +110,9 @@ within their minor line. See the [full version policy](COMPATIBILITY.md#version-
 
 ## License
 
-HMP Foundations uses the same [MafiaHub OSS license](LICENSE) as the main HogwartsMP mod repository.
+HMP Foundations is available under the [MIT license](LICENSE). You can use, change, translate, share and sell
+it, on public or private servers, as long as the copyright notice and the license text stay with it.
+
+The Arcane MP client and server and the [MafiaHub Framework](https://github.com/MafiaHub/Framework) are separate
+projects with their own licenses. The Cinzel and Spectral fonts stay under the
+[SIL Open Font License](https://openfontlicense.org).

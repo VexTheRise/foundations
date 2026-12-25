@@ -4,7 +4,7 @@
   "private": true,
   "author": "HogwartsMP",
   "description": "Server-curated, synchronized emotes with previews, favorites, and replaceable UI.",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "main": "dist/server.js",
   "scripts": {
     "build": "node scripts/build.mjs",

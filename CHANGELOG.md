@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Changed
+
+- The pack, every resource and every gamemode are now under the [MIT license](LICENSE). Using, changing,
+  translating or sharing them no longer needs written permission.
+
 ## [0.15.0] - 2026-12-25
 
 ### Changed

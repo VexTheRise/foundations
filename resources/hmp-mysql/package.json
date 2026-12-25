@@ -4,7 +4,7 @@
   "private": true,
   "author": "HogwartsMP",
   "description": "Shared promise-based MySQL and MariaDB access for HogwartsMP server resources.",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "main": "dist/main.js",
   "scripts": {
     "build": "esbuild server/main.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/main.js --legal-comments=inline && esbuild client/main.ts --bundle --platform=browser --target=es2022 --format=iife --outfile=dist/client.js --legal-comments=inline",

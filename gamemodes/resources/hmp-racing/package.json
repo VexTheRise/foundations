@@ -4,7 +4,7 @@
   "private": true,
   "author": "HogwartsMP",
   "description": "Broom races through server-checked checkpoint courses, authored in game, with track records, built on HMP Foundations.",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "main": "dist/server.js",
   "scripts": {
     "build": "node scripts/build.mjs",

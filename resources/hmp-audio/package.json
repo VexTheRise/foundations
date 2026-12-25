@@ -4,7 +4,7 @@
   "private": true,
   "author": "HogwartsMP",
   "description": "Owner-scoped server and client Wwise playback, aliases, and soundbank leases for HogwartsMP.",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "main": "dist/server.js",
   "scripts": {
     "build": "node scripts/build.mjs",

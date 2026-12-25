@@ -4,7 +4,7 @@
   "private": true,
   "author": "HogwartsMP",
   "description": "Character-scoped spell entitlements, loadouts, policy rules, and advisory cast events for HogwartsMP.",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "main": "dist/server.js",
   "scripts": {
     "build": "node scripts/build.mjs",

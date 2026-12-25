@@ -4,7 +4,7 @@
   "private": true,
   "author": "HogwartsMP",
   "description": "Persistent account, identity, character, group and metadata foundations for HogwartsMP servers.",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "main": "dist/main.js",
   "scripts": {
     "build": "esbuild server/main.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/main.js --legal-comments=inline && esbuild client/main.ts --bundle --platform=browser --target=es2022 --format=iife --outfile=dist/client.js --legal-comments=inline",

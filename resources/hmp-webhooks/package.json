@@ -4,7 +4,7 @@
   "private": true,
   "author": "HogwartsMP",
   "description": "Server-only queued outbound webhooks and optional event relays for HogwartsMP Foundations.",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "main": "dist/server.js",
   "scripts": {
     "build": "esbuild server/main.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/server.js --legal-comments=inline",

@@ -4,7 +4,7 @@
   "private": true,
   "author": "HogwartsMP",
   "description": "House battles: houses fight elimination rounds in an arena for House Cup points, built on HMP Foundations.",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "main": "dist/server.js",
   "scripts": {
     "build": "node scripts/build.mjs",

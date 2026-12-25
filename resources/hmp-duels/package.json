@@ -4,7 +4,7 @@
   "private": true,
   "author": "HogwartsMP",
   "description": "Consensual, non-lethal wizard duels with persistent Elo ranking, built on Foundations activities and composable PvP policy.",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "main": "dist/server.js",
   "scripts": {
     "build": "esbuild server/main.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/server.js --legal-comments=inline && esbuild client/main.ts --bundle --platform=browser --target=es2022 --format=iife --outfile=dist/client.js --legal-comments=inline",

@@ -49,6 +49,6 @@ FROM scratch AS pack
 
 LABEL org.opencontainers.image.title="HMP Foundations" \
       org.opencontainers.image.description="Versioned HogwartsMP server resource pack" \
-      org.opencontainers.image.licenses="LicenseRef-MafiaHub-OSS"
+      org.opencontainers.image.licenses="MIT"
 
 COPY --from=build /workspace/build/hmp-foundations/ /

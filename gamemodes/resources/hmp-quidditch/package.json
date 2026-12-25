@@ -4,7 +4,7 @@
   "private": true,
   "author": "HogwartsMP",
   "description": "Server-authoritative Quidditch built on the HMP Foundations stack.",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "main": "dist/server.js",
   "scripts": {
     "build": "node scripts/build.mjs",

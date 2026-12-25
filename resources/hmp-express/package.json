@@ -4,7 +4,7 @@
   "private": true,
   "author": "HogwartsMP",
   "description": "The Hogwarts Express run from the server on a timetable, with configured stops, dwell times and speeds.",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "main": "dist/server.js",
   "scripts": {
     "build": "esbuild server/main.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/server.js --legal-comments=inline",
