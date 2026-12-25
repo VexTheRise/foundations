@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- The `hmp-expeditions` editor and configuration examples now use enemy IDs from the built-in
+  `hmp-npcs` catalog.
+
 ## [0.15.0] - 2026-12-25
 
 ### Changed
