@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-racing` keeps the winner's time and publishes the results when the last racers disconnect
+  during the grace period.
+
 ## [0.15.0] - 2026-12-25
 
 ### Changed

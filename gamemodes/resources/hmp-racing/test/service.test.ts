@@ -192,6 +192,31 @@ test("a rival who leaves or falls during the grace period cannot take the winner
     }
 });
 
+test("keeps the winner's time when both racers disconnect during the grace period", async () => {
+    for (const winnerFirst of [true, false]) {
+        const { time, players: [poppy, natsai], activities, service, finished, tracks, bests, fly } = setup();
+        await service.host(poppy, "meadow");
+        await service.join(natsai);
+        await service.start(poppy);
+        time.advance(3000);
+        for (let x = 0; x <= 21_000; x += 1_500) fly(poppy, x);
+        assert.ok(natsai.said.some((line) => /10 seconds left to finish/.test(line)));
+        for (const player of winnerFirst ? [poppy, natsai] : [natsai, poppy]) await activities.disconnect(player);
+        await tick();
+        time.advance(15_000);
+        await tick();
+        assert.strictEqual(finished.length, 1, "the result survives the last disconnect and is sent once");
+        assert.strictEqual(finished[0].ranked, true);
+        assert.deepStrictEqual(finished[0].results.map((entry) => entry.status), ["finished", "left"]);
+        const winner = finished[0].results[0];
+        assert.strictEqual(tracks.record("meadow")?.timeMs, winner.timeMs);
+        assert.strictEqual(bests.get(10)?.meadow, winner.timeMs);
+        assert.strictEqual(activities.sessions.list().length, 0);
+        assert.strictEqual(time.pending(), 0);
+        await service.stop(); await activities.stop();
+    }
+});
+
 test("ends the race after the grace time, and disqualifies a teleport", async () => {
     const { time, players: [poppy, natsai, sebastian], activities, service, finished, fly } = setup();
     await service.host(poppy, "meadow");

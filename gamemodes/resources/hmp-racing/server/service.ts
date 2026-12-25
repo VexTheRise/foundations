@@ -196,7 +196,15 @@ export function createRacingService(dependencies: RacingDependencies) {
         lobbyTtlSeconds: config.lobbyTtlSeconds,
         onJoined: ({ session, player }) => { if (player) byPlayer.set(player.id, session.id); },
         onLeft: ({ session, player }) => { if (player) left(session.id, player.id); },
-        onCancelled: ({ session }) => { const record = races.get(session.id); if (record) release(record); },
+        onCancelled: ({ session, player }) => {
+            const record = races.get(session.id);
+            if (!record) return;
+            // The last disconnect cancels the activity instead of calling onLeft.
+            if (player && !session.participants.length && record.phase === "racing") {
+                record.race?.leave(player.id);
+                void finish(record, false);
+            } else release(record);
+        },
         onCompleted: ({ session }) => { const record = races.get(session.id); if (record) release(record); },
     });
 
@@ -390,6 +398,11 @@ export function createRacingService(dependencies: RacingDependencies) {
             results, cut: cut && results.some((result) => result.status === "dnf"), finishedAt: at,
         };
         try { dependencies.finished(event); } catch (error) { dependencies.warn?.(`A hmp-racing:finished handler failed: ${error instanceof Error ? error.message : String(error)}`); }
+        // The activity may already have closed when the last racer disconnected.
+        if (!activities.sessions.get(record.sessionId)) {
+            if (races.has(record.sessionId)) release(record);
+            return;
+        }
         const winner = results.find((result) => result.place === 1);
         try {
             await activities.sessions.complete(record.sessionId, { track: record.track.id, winnerId: winner?.playerId ?? 0, winnerTimeMs: winner?.timeMs ?? 0 }, { resource: RESOURCE, reason: cut ? "time limit" : "race finished" });
