@@ -5,6 +5,12 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-spawn` now releases the fade and controls after a successful teleport even if saving the
+  character's last location fails. The server logs the failed save and can save the position again
+  on the next autosave.
+
 ## [0.15.0] - 2026-12-25
 
 ### Changed
