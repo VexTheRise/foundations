@@ -7,6 +7,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-express` keeps a new run on schedule when the previous train's `trainEnded` event arrives late.
+  The new train could otherwise get stuck at its first stop.
 - `hmp-express` no longer starts scheduled trains when the server time is changed while the clock is
   frozen. Missed departures stay skipped when the clock resumes.
 - `hmp-quidditch` refuses match control when the staff check fails. A database error used to count as
