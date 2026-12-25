@@ -290,9 +290,44 @@ async function clientFailures(): Promise<void> {
     assert.equal(older.emitted.length, 1);
 }
 
+async function reloadDuringSave(): Promise<void> {
+    const { sync, rows, active, hold, warnings } = server();
+    const player = makePlayer(7);
+    const load = async (id: number) => {
+        sync.characterUnloaded(player);
+        active.set(player, id);
+        await sync.characterLoaded(player);
+        const message = player.sent.at(-1)!.message;
+        sync.result(player, { characterId: id, token: message.token, ok: true });
+        return message;
+    };
+    const first = await load(42);
+    let release!: () => void;
+    hold(new Promise((resolve) => { release = resolve; }));
+    sync.save(player, { characterId: 42, token: first.token, snapshot: snapshot(3) });
+    assert.equal((await load(43)).snapshot, null, "another character still starts clean");
+    const restored = await load(42);
+    assert.deepEqual(restored.snapshot, snapshot(3), "do not reset a guide while its first save is in flight");
+    sync.save(player, { characterId: 42, token: restored.token, snapshot: snapshot(4) });
+    sync.disconnect(player);
+    assert.deepEqual((await load(42)).snapshot, snapshot(4), "the newer queued save wins on reconnect");
+    release();
+    await sync.idle();
+    assert.equal(rows.get(42), JSON.stringify(snapshot(4)));
+
+    const loaded = await load(42);
+    hold(Promise.reject(new Error("write failed")));
+    sync.save(player, { characterId: 42, token: loaded.token, snapshot: snapshot(5) });
+    await sync.idle();
+    hold(null);
+    assert.ok(warnings.some((message) => message.includes("write failed")));
+    assert.deepEqual((await load(42)).snapshot, snapshot(4), "a failed write does not mask the stored row");
+}
+
 async function run(): Promise<void> {
     await validation();
     await serverFlow();
+    await reloadDuringSave();
     await olderClient();
     await disabled();
     await clientFlow();

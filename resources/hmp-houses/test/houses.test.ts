@@ -323,6 +323,47 @@ async function run(): Promise<void> {
     characterMetadata.delete(BARRED_ROOMS_KEY);
 
     // A fixed house hangs at start and "game" comes back at stop; "game" itself never touches the host.
+    // The player switches character while a read or change for the first one waits: nothing of it reaches the second.
+    for (const [change, call] of Object.entries({
+        sync: (houses, switcher) => houses.membership.sync(switcher),
+        set: (houses, switcher) => houses.membership.set(switcher, "gryffindor", { resource: "test" }),
+        clear: (houses, switcher) => houses.membership.clear(switcher, { resource: "test" }),
+        "common rooms": (houses, switcher) => houses.commonRooms.sync(switcher),
+        "barred rooms": (houses, switcher) => houses.commonRooms.bar(switcher, "ravenclaw"),
+    } as Record<string, (houses: ReturnType<typeof createHousesService>, switcher: Player) => Promise<unknown>>)) {
+        const switcher = { id: 9, nickname: "Switcher", house: "Slytherin", commonRooms: ["Slytherin"], commonRoomsBarred: ["Slytherin"] } as unknown as Player;
+        let playing = { id: 1 };
+        let answer = () => {};
+        const slow = new Promise<void>((resolve) => { answer = resolve; });
+        // A bar reads the list, writes it and then reads it back for the player; the switch comes at that last read.
+        let quickReads = change === "barred rooms" ? 1 : 0;
+        const changes: Array<{ player: Player | null }> = [];
+        const switching = createHousesService({
+            repository: {
+                ...repository,
+                membership: async () => { await slow; return { house: "gryffindor" } as never; },
+                setMembership: async () => { await slow; return { membership: { house: "gryffindor" } as never, previousHouse: null }; },
+                clearMembership: async () => { await slow; return "gryffindor"; },
+            },
+            core: {
+                ...core,
+                characters: { active: () => playing },
+                sessions: { all: () => [{ player: switcher, character: playing }] },
+                metadata: { ...core.metadata, getCharacter: async () => { if (quickReads-- <= 0) await slow; return ["gryffindor"]; } },
+            } as never,
+            events: { emit: (_name, payload) => { changes.push(payload as never); } }, logger, config: baseConfig, migrations: [],
+        });
+        await switching.start();
+        const pending = call(switching, switcher);
+        await new Promise((resolve) => setImmediate(resolve));
+        playing = { id: 2 };
+        answer();
+        await pending;
+        assert.deepStrictEqual([switcher.house, switcher.commonRooms, switcher.commonRoomsBarred], ["Slytherin", ["Slytherin"], ["Slytherin"]], `${change} reached the next character`);
+        assert.ok(changes.every((entry) => entry.player === null), `${change} named the player for a character they left`);
+        await switching.stop();
+    }
+
     const hung: string[] = [];
     const world = { setGreatHallBanners: (banners: string) => { hung.push(banners); return true; } };
     const fixed = createHousesService({ repository, core: core as never, events: { emit: () => undefined }, logger, config: { ...baseConfig, greatHallBanners: "slytherin" }, migrations: [], world });

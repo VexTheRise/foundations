@@ -202,7 +202,7 @@ removed when its resource stops, and all of them when `hmp-spells` stops. The ho
 spell on connected clients until they reconnect, so its lock stays in the policy and is still
 re-locked for anyone not allowed it.
 
-Defined spells need HogwartsMP `1.10` or newer for `Spells.define`. On an older host `hmp-spells` starts
+Defined spells need ArcaneMP `1.10` or newer for `Spells.define`. On an older host `hmp-spells` starts
 with a warning and skips its configured definitions, `definitions.supported()` is false and
 `register` throws; a rule naming a configured spell by id is harmless there.
 
@@ -245,18 +245,21 @@ The host tells only the client that a lesson was completed, so a modified client
 itself. It still learns only what the server offered: the server decides what can be learned, and
 the lesson paces when.
 
-Lessons need HogwartsMP `1.10` or newer for `SpellLearning.define`. On an older host an offered lesson
+Lessons need ArcaneMP `1.10` or newer for `SpellLearning.define`. On an older host an offered lesson
 fails at once as `unsupported`, the player is told so, and nothing is granted.
 
 ## Catalog and policy APIs
 
 - `catalog.resolve/get/list` normalize names, raw lock IDs and defined spells' ids.
 - `policy.resolve/sync/syncAll` inspect or push complete policies. `sync` returns `null` and `syncAll`
-  skips a player with no `hmp-core` session yet; `hmp:session:ready` syncs them moments later.
+  skips a player with no `hmp-core` session yet; `hmp:session:ready` syncs them moments later. `sync` also
+  returns `null` when a newer one replaced it, or the player left the character, before it was sent.
 - `rules.register/unregister/clear/list/refresh` manage runtime rules.
 - `providers.register/unregister/clear/get/list/resolve` manage cast adapters and spell definitions.
 - `definitions.supported/register/unregister/clear/get/list` manage server-defined spells.
-- `grants.list/grant/revoke/clear` manage persistent character grants.
+- `grants.list/grant/revoke/clear` manage persistent character grants. These, `loadouts.set/unmanage` and
+  `loadouts.setSlot` reject with code `HMP_SPELLS_CHARACTER_CHANGED` when the player switches character
+  before the change is saved; nothing is written then.
 - `lessons.list/offer/cancel` run the configured lessons that grant a spell.
 - `loadouts.get/set/unmanage` manage the 0-3 bonus diamonds.
 - `loadouts.getAssignments/setAssignments/setSlot` inspect or change character-scoped slots.
@@ -279,10 +282,10 @@ A successful slot change from either the public API or the stock spell menu emit
 `{ spell, remaining, total, paused }` in seconds at the rate the game drains it now (`remaining / total`
 is the game's own bar fill), or `null` for a slot that is empty, record-only, revoked or ready. `cast`
 refuses a slot whose spell is cooling down, a press the game would ignore. A custom HUD re-reads both on
-the host's `spellCooldownChanged` and `spellLoadoutChanged`. Cooldowns need HogwartsMP `1.11` or newer
+the host's `spellCooldownChanged` and `spellLoadoutChanged`. Cooldowns need ArcaneMP `1.11` or newer
 for `Spells.cooldowns`; on an older host `cooldowns()` returns `null` and `cast` leaves every press to
 the game. Calls that default to the selected set (`loadout`, `cooldowns`, `setLoadoutSlot`, `cast`)
-follow F1-F4 and the wheel on HogwartsMP `1.11` or newer; `1.10` reports the first set whichever is
+follow F1-F4 and the wheel on ArcaneMP `1.11` or newer; `1.10` reports the first set whichever is
 selected.
 
 ## Casting lock
@@ -432,14 +435,14 @@ report reads the policy again. An incantation always reads a fresh policy before
 A server-defined spell's cast is reported by the host's own `playerSpellCast` instead, which fires for
 defined spells only and adds `cast: { aimYaw, wand }`: the aim's world yaw in degrees and the wand tip as
 the cast began. `spell` and `name` are its id. The client still names such a cast in `spellCast`, but
-the server drops that relay, so each cast is reported once. This needs HogwartsMP `1.10` or newer for
+the server drops that relay, so each cast is reported once. This needs ArcaneMP `1.10` or newer for
 `playerSpellCast`, which came with `Spells.define`; an older host has no defined spells, and every report
 comes from the client relay.
 
 A toggle spell going off, Lumos's light or Disillusionment's charm (or a defined spell built on either),
 by a recast or anything else, is re-emitted as `hmp:spells:stopped` with the fields of its cast, less
 `cast`. The host has no server event for it, so the client relays every stop, a defined spell's by its
-id. It needs HogwartsMP `1.11` or newer, whose client raises `spellStopped`; an older host reports no
+id. It needs ArcaneMP `1.11` or newer, whose client raises `spellStopped`; an older host reports no
 stops.
 
 On ArcaneMP `1.16` or newer `cast` also carries `target`: what the game aimed at, `{ kind, id, point }`, or

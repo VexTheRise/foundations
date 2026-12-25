@@ -77,6 +77,8 @@ beasts.status();                                         // { state, lastError, 
 - While the character is loaded, `give`, `take` and `rename` change the player's game bag too; otherwise
   they change only the database, and the change arrives when the character next loads. The game's bag
   has no rename, so a rename swaps the entry, which moves it to the end of the Field Guide's list.
+- A change the database refuses to save is undone, in the game bag too, and the call rejects. It can be
+  tried again.
 - `release` needs the player online with the character loaded: the beast goes free 3 m in front of them,
   facing them, under the same `release` settings as a Field Guide release.
 - The calls reject with an error while the resource is starting or stopped, and when a player target has
