@@ -147,6 +147,28 @@ const chat = (player, ...args) => handlers.get("chatCommand")(player, `/quidditc
     await flush();
     assert.ok([...objects.values()].some((o) => o.model === SNITCH), "a guest stopped the match while an admin was online");
     assert.match(guest.chats.at(-1), /admin group/);
+    const groups = services["hmp-core"].groups;
+    const has = groups.has;
+    groups.has = async (player, key, grade) => {
+        if ((player.id ?? player) === admin.id) throw new Error("connection lost");
+        return has(player, key, grade);
+    };
+    handlers.get("client:quidditch:manageStart")(guest, { stop: true });
+    await flush();
+    assert.ok([...objects.values()].some((o) => o.model === SNITCH), "a guest stopped the match when the staff check failed");
+    const joining = makePlayer(3, "Joining");
+    online = [guest, joining];
+    groups.has = async (player, key, grade) => {
+        if (player.id === joining.id) throw Object.assign(new Error("not ready"), { code: "HMP_CORE_SESSION_MISSING" });
+        return has(player, key, grade);
+    };
+    handlers.get("client:quidditch:manageStart")(guest, { stop: true });
+    await flush();
+    assert.strictEqual(objects.size, 0, "a connecting player counted as staff");
+    groups.has = has;
+    start(admin, "snitchHunt", true);
+    await flush();
+    assert.ok([...objects.values()].some((o) => o.model === SNITCH));
     online = [guest];
     handlers.get("client:quidditch:manageStart")(guest, { stop: true });
     await flush();

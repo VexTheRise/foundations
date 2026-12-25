@@ -7,6 +7,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-quidditch` refuses match control when the staff check fails. A database error used to count as
+  "not staff", so with `anyoneWhenNoStaff` any player could run the match while staff were online.
 - `hmp-audio` keeps the selected voice volume after a failed save and retries it on the next change
   or when the resource stops, even if the player never touches the slider again.
 - `hmp-banking`, `hmp-shops` and `hmp-business` try their start again after it failed once, for example

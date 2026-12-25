@@ -71,12 +71,13 @@ async function canManage(player) {
     const grade = control.minimumGrade ?? 1;
     const qualifies = async (p) => {
         try { return await Core.groups.has(p, group, grade); }
-        catch (_) { return false; }
+        catch (error) { return error?.code === "HMP_CORE_SESSION_MISSING" ? false : null; }
     };
-    if (await qualifies(player)) return true;
-    if (control.anyoneWhenNoStaff === false) return false;
+    const own = await qualifies(player);
+    if (own) return true;
+    if (own === null || control.anyoneWhenNoStaff === false) return false;
     const others = PlayerManager.getAll().filter((p) => p.id !== player.id);
-    return !(await Promise.all(others.map(qualifies))).some(Boolean);
+    return (await Promise.all(others.map(qualifies))).every((result) => result === false);
 }
 
 async function requireManager(player) {
