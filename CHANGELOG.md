@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-expeditions` counts a cleared stage in the results even if the run ends before the next
+  stage starts.
+
 ## [0.15.0] - 2026-12-25
 
 ### Changed
