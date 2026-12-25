@@ -65,7 +65,7 @@ the game's own flames, so a fresh character has none lit. A flame the player fin
 saved for the selected character (`hmp_progression_floo_flames`), and when that character loads, its saved
 flames are lit again once the player's world settles. Choosing another character in the same connection
 dims the flames lit for the earlier one, so they never cross characters. A flame found with no character
-selected is not saved. It needs HogwartsMP `1.11` or newer for `player.setFastTravelUnlocked`; an older
+selected is not saved. It needs ArcaneMP `1.11` or newer for `player.setFastTravelUnlocked`; an older
 host logs a warning once and keeps no flames.
 
 ## Field Guide
@@ -87,7 +87,7 @@ The game holds it on the client, so the server keeps one snapshot per character
 The restore lands in a world that is already loaded: the Field Guide is right at once, but Revelio pages
 and map icons show the restored state after the next map load, such as entering or leaving a dungeon.
 Changes from the last two seconds before a disconnect or character switch are not saved. It needs
-HogwartsMP `1.11` or newer for `FieldGuide` on the client; an older host logs a warning once and keeps no
+ArcaneMP `1.11` or newer for `FieldGuide` on the client; an older host logs a warning once and keeps no
 Field Guide progress.
 
 ## Game save data
