@@ -7,6 +7,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-quidditch` starts the called match when a manager picks the panel's start option, or a resource calls
+  `start`, while a lobby is open. A second session started beside the lobby, and the match players had
+  picked positions for never began once its clock ran out.
+- `hmp-quidditch` tells whoever starts a called match when nobody has picked a side yet. The message went to
+  seated players only, and nobody is seated at that point.
 - `hmp-spawn` now releases the fade and controls after a successful teleport even if saving the
   character's last location fails. The server logs the failed save and can save the position again
   on the next autosave.

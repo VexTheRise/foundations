@@ -1491,7 +1491,7 @@ async function showLobby(player) {
     if (choice === "pitch") { goToPitch(player); return; }
     if (choice === "leave") { lobby.picks.delete(player.id); pushLobbyCards(); return; }
     if (player.id !== lobby.refereeId) return;
-    if (choice === "start") { void startFromLobby(true).catch((error) => logger.warn(`Lobby start failed: ${error}`)); return; }
+    if (choice === "start") { void startFromLobby(player).catch((error) => logger.warn(`Lobby start failed: ${error}`)); return; }
     if (choice === "cancel") closeLobby("The match was called off.");
 }
 
@@ -1610,7 +1610,7 @@ function lobbyRoster() {
     return out;
 }
 
-async function startFromLobby(byReferee) {
+async function startFromLobby(starter) {
     if (!LOBBY) return;
     const lobby = LOBBY;
     if (lobby.starting) return;
@@ -1619,7 +1619,8 @@ async function startFromLobby(byReferee) {
     if (LOBBY !== lobby) return;
     const roster = lobbyRoster();
     if (!roster.length) {
-        if (byReferee) announce("Nobody has picked a side yet.");
+        // announce() only reaches seated players, and nobody is seated before the session starts.
+        if (starter) { try { starter.sendChat("Nobody has picked a side yet."); } catch (_) {} }
         lobby.starting = false;
         return;
     }
@@ -1636,10 +1637,20 @@ async function startFromLobby(byReferee) {
     startSession(mode, null, true, roster, fixture, activitySessionId);
 }
 
+/**
+ * Start by hand. A called lobby wins: it seats the sides people picked instead of discarding them and
+ * dealing roles round-robin. Everything outside the lobby starts through here, because a session started
+ * beside an open lobby leaves that lobby with nothing to start when its clock runs out.
+ */
+function startMatch(mode, starter, solo) {
+    if (LOBBY) { void startFromLobby(starter).catch((error) => logger.warn(`Lobby start failed: ${error}`)); return; }
+    startSession(mode, starter, solo);
+}
+
 // The join clock. Starts the match if anybody claimed a slot, and quietly gives up if nobody did.
 setInterval(() => {
     if (!LOBBY || Date.now() < LOBBY.endsAt) return;
-    if (LOBBY.picks.size) void startFromLobby(false).catch((error) => logger.warn(`Automatic lobby start failed: ${error}`));
+    if (LOBBY.picks.size) void startFromLobby(null).catch((error) => logger.warn(`Automatic lobby start failed: ${error}`));
     else closeLobby("Nobody joined — the match was called off.");
 }, 1000);
 
@@ -2332,8 +2343,7 @@ Events.onClient("quidditch:manageStart", async (player, raw) => {
     if (d.stop) { endSession("manager"); return; }
     // Call opens the lobby instead of starting immediately — the referee still presses Start.
     if (d.call) { openLobby(d.mode || "match", player, d.teamA, d.teamB, !!d.ffa); return; }
-    if (LOBBY) { void startFromLobby(true).catch((error) => logger.warn(`Lobby start failed: ${error}`)); return; }
-    startSession(d.mode || "snitchHunt", player, !!d.solo);
+    startMatch(d.mode || "snitchHunt", player, !!d.solo);
 });
 
 Events.onClient("quidditch:pickup", (player) => {
@@ -2597,7 +2607,9 @@ async function showManager(player) {
         description: S ? `${(CONFIG.modes[S.mode] || {}).label || S.mode} is running.` : "Call or start a session.",
         options: [
             { id: "call", title: "Call a match", description: "Open a house lineup through Foundations UI." },
-            { id: "start", title: "Start immediately", description: "Start a closed-test session with connected players." },
+            LOBBY
+                ? { id: "start", title: "Start the called match", description: "Begin with the current lineup." }
+                : { id: "start", title: "Start immediately", description: "Start a closed-test session with connected players." },
             { id: "lobby", title: "Open current lobby", disabled: !LOBBY },
             { id: "tune", title: "Tune the pitch", description: "Live sliders for the snitch, bludgers, keeper, bat, banners and hoops." },
             { id: "snitch", title: "Snitch controls", description: "Freeze, summon, release or reset the snitch.", disabled: !S },
@@ -2617,13 +2629,15 @@ async function showManager(player) {
     if (choice === "bludgers") { await showBludgerControls(player); return; }
     if (choice === "bat") { await showBatChoice(player); return; }
     if (choice === "start") {
+        // The called match already has its mode.
+        if (LOBBY) { startMatch(LOBBY.mode, player, true); return; }
         const result = await Ui.input(player, {
             title: "Start Quidditch",
             fields: [{ name: "mode", label: "Mode", type: "select", default: MGR_MODE,
                 options: Object.keys(CONFIG.modes).map((value) => ({ value, label: CONFIG.modes[value].label || value })) }],
             submitLabel: "Start",
         });
-        if (result) { MGR_MODE = String(result.mode || MGR_MODE); startSession(MGR_MODE, player, true); }
+        if (result) { MGR_MODE = String(result.mode || MGR_MODE); startMatch(MGR_MODE, player, true); }
         return;
     }
     const result = await Ui.input(player, {
@@ -2807,11 +2821,8 @@ Events.on("chatCommand", async (player, message, command, args) => {
         return;
     }
     if (sub === "start") {
-        // A called lobby wins: starting by hand should still seat the sides people picked, not
-        // discard them and deal roles round-robin.
-        if (LOBBY) { void startFromLobby(true).catch((error) => logger.warn(`Lobby start failed: ${error}`)); return; }
         const solo = String(args[2] || "").toLowerCase() === "solo" || String(args[2] || "").toLowerCase() === "force";
-        startSession(args[1] || "snitchHunt", player, solo);
+        startMatch(args[1] || "snitchHunt", player, solo);
         return;
     }
     if (sub === "stop") { endSession("stopped"); return; }
@@ -3046,7 +3057,7 @@ function status() {
 
 Exports.register("status", status);
 Exports.register("call", (referee, mode = "match", teamA, teamB, ffa = false) => openLobby(mode, referee, teamA, teamB, ffa));
-Exports.register("start", (starter, mode = "match", solo = false) => startSession(mode, starter, solo));
+Exports.register("start", (starter, mode = "match", solo = false) => startMatch(mode, starter, solo));
 Exports.register("stop", (reason = "external") => endSession(reason));
 
 // Eligibility is the character's house, and a connecting client is not yet listening, so a call in

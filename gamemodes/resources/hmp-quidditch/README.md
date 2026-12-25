@@ -59,7 +59,9 @@ their screen, nothing more: the fixture, the mode, how long the call stays open,
 and their own pick. It never takes focus, so anyone who does not want to play can ignore it. It goes
 away when the call is started or called off. Pressing the card's key (`lobby.joinKey`, default `J`)
 opens the position picker; so do `/quidditch join` and the pitch interaction. The referee starts or
-calls off the match from the same picker.
+calls off the match from the same picker. While a match is called, `/quidditch start`, the manager's
+start option and the `start` export all start that match with the sides players picked, whatever mode
+they name.
 
 ## Match control
 
@@ -78,7 +80,7 @@ Taking a seat, picking a team or position, and playing are never gated.
 
 ## Manager
 
-`/quidditch manager` opens the manager: call a match, start one immediately, open the lobby, stop the
+`/quidditch manager` opens the manager: call a match, start one, open the lobby, stop the
 session, or go to the pitch. It also holds:
 
 - **Tune the pitch**: one dialog per section (Snitch, Bludgers, Keeper, Bat, Banners, Hoops) of sliders
