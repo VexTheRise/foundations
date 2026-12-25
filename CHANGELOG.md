@@ -7,6 +7,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-expeditions` keeps the fastest clear when parties finish the same expedition while a record
+  is still being saved. A slower or tied party no longer replaces the record or gets credited for it.
 - `hmp-expeditions` counts a cleared stage in the results even if the run ends before the next
   stage starts.
 - `hmp-activities` keeps the session intact when it rejects a result or end reason, so the owner can
