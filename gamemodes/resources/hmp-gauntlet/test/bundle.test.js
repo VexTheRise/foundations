@@ -171,7 +171,11 @@ async function runServer() {
     assert.ok(!guest.messages.some((line) => line.startsWith("[GAUNTLET] Character 2 was felled")), "the line failed");
     assert.deepStrictEqual(owned.at(-1).slice(1), ["hmp-gauntlet", host.id], "the guest counts as down: their enemies move to the host");
     serverHandlers.get("playerDied")(host, null);
+    // The run is over. The guest disconnects before the leaderboard write resolves.
+    assert.strictEqual(emitted.at(-1).name, "hmp-gauntlet:complete");
+    players.pop();
     await tick();
+    players.push(guest);
     assert.deepStrictEqual(lifecycle.at(-1).result, { won: false, score: 7, wave: 2 });
     assert.deepStrictEqual(destroyed.map((entry) => entry.id).sort(), spawned.map((npc) => npc.id).sort());
     assert.deepStrictEqual(guest.sent.at(-1), { event: "hmp-gauntlet:hud", payload: { active: false } });
@@ -180,6 +184,7 @@ async function runServer() {
     assert.strictEqual(completion.bucket, "duo");
     assert.deepStrictEqual(completion.participants.map((entry) => entry.character), ["Character 1", "Character 2"]);
     assert.strictEqual(JSON.parse(board.get("normal:duo")).score, 7);
+    assert.deepStrictEqual(bests.get("10:hmp-gauntlet:bests"), { "normal:duo": { score: 7, wave: 2 } });
     assert.deepStrictEqual(bests.get("20:hmp-gauntlet:bests"), { "normal:duo": { score: 7, wave: 2 } });
 
     await gauntlet({ player: guest, args: ["top"] });

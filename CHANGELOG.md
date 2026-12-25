@@ -7,6 +7,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-gauntlet` now saves personal bests for characters who finish a ranked run even if they
+  disconnect while the server record is being saved.
 - `/activities start` now directs hosts of Racing, Expeditions and Gauntlet lobbies to the
   gamemode's start command. Previously it could mark the activity as running without starting
   the game, leaving the lobby unable to accept players or start normally.
