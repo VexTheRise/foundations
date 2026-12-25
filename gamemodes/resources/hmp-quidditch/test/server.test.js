@@ -326,6 +326,42 @@ const chat = (player, ...args) => handlers.get("chatCommand")(player, `/quidditc
     await flush();
     admin.position = guest.position = { x: 0, y: 0, z: 0 };
 
+    // The activity queue can still be creating the first match when the next one takes the pitch.
+    const sessions = services["hmp-activities"].sessions;
+    const calls = [];
+    let release;
+    sessions.create = async () => {
+        calls.push("create");
+        if (calls.length === 1) return new Promise((resolve) => { release = resolve; });
+        return { id: "next" };
+    };
+    sessions.get = () => ({ participants: [{ playerId: admin.id }] });
+    sessions.join = async (player, id) => { calls.push(`join ${id}`); };
+    sessions.start = async (id) => { calls.push(`start ${id}`); };
+    sessions.cancel = async (id) => { calls.push(`cancel ${id}`); };
+    start(admin, "practice");
+    await flush();
+    stop("manager");
+    start(admin, "practice");
+    release({ id: "old" });
+    await flush();
+    assert.deepStrictEqual(calls, ["create", "cancel old", "create", "join next", "start next"]);
+    assert.strictEqual(exportsMap.get("status")().activitySessionId, "next");
+    stop("manager");
+    await flush();
+    assert.strictEqual(calls.at(-1), "cancel next");
+
+    // If the match ends during seating, endSession already owns the cancellation.
+    calls.length = 0;
+    sessions.create = async () => ({ id: "seating" });
+    sessions.join = () => new Promise((resolve) => { release = resolve; });
+    start(admin, "practice");
+    await flush();
+    stop("manager");
+    release();
+    await flush();
+    assert.deepStrictEqual(calls, ["cancel seating"]);
+
     handlers.get("resourceStop")("hmp-quidditch");
     global.setInterval = realSetInterval;
     global.setTimeout = realSetTimeout;

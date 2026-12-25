@@ -7,6 +7,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-quidditch` releases players if a match stops while its activity is being created. The late
+  activity could start on an empty pitch and keep everyone from joining another activity.
 - `hmp-quidditch` starts the called match when a manager picks the panel's start option, or a resource calls
   `start`, while a lobby is open. A second session started beside the lobby, and the match players had
   picked positions for never began once its clock ran out.
