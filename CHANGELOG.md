@@ -7,6 +7,9 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Changed
 
+- `hmp-inventory` writes only the slots a change touches. Every add, remove, move, use and transfer deleted
+  all of a container's rows and inserted them again one at a time, so one more potion in a bag of 30 items
+  took over 30 statements, and a transfer into a large stash hundreds.
 - `hmp-interact` sends a player their interaction snapshot again only when it changed for them. Before,
   every registry change sent every player the whole list, even a counter registered again for a new price
   or one in another area, and so did every region a player walked into.

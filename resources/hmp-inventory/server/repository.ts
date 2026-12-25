@@ -43,6 +43,37 @@ function mapContainer(row: ContainerDatabaseRow | null, rows: ItemDatabaseRow[] 
     };
 }
 
+/** Rows one INSERT writes at most. */
+const ITEM_BATCH = 100;
+
+/** Everything a stored row says besides its slot. */
+function contentOf(item: InventoryItemRow): string {
+    return JSON.stringify([item.name, item.amount, item.metadata || {}]);
+}
+
+/** Each slot's content as stored, taken before a change edits the items in place. */
+function storedContents(container: InventoryContainer): Map<number, string> {
+    return new Map(container.items.map((item) => [item.slot, contentOf(item)]));
+}
+
+/** Writes the slots a change touched and leaves the rest of the container's rows alone. */
+async function writeItems(tx: HmpMySQLTransaction, container: InventoryContainer, stored: Map<number, string>): Promise<void> {
+    const changed = container.items.sort((left, right) => left.slot - right.slot).filter((item) => {
+        if (stored.get(item.slot) !== contentOf(item)) return true;
+        // Kept once: a second item in the same slot is written, so the table refuses it.
+        stored.delete(item.slot);
+        return false;
+    });
+    if (stored.size) await tx.update("DELETE FROM hmp_inventory_items WHERE container_id = ? AND slot IN (?)", [container.id, [...stored.keys()]]);
+    for (let start = 0; start < changed.length; start += ITEM_BATCH) {
+        const batch = changed.slice(start, start + ITEM_BATCH);
+        await tx.insert(
+            `INSERT INTO hmp_inventory_items (container_id, slot, item_name, amount, metadata_json) VALUES ${batch.map(() => "(?, ?, ?, ?, ?)").join(", ")}`,
+            batch.flatMap((item) => [container.id, item.slot, item.name, item.amount, JSON.stringify(item.metadata || {})]),
+        );
+    }
+}
+
 function createRepository(database: Database): Repository {
     if (!database || typeof database.transaction !== "function") throw new TypeError("database API is required");
 
@@ -80,14 +111,9 @@ function createRepository(database: Database): Repository {
             );
             const container = mapContainer(row, itemRows);
             if (!container) throw new Error(`inventory container '${key}' could not be mapped`);
+            const stored = storedContents(container);
             const result = await work(container);
-            await tx.update("DELETE FROM hmp_inventory_items WHERE container_id = ?", [container.id]);
-            for (const item of container.items.sort((left, right) => left.slot - right.slot)) {
-                await tx.insert(
-                    "INSERT INTO hmp_inventory_items (container_id, slot, item_name, amount, metadata_json) VALUES (?, ?, ?, ?, ?)",
-                    [container.id, item.slot, item.name, item.amount, JSON.stringify(item.metadata || {})],
-                );
-            }
+            await writeItems(tx, container, stored);
             return { container, result };
         });
     }
@@ -97,6 +123,7 @@ function createRepository(database: Database): Repository {
         if (wanted.length < 2) throw new TypeError("at least two different inventory containers are required");
         return database.transaction(async (tx: HmpMySQLTransaction) => {
             const containers = new Map<string, InventoryContainer>();
+            const stored = new Map<string, Map<number, string>>();
             const rows = new Map<string, ContainerDatabaseRow>();
             // Lock container records in stable key order before touching item rows to avoid inverse-transfer deadlocks.
             for (const key of wanted) {
@@ -117,18 +144,10 @@ function createRepository(database: Database): Repository {
                 const container = mapContainer(row, itemRows);
                 if (!container) throw new Error(`inventory container '${key}' could not be mapped`);
                 containers.set(key, container);
+                stored.set(key, storedContents(container));
             }
             const result = await work(containers);
-            for (const key of wanted) {
-                const container = containers.get(key) as InventoryContainer;
-                await tx.update("DELETE FROM hmp_inventory_items WHERE container_id = ?", [container.id]);
-                for (const item of container.items.sort((left, right) => left.slot - right.slot)) {
-                    await tx.insert(
-                        "INSERT INTO hmp_inventory_items (container_id, slot, item_name, amount, metadata_json) VALUES (?, ?, ?, ?, ?)",
-                        [container.id, item.slot, item.name, item.amount, JSON.stringify(item.metadata || {})],
-                    );
-                }
-            }
+            for (const key of wanted) await writeItems(tx, containers.get(key) as InventoryContainer, stored.get(key)!);
             return { containers: wanted.map((key) => containers.get(key) as InventoryContainer), result };
         });
     }
