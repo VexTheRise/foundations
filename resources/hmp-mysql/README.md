@@ -66,7 +66,7 @@ Multiple SQL statements are always disabled.
 Declare the dependency so `hmp-mysql` starts first:
 
 ```json
-"resourceDependencies": [{ "name": "hmp-mysql", "version": "0.14.0" }]
+"resourceDependencies": [{ "name": "hmp-mysql", "version": "0.15.0" }]
 ```
 
 Then import its exports:

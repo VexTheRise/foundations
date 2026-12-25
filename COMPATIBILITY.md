@@ -1,12 +1,12 @@
 # HMP Foundations compatibility
 
-This matrix describes Foundations `0.14.0`. “Supported” means the combination is an intended release
+This matrix describes Foundations `0.15.0`. “Supported” means the combination is an intended release
 target.
 
 | Component | Supported baseline | Status | Notes |
 |---|---|---|---|
-| HMP Foundations | `0.14.0` pack and resources | Supported | All thirty resources must use the same version. |
-| HMP Gamemodes | `0.14.0` | Supported | Optional; each gamemode must match the core pack's version. |
+| HMP Foundations | `0.15.0` pack and resources | Supported | All thirty resources must use the same version. |
+| HMP Gamemodes | `0.15.0` | Supported | Optional; each gamemode must match the core pack's version. |
 | HogwartsMP scripting host | `1.11` or newer | Supported | Provides the scripting capabilities listed below. |
 | ArcaneMP scripting host | `1.18` (`@hogwartsmp/types` `1.18.0`) | Supported | Every call Foundations makes is in the `1.18.0` contract and feature-detected, so `1.16` and `1.17` hosts keep their behaviour. `1.16` removed `World.suppressLoot`; see [ArcaneMP 1.16](#arcanemp-116) and [ArcaneMP 1.17 and 1.18](#arcanemp-117-and-118) for what changes and what an older host still gets. |
 | MafiaHub Framework | `16.2.0` or newer | Supported | Required for the `fw://` local resource scheme. On `16.1.x` and older every resource-served page, font, and icon fails to load. |
@@ -79,7 +79,7 @@ preserve them:
 The current PvP host has one presentation caveat: relayed Killing Curse hits do not reproduce the
 victim-side green-bolt cosmetic. It does not weaken server arbitration or the duel health floor.
 
-Asynchronous resource lifecycle is not a requirement for Foundations `0.14.0`. The current pack still
+Asynchronous resource lifecycle is not a requirement for Foundations `0.15.0`. The current pack still
 uses the existing synchronous lifecycle and will adopt the asynchronous contract after upstream
 support lands.
 

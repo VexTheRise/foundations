@@ -1,6 +1,6 @@
 {
   "name": "hmp-racing",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "private": true,
   "author": "HogwartsMP",
   "description": "Broom races through server-checked checkpoint courses, authored in game, with track records, built on HMP Foundations.",
@@ -21,10 +21,10 @@
     "clientScripts": ["dist/client.js"],
     "files": ["dist/client.js", "dist/hud.html"],
     "resourceDependencies": [
-      { "name": "hmp-lib", "version": "0.14.0" },
-      { "name": "hmp-core", "version": "0.14.0" },
-      { "name": "hmp-activities", "version": "0.14.0" },
-      { "name": "hmp-worldstate", "version": "0.14.0" }
+      { "name": "hmp-lib", "version": "0.15.0" },
+      { "name": "hmp-core", "version": "0.15.0" },
+      { "name": "hmp-activities", "version": "0.15.0" },
+      { "name": "hmp-worldstate", "version": "0.15.0" }
     ],
     "errorBehavior": "stop",
     "priority": -300
