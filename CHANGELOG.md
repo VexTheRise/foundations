@@ -7,6 +7,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-houses` no longer gives a character the house or common rooms of the one the player just left. A read or
+  a change still waiting on the database at the switch was applied to the new character.
 - `hmp-progression` drops a profile read for a character the player has since left. A slow read finished after
   the next character's, whose game then took the earlier one's XP, talents and talent points.
 - `/progression add`, `set` and `level` no longer ask staff to check a reference when the value itself was
