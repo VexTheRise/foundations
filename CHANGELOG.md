@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-gauntlet` now saves personal bests for characters who finish a ranked run even if they
+  disconnect while the server record is being saved.
+
 ## [0.15.0] - 2026-12-25
 
 ### Changed

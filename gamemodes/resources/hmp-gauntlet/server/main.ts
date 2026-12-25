@@ -454,6 +454,16 @@ function parseScoreRecord(value: string | null): ScoreRecord | null {
 
 async function recordScore(state: RunState, won: boolean): Promise<void> {
     if (!state.ranked) return;
+    // A finisher can leave while the board or another fighter's best is being saved.
+    const finishers = connectedParticipantsFor(state).flatMap((player) => {
+        try {
+            const character = Core.characters.active(player);
+            return character ? [{ id: character.id, name: character.name }] : [];
+        } catch (error) {
+            logger.warn(`Could not identify Gauntlet finisher #${player.id}: ${errorMessage(error)}`);
+            return [];
+        }
+    });
     const key = boardKey(state.cfg.preset, state.bucket);
     const previous = parseScoreRecord(WorldState.state.get(BOARD, key));
     if (!previous || state.score > previous.score) {
@@ -473,9 +483,7 @@ async function recordScore(state: RunState, won: boolean): Promise<void> {
         }
     }
 
-    for (const player of connectedParticipantsFor(state)) {
-        const character = Core.characters.active(player);
-        if (!character) continue;
+    for (const character of finishers) {
         try {
             const bests = await Core.metadata.getCharacter<CharacterBests>(character.id, `${RESOURCE}:bests`) || {};
             const keyName = `${state.cfg.preset}:${state.bucket}`;
