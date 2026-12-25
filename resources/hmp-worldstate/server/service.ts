@@ -9,7 +9,6 @@ const VALUE_MAX = 256;
 const DEFAULT_MAX_ENTRIES = 100000;
 
 interface SystemRecord {
-    writes: Promise<void>;
     options: HmpWorldStateSystemOptions;
     entries: Map<string, HmpWorldStateEntry>;
     subscribers: Set<(change: HmpWorldStateChange) => void>;
@@ -33,6 +32,8 @@ function createWorldStateService<P extends HmpWorldStatePlayer>(dependencies: Wo
     const logger = dependencies.logger;
     const startedAt = now();
     const systems = new Map<string, SystemRecord>();
+    // The queue belongs to the stored system, even across unregister/register.
+    const pending = new Map<string, Promise<void>>();
     // Rows for systems that register after the load; handed over on registration so nothing is lost.
     const orphans = new Map<string, Map<string, HmpWorldStateEntry>>();
     const synced = new Set<number>();
@@ -113,14 +114,18 @@ function createWorldStateService<P extends HmpWorldStatePlayer>(dependencies: Wo
         if (state !== "ready") throw new Error(`hmp-worldstate is ${state}${lastError ? `: ${lastError}` : ""}`);
     }
 
-    // Check the cache only after earlier writes to this system have settled. A clear spans every key.
-    function enqueue<T>(record: SystemRecord, write: () => Promise<T>): Promise<T> {
-        const result = record.writes.then(() => {
-            assertWritable();
-            return write();
-        });
-        record.writes = result.then(() => undefined, () => undefined);
+    // Check readiness on admission only. A failed write rejects its caller but not the next write.
+    function enqueue<T>(name: string, write: () => Promise<T>): Promise<T> {
+        const result = (pending.get(name) ?? Promise.resolve()).then(write);
+        const tail = result.then(settled, settled);
+        pending.set(name, tail);
         return result;
+
+        function settled(): void {
+            if (pending.get(name) !== tail) return;
+            pending.delete(name);
+            if (orphans.get(name)?.size === 0) orphans.delete(name);
+        }
     }
 
     const stateApi = Object.freeze({
@@ -141,7 +146,7 @@ function createWorldStateService<P extends HmpWorldStatePlayer>(dependencies: Wo
             const valueVerdict = record.options.validateValue?.(key, value) ?? true;
             if (valueVerdict !== true) throw new TypeError(valueVerdict);
             const by = actorAccount(options);
-            return enqueue(record, async () => {
+            return enqueue(name, async () => {
                 const existing = record.entries.get(key);
                 if (existing && existing.value === value) return false;
                 if (!existing && record.entries.size >= (record.options.maxEntries ?? DEFAULT_MAX_ENTRIES)) throw new Error(`world-state system '${name}' is full`);
@@ -157,7 +162,7 @@ function createWorldStateService<P extends HmpWorldStatePlayer>(dependencies: Wo
             const record = system(name);
             const key = cleanKey(rawKey);
             const by = actorAccount(options);
-            return enqueue(record, async () => {
+            return enqueue(name, async () => {
                 const existing = record.entries.get(key);
                 if (!existing) return false;
                 await repository.remove(name, key);
@@ -170,7 +175,7 @@ function createWorldStateService<P extends HmpWorldStatePlayer>(dependencies: Wo
             assertWritable();
             const record = system(name);
             const by = actorAccount(options);
-            return enqueue(record, async () => {
+            return enqueue(name, async () => {
                 if (!record.entries.size) return 0;
                 const removed = [...record.entries.values()];
                 await repository.clear(name);
@@ -211,14 +216,15 @@ function createWorldStateService<P extends HmpWorldStatePlayer>(dependencies: Wo
             if (systems.has(name)) throw new Error(`world-state system '${name}' is already registered`);
             const entries = orphans.get(name) || new Map<string, HmpWorldStateEntry>();
             orphans.delete(name);
-            systems.set(name, { writes: Promise.resolve(), options: { ...options }, entries, subscribers: new Set() });
+            systems.set(name, { options: { ...options }, entries, subscribers: new Set() });
             return () => systemsApi.unregister(name);
         },
         unregister(name: string): boolean {
             const record = systems.get(name);
             if (!record) return false;
             systems.delete(name);
-            if (record.entries.size) orphans.set(name, record.entries);
+            // A pending first insert can still populate an empty map.
+            if (record.entries.size || pending.has(name)) orphans.set(name, record.entries);
             return true;
         },
         list: () => [...systems.keys()].sort(),
@@ -239,7 +245,11 @@ function createWorldStateService<P extends HmpWorldStatePlayer>(dependencies: Wo
         }),
         ready,
         forget: (player: P) => synced.delete(Number(player.id)),
-        stop: () => { state = "stopped"; synced.clear(); },
+        async stop() {
+            state = "stopped";
+            synced.clear();
+            await Promise.all(pending.values());
+        },
     };
     return service;
 }

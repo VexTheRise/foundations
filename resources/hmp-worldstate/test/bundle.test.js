@@ -68,22 +68,52 @@ assert.ok(commands.has("worldstate"));
     assert.deepStrictEqual(changes, [["broken", "repaired"], ["repaired", "broken"]]);
     unsubscribe();
 
-    serverExports.get("systems").register("doors", { maxEntries: 1 });
+    const systems = serverExports.get("systems");
+    systems.register("doors", { maxEntries: 1 });
     assert.deepStrictEqual(await Promise.all([state.set("doors", "a", "open"), state.delete("doors", "a")]), [true, true]);
     assert.deepStrictEqual(await Promise.all([state.set("doors", "b", "open"), state.clear("doors")]), [true, 1]);
     assert.deepStrictEqual(state.list("doors"), []);
     const first = state.set("doors", "a", "open");
     await assert.rejects(state.set("doors", "b", "open"), /is full/);
     assert.strictEqual(await first, true);
+
+    // A new registration must see the pending change before deciding that "open" is a no-op.
+    const closing = state.set("doors", "a", "closed");
+    systems.unregister("doors");
+    systems.register("doors");
+    assert.deepStrictEqual(await Promise.all([closing, state.set("doors", "a", "open")]), [true, true]);
+    assert.strictEqual(state.get("doors", "a"), "open");
     assert.strictEqual(await state.delete("doors", "a"), true);
+
+    // The first insert is still pending when the empty system is unregistered.
+    const inserting = state.set("doors", "b", "open");
+    systems.unregister("doors");
+    systems.register("doors");
+    assert.deepStrictEqual(await Promise.all([inserting, state.delete("doors", "b")]), [true, true]);
+    assert.deepStrictEqual(state.list("doors"), []);
 
     await serverHandlers.get("chatCommand")(player, "/worldstate status", "worldstate", ["status"]);
     await serverHandlers.get("chatCommand")(player, "/worldstate commonroom gryffindor open", "worldstate", ["commonroom", "gryffindor", "open"]);
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.strictEqual(serverExports.get("commonRooms").get("Gryffindor"), "open");
     assert.deepStrictEqual(entranceCalls.at(-1), "Gryffindor open");
-    serverHandlers.get("resourceStop")("hmp-worldstate");
-    assert.deepStrictEqual(entranceCalls.slice(-2).sort(), ["Gryffindor game", "Slytherin game"], "stopping hands the entrances back");
+
+    // Stop must wait for accepted writes, including a hold that could otherwise outlive release().
+    const saved = [];
+    state.subscribe("doors", (change) => saved.push(change.value));
+    const writes = ["1", "2", "3", "4", "5"].map((value) => state.set("doors", "a", value));
+    writes.push(state.set("commonrooms", "ravenclaw", "closed"));
+    const results = Promise.allSettled(writes);
+    const stopping = serverHandlers.get("resourceStop")("hmp-worldstate");
+    assert.ok(stopping instanceof Promise, "resourceStop returns the pending writes");
+    await assert.rejects(state.set("doors", "a", "late"), /stopped/);
+    await assert.rejects(state.delete("doors", "a"), /stopped/);
+    await assert.rejects(state.clear("doors"), /stopped/);
+    await stopping;
+    assert.deepStrictEqual(saved, ["1", "2", "3", "4", "5"], "resourceStop waits for every accepted write in order");
+    assert.strictEqual(state.get("doors", "a"), "5");
+    assert.deepStrictEqual(await results, writes.map(() => ({ status: "fulfilled", value: true })));
+    assert.deepStrictEqual(entranceCalls.slice(-3).sort(), ["Gryffindor game", "Ravenclaw game", "Slytherin game"], "stopping hands the entrances back");
     delete global.World;
 
     const clientExports = new Map();
