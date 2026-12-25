@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-expeditions` keeps the fastest clear when parties finish the same expedition while a record
+  is still being saved. A slower or tied party no longer replaces the record or gets credited for it.
+
 ## [0.15.0] - 2026-12-25
 
 ### Changed
