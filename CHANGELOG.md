@@ -7,6 +7,9 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Changed
 
+- `hmp-interact` sends a player their interaction snapshot again only when it changed for them. Before,
+  every registry change sent every player the whole list, even a counter registered again for a new price
+  or one in another area, and so did every region a player walked into.
 - `hmp-mysql` moves `mysql2` from 3.25.0 to 3.27.0. The driver no longer asks a MySQL 8 server for its
   public key over a connection without TLS unless allowed, as a forged key gives the password away.
   `allowPublicKeyRetrieval` (`HMP_MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL`) allows it, and defaults to on for a

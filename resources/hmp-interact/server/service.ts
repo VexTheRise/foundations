@@ -75,6 +75,8 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
     const seats = new Map<string, number>();
     /** Players whose snapshots carry each zone's radius, for the closed-test outlines. */
     const outlined = new Set<number>();
+    /** Player id -> the snapshot their client was last sent, without its revision: the same one is not sent again. */
+    const sentSnapshots = new Map<number, string>();
     /** Player id -> the moving interactions last reported within their prompt distance, id -> rounded cm. */
     const nearby = new Map<number, Map<string, number>>();
     /** Players whose client was sent a snapshot since their last scan: a restarted client has no list, so it is sent again. */
@@ -158,7 +160,6 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
         const outlines = outlined.has(player.id);
         const location = locationContext(player);
         return {
-            revision,
             ...(outlines ? { outlines } : {}),
             ...(dependencies.swallowKey === false ? { swallowKey: false } : {}),
             ...(messages.standUp === DEFAULT_MESSAGES.standUp ? {} : { standUp: messages.standUp }),
@@ -170,10 +171,29 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
         };
     }
 
+    /** Sends a player their snapshot, unless `changedOnly` and their client was sent the same one last; says if it went out. */
+    function sendSnapshot(player: P, changedOnly: boolean): boolean {
+        const owner = playerId(player);
+        const current = snapshot(player);
+        const json = JSON.stringify(current);
+        if (changedOnly && sentSnapshots.get(owner) === json) return false;
+        const sent = emit(player, "hmp-interact:snapshot", { revision, ...current });
+        if (sent) sentSnapshots.set(owner, json);
+        else sentSnapshots.delete(owner);
+        return sent;
+    }
+
     function sync(player: P): boolean {
         const owner = playerId(player);
         if (entityPrompts) resendNearby.add(owner);
-        return emit(player, "hmp-interact:snapshot", snapshot(player));
+        return sendSnapshot(player, false);
+    }
+
+    /** The player's area or region changed: sends their snapshot when that shows them other interactions. */
+    function relocated(player: P): boolean {
+        const sent = sendSnapshot(player, true);
+        if (sent && entityPrompts) resendNearby.add(playerId(player));
+        return sent;
     }
 
     function setOutlines(player: P, enabled?: boolean): boolean {
@@ -193,7 +213,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
         pendingBroadcast = undefined;
         if (stopped) return;
         for (const player of dependencies.players()) {
-            try { emit(player, "hmp-interact:snapshot", snapshot(player)); }
+            try { sendSnapshot(player, true); }
             catch (error) { logger.warn("[hmp-interact] could not build snapshot", error); }
         }
     }
@@ -679,6 +699,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
         for (const key of [...cooldowns.keys()]) if (key.startsWith(`${owner}:`)) cooldowns.delete(key);
         for (const [id, occupant] of seats) if (occupant === owner) seats.delete(id);
         outlined.delete(owner);
+        sentSnapshots.delete(owner);
         nearby.delete(owner);
         resendNearby.delete(owner);
         return true;
@@ -702,6 +723,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
         lastTriggers.clear();
         seats.clear();
         outlined.clear();
+        sentSnapshots.clear();
         nearby.clear();
         resendNearby.clear();
         return count;
@@ -714,6 +736,7 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
         list: (resource?: string) => [...interactions.values()].filter((definition) => !resource || definition.resource === resource),
         trigger,
         sync,
+        relocated,
         status: () => ({ state: stopped ? "stopped" as const : "ready" as const, interactions: interactions.size, activePlayers: activePlayers.size, lockedInteractions: lockedInteractions.size, revision, uptimeMs: now() - startedAt }),
         unregisterResource,
         disconnect,
