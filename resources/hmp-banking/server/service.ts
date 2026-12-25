@@ -111,6 +111,7 @@ function createBankingService(dependencies: BankingDependencies): BankingService
             .catch((error) => {
                 state = "degraded";
                 lastError = messageOf(error);
+                startPromise = null;
                 throw error;
             });
         return startPromise;
@@ -134,11 +135,31 @@ function createBankingService(dependencies: BankingDependencies): BankingService
         });
     }
 
+    function ensureOrganization(definition: HmpBankOrganizationDefinition<Player>): Promise<HmpBankAccount> {
+        return start().then(() => repository.ensureAccount({
+            type: "organization",
+            characterId: null,
+            organizationId: definition.id,
+            label: definition.label,
+            currency: definition.currency || "galleons",
+        }));
+    }
+
+    async function organizationReady(record: OrganizationRecord): Promise<HmpBankAccount> {
+        try {
+            return await record.ready;
+        } catch (error) {
+            if (organizations.get(record.definition.id) !== record) throw error;
+            record.ready = ensureOrganization(record.definition);
+            return record.ready;
+        }
+    }
+
     async function organization(rawId: string): Promise<HmpBankAccount | null> {
         const organizationId = normalizeId(rawId, "bank organization id");
         const record = organizations.get(organizationId);
         if (!record) return null;
-        await record.ready;
+        await organizationReady(record);
         return repository.getOrganization(organizationId, record.definition.currency || "galleons");
     }
 
@@ -171,13 +192,7 @@ function createBankingService(dependencies: BankingDependencies): BankingService
         currencyFor(definition.currency || "galleons");
         const existing = organizations.get(definition.id);
         if (existing && existing.definition.resource !== definition.resource) throw new Error(`bank organization '${definition.id}' is already owned by '${existing.definition.resource}'`);
-        const ready = start().then(() => repository.ensureAccount({
-            type: "organization",
-            characterId: null,
-            organizationId: definition.id,
-            label: definition.label,
-            currency: definition.currency || "galleons",
-        }));
+        const ready = ensureOrganization(definition);
         const record = { definition, ready };
         organizations.set(definition.id, record);
         ready.catch((error) => logger.error(`[hmp-banking] could not initialize '${definition.id}'`, error));
@@ -235,7 +250,7 @@ function createBankingService(dependencies: BankingDependencies): BankingService
         await personal(player);
         const result = await repository.listPersonal(character.id);
         for (const record of organizations.values()) {
-            await record.ready;
+            await organizationReady(record);
             const account = await repository.getOrganization(record.definition.id, record.definition.currency || "galleons");
             if (!account) continue;
             if ((await access(player, account, "view")).ok) result.push(account);

@@ -130,6 +130,8 @@ export interface InteractDependencies<P extends HmpInteractPlayer> {
 
 export interface InteractService<P extends HmpInteractPlayer> extends HmpInteractServer<P> {
     unregisterResource(resource: string): number;
+    /** The host's `playerLocationChanged`: sends the player's snapshot again when the new place changes it. */
+    relocated(player: P): boolean;
     disconnect(player: P): boolean;
     /**
      * The player's client reports them standing up from the interaction's seat, or never seated. On a seat that rides a

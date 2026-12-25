@@ -224,8 +224,36 @@ async function voiceVolumes(): Promise<void> {
     assert.strictEqual(store.flush(), 0);
 }
 
+async function failedVoiceVolume(): Promise<void> {
+    const writes: number[] = [];
+    let fail = true;
+    const store = createVoiceVolumeStore({
+        store: () => ({
+            get: async () => undefined,
+            set: async (_accountId, volume) => {
+                writes.push(volume);
+                if (fail) { fail = false; throw new Error("connection lost"); }
+            },
+        }),
+        now: () => 0,
+        after: () => {},
+        minIntervalMs: 0,
+        warn: () => {},
+    });
+    assert.strictEqual(store.save(7, 1.5), true);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.strictEqual(store.save(7, 1.5), true);
+    assert.deepStrictEqual(writes, [1.5, 1.5], "the same volume is written again once the first write failed");
+    fail = true;
+    store.save(7, 0.75);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.strictEqual(await store.read(7), 0.75, "a reload keeps the unsaved value");
+    assert.strictEqual(store.flush(), 1, "stop retries a failed write without another slider change");
+    assert.deepStrictEqual(writes, [1.5, 1.5, 0.75, 0.75]);
+}
+
 run();
-voiceVolumes().then(() => console.log("hmp-audio tests passed"), (error) => {
+voiceVolumes().then(failedVoiceVolume).then(() => console.log("hmp-audio tests passed"), (error) => {
     console.error(error);
     process.exit(1);
 });

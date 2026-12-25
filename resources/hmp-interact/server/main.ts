@@ -64,7 +64,7 @@ Events.onClient("hmp-interact:stand", (player, raw: unknown) => interact.stand(p
 Events.on("playerDetached", (player: HmpInteractPlayer, object: { id: number } | null) => interact.detached(player, Number(object?.id)));
 Events.on("playerConnect", (player: HmpInteractPlayer) => interact.sync(player));
 Events.on("playerDisconnect", (player: HmpInteractPlayer) => interact.disconnect(player));
-Events.on("playerLocationChanged", (player: HmpInteractPlayer) => interact.sync(player));
+Events.on("playerLocationChanged", (player: HmpInteractPlayer) => interact.relocated(player));
 Events.on("resourceStop", (name?: string) => {
     if (!name || name === "hmp-interact") interact.stop();
     else interact.unregisterResource(name);

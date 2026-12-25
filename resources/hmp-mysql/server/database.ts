@@ -73,7 +73,8 @@ function createDatabase(options: DatabaseOptions): { api: HmpMySQL; close(): Pro
     function markFailure(error: unknown): void {
         if (state === "closed") return;
         state = "degraded";
-        lastError = error instanceof Error ? error.message : String(error);
+        // A host with several addresses, such as localhost, fails with a code and no message.
+        lastError = error instanceof Error ? error.message || String((error as { code?: unknown }).code || error.name) : String(error);
     }
 
     async function run<T = unknown>(client: SqlClient, method: SqlMethod, sql: string, values?: HmpMySQLValues): Promise<T> {

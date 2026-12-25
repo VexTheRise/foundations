@@ -34,6 +34,11 @@ Events.on("resourceStop", (name?: string) => {
 
 Events.on("resourceStart", async (name?: string) => {
     if (name && name !== "hmp-banking") return;
-    await banking.start();
+    try {
+        await banking.start();
+    } catch (error) {
+        logger.error("Start failed, the next call will retry: " + messageOf(error));
+        return;
+    }
     logger.info("Bank accounts, cash bridge and transaction ledger ready");
 });

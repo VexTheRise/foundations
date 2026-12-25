@@ -11,8 +11,8 @@ height as `player.position` for intuitive spherical distance checks.
 
 Set `areaId` and, when needed, `regionId` to prevent coordinate collisions between game maps.
 `hmp-interact` filters client snapshots and server-side triggers against `player.location()`, then
-resends the snapshot on `playerLocationChanged`. No prompt is available while world travel reports a
-null location.
+resends the snapshot on `playerLocationChanged` when the new place changes it. No prompt is available
+while world travel reports a null location.
 
 ```ts
 const Interact = Imports.get("hmp-interact");
@@ -42,7 +42,8 @@ unregister();
 Registration IDs are globally unique. Re-registering an ID from the same resource replaces it;
 another resource cannot take ownership of it. Server changes take effect immediately. Static zone
 changes in the same event-loop turn share a final snapshot. Seat and moving interaction changes
-send immediately, as does an explicit `sync(player)`.
+send immediately, as does an explicit `sync(player)`. A change goes only to the players whose snapshot it
+changes, so registering an ID again with the same zone and a new handler sends nothing.
 
 ## Menus, items and progress
 

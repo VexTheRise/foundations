@@ -20,7 +20,7 @@ const inventory = {
 };
 global.Exports = { register: (name, value) => exportsSeen.set(name, value) };
 global.Imports = { get: (name) => {
-    if (name === "hmp-lib") return { logger: { create: () => logger }, config: { load: () => ({ shops: [] }) } };
+    if (name === "hmp-lib") return { logger: { create: () => logger }, config: { load: () => ({ shops: [{ id: "configured", label: "Configured", offers: [{ id: "coins", item: "native:galleons", buyPrice: 1 }] }] }) } };
     if (name === "hmp-mysql") return database;
     if (name === "hmp-core") return { characters: { active: () => ({ id: 1 }) }, groups: { has: async () => true } };
     if (name === "hmp-inventory") return inventory;
@@ -37,4 +37,20 @@ assert.ok(handlers.has("resourceStop"));
 assert.strictEqual(exportsSeen.get("currencies").get("galleons").label, "Galleons");
 const clientSource = fs.readFileSync(path.resolve(__dirname, "..", "dist", "client.js"), "utf8");
 assert.ok(clientSource.includes("client dependency shim ready"));
-console.log("hmp-shops bundle contract passed");
+async function failedStart() {
+    const errors = [];
+    logger.error = (message) => errors.push(message);
+    const migrate = database.migrate;
+    database.migrate = async () => {
+        database.migrate = migrate;
+        throw new Error("connection lost");
+    };
+    await handlers.get("resourceStart")("hmp-shops");
+    assert.ok(errors.some((message) => /retry.*connection lost/.test(message)));
+    assert.ok(exportsSeen.get("shops").get("configured"), "a failed start skipped the configured shops");
+}
+
+failedStart().then(() => console.log("hmp-shops bundle contract passed"), (error) => {
+    console.error(error);
+    process.exitCode = 1;
+});

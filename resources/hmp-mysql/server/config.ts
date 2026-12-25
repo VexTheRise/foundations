@@ -31,6 +31,12 @@ function decode(value: string): string {
     catch (_) { return value; }
 }
 
+/** The database runs on this machine, so nobody on a network sits between it and the server. */
+function isLoopback(host: unknown): boolean {
+    const name = String(host).trim().toLowerCase();
+    return name === "localhost" || name === "::1" || /^127(\.\d{1,3}){3}$/.test(name);
+}
+
 function parseConnectionUrl(value: unknown): { host?: string; port?: string; user?: string; password?: string; database?: string } {
     if (!value) return {};
     const url = new URL(String(value));
@@ -130,6 +136,12 @@ function loadConfig(options: { env?: NodeJS.ProcessEnv; cwd?: string; configPath
         envOrFile(env, "HMP_MYSQL_SSL", file, "ssl", false),
         false,
     );
+    // Without TLS a MySQL 8 login may need the server's public key. Over a network a forged key gives the password away,
+    // so any other host has to be allowed explicitly.
+    const allowPublicKeyRetrieval = booleanValue(
+        envOrFile(env, "HMP_MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL", file, "allowPublicKeyRetrieval", undefined),
+        isLoopback(host),
+    );
 
     const pool: MySqlConfig["pool"] = {
         host,
@@ -150,6 +162,7 @@ function loadConfig(options: { env?: NodeJS.ProcessEnv; cwd?: string; configPath
         bigNumberStrings: true,
         dateStrings: booleanValue(file.dateStrings, true),
         multipleStatements: false,
+        allowPublicKeyRetrieval,
     };
     if (sslEnabled) pool.ssl = { rejectUnauthorized: true };
 

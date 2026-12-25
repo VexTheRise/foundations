@@ -733,6 +733,30 @@ test("measures a moving interaction from where its entity is on the server when 
     assert.strictEqual(state.uses(), 2);
 });
 
+test("a moving scan reads each player's location once and refreshes it on the next scan", () => {
+    const { service, live, first, second, near, handler } = movingSetup();
+    for (const [id, areaId] of [[1, "Hogwarts"], [2, "Overland"]] as const) {
+        live.set(`npc:${id}`, { position: { x: 100, y: 0, z: 0 } });
+        service.register({ id: `talk.${id}`, resource: "test", label: "Talk", entity: { kind: "npc", id }, areaId, handler });
+    }
+    let area = "Hogwarts";
+    let reads = 0;
+    let failures = 0;
+    first.location = () => {
+        reads++;
+        return { areaId: area, regionId: "LibraryAnnex", destinationId: null, ...first.position, yaw: 0, revision: 1 };
+    };
+    second.location = () => { failures++; throw new Error("location unavailable"); };
+    service.scanEntities();
+    assert.deepStrictEqual(near(first).at(-1)?.near, [{ id: "talk.1", distance: 100 }]);
+    assert.deepStrictEqual([reads, failures], [1, 1]);
+    area = "Overland";
+    service.scanEntities();
+    assert.deepStrictEqual(near(first).at(-1)?.near, [{ id: "talk.2", distance: 100 }]);
+    assert.deepStrictEqual([reads, failures], [2, 2]);
+    assert.ok(near(second).every((message) => message.near.length === 0));
+});
+
 test("tells each player which moving interactions are near only when that changes, never themselves", () => {
     const state = movingSetup();
     assert.strictEqual(state.ticks(), 0, "no timer before a moving interaction");
@@ -1441,4 +1465,58 @@ test("a seat flushes pending zones before a replacement can hide its removal", a
     assert.equal(first.messages.length, 2);
     await nextTurn();
     assert.equal(first.messages.length, 2);
+});
+
+test("sends a snapshot again only when it would show the client something else", async () => {
+    const { service, first, second } = setup();
+    let region = "Hogsmeade";
+    let refuses = false;
+    first.location = () => ({ areaId: "Overland", regionId: region }) as never;
+    second.location = () => ({ areaId: "Hogwarts", regionId: "Library" }) as never;
+    const emit = first.emit.bind(first);
+    first.emit = (event: string, payload?: unknown) => { if (refuses) throw new Error("not connected"); return emit(event, payload); };
+    const zone = { resource: "test", position: { x: 0, y: 0, z: 0 }, handler() {} };
+    const shop = { ...zone, id: "shop", label: "Shop", areaId: "Overland" };
+    const ids = () => JSON.parse(String(first.messages.at(-1)?.payload)).interactions.map((entry: { id: string }) => entry.id);
+    service.register(shop);
+    service.register({ ...zone, id: "stall", label: "Stall", areaId: "Overland", regionId: "Hogsmeade" });
+    await nextTurn();
+    assert.deepEqual([first.messages.length, second.messages.length], [1, 1]);
+
+    // A counter registered again with a new handler looks the same to every client.
+    service.register({ ...shop, handler() {} });
+    await nextTurn();
+    assert.deepEqual([first.messages.length, second.messages.length], [1, 1]);
+    // A changed one goes only to the players it is shown to.
+    service.register({ ...shop, label: "Closed" });
+    await nextTurn();
+    assert.deepEqual([first.messages.length, second.messages.length], [2, 1]);
+
+    // A location change sends what the new place adds or drops, and nothing when that is nothing.
+    service.relocated(first);
+    assert.equal(first.messages.length, 2);
+    region = "Forest";
+    service.relocated(first);
+    assert.deepEqual([first.messages.length, ids()], [3, ["shop"]]);
+    region = "Lake";
+    service.relocated(first);
+    assert.equal(first.messages.length, 3);
+    region = "Hogsmeade";
+    service.relocated(first);
+    assert.deepEqual([first.messages.length, ids()], [4, ["shop", "stall"]]);
+
+    // An asked-for snapshot always goes, as a restarted client holds none.
+    service.sync(first);
+    service.sync(first);
+    assert.equal(first.messages.length, 6);
+    // One that could not be sent is not taken as shown, and a new connection starts with nothing.
+    refuses = true;
+    service.register({ ...shop, label: "Open" });
+    await nextTurn();
+    refuses = false;
+    service.relocated(first);
+    assert.equal(first.messages.length, 7);
+    service.disconnect(first);
+    service.relocated(first);
+    assert.equal(first.messages.length, 8);
 });

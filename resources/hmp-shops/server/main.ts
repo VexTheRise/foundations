@@ -33,13 +33,16 @@ Events.on("resourceStop", (name?: string) => {
 
 Events.on("resourceStart", async (name?: string) => {
     if (name && name !== "hmp-shops") return;
-    await shops.start();
-    logger.info("Shop registry, stock and transaction ledger ready");
+    try {
+        await shops.start();
+        logger.info("Shop registry, stock and transaction ledger ready");
+    } catch (error) {
+        logger.error("Start failed, the next call will retry: " + messageOf(error));
+    }
     registerConfiguredShops();
 });
 
-// Shops declared in data/hmp-shops.json. Registered after start so their items already exist in
-// hmp-inventory; one bad entry is logged and skipped rather than taking the others down with it.
+// Register data shops even after a failed start. Each registration waits for the service.
 function registerConfiguredShops(): void {
     let config: ReturnType<typeof loadConfig>;
     try { config = loadConfig(Hmp); }
