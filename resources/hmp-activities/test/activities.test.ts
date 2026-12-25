@@ -102,6 +102,27 @@ async function run(): Promise<void> {
     assert.deepStrictEqual(starts, [{ player: leader.id, resource: undefined }, { player: leader.id, resource: "hmp-ranked" }], "the leader stands in for an owner start without an actor");
     await service.sessions.cancel(ranked.id, { resource: "hmp-ranked", reason: "test over" });
     await disposeGated();
+
+    const disposeTeams = service.definitions.register({
+        id: "team:match", resource: "hmp-match", label: "Match", minimumPlayers: 2, maximumPlayers: 4,
+        teams: ["red", "blue"].map((id) => ({ id, label: id, max: 2, roles: [
+            { id: "healer", label: "Healer", max: 1 }, { id: "caster", label: "Caster", max: 2 },
+        ] })),
+    });
+    const match = await service.sessions.create(leader, "team:match", { team: "red", role: "caster" });
+    await service.sessions.join(caster, match.id, { team: "red", role: "caster" });
+    await service.sessions.join(fighter, match.id, { team: "blue", role: "healer" });
+    const guest = player(4);
+    await assert.rejects(service.sessions.join(guest, match.id, { team: "red", role: "healer" }), { code: "HMP_ACTIVITY_TEAM_FULL" });
+    await assert.rejects(service.sessions.join(guest, match.id, { team: "blue", role: "healer" }), { code: "HMP_ACTIVITY_ROLE_FULL" });
+    assert.strictEqual(service.sessions.discover(guest, { role: "healer" }).length, 0, "the only free healer slot is on a full team");
+    assert.strictEqual(service.sessions.discover(guest, { role: "caster" }).length, 1);
+    assert.strictEqual(service.sessions.discover(guest, { team: "red", role: "healer" }).length, 0);
+    await service.sessions.leave(caster, match.id);
+    assert.strictEqual(service.sessions.discover(guest, { role: "healer" }).length, 1);
+    await service.sessions.join(guest, match.id, { team: "red", role: "healer" });
+    await disposeTeams();
+
     assert.ok(emitted.some((entry) => entry.name === "hmp:activities:started"));
     assert.ok(emitted.some((entry) => entry.name === "hmp:activities:completed"));
     assert.strictEqual(await dispose(), 0);
