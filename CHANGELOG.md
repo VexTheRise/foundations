@@ -5,6 +5,9 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-inventory` no longer skips later saves when a character logs back in while the previous session is still saving.
 ### Changed
 
 - `hmp-inventory` writes only the slots a change touches. Every add, remove, move, use and transfer deleted

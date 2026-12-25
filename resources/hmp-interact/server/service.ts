@@ -658,9 +658,16 @@ function createInteractService<P extends HmpInteractPlayer>(dependencies: Intera
             if (!Number.isSafeInteger(owner)) continue;
             const current = new Map<string, number>();
             const virtualWorld = Number(player.virtualWorld || 0);
+            let location: ReturnType<typeof locationContext>;
+            let locationRead = false;
             for (const definition of followed) {
                 if (definition.virtualWorld !== undefined && definition.virtualWorld !== virtualWorld) continue;
-                if (!player.position || !canRide(player, definition) || !matchesContext(definition, locationContext(player))) continue;
+                if (!player.position || !canRide(player, definition)) continue;
+                if (!locationRead) {
+                    location = locationContext(player);
+                    locationRead = true;
+                }
+                if (!matchesContext(definition, location)) continue;
                 const anchor = anchorOf(player, definition);
                 if (!anchor) continue;
                 const measured = distance(player.position, anchor);

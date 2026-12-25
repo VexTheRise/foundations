@@ -19,7 +19,7 @@ global.Imports = { get: (name) => {
     if (name === "hmp-lib") return {
         logger: { create: () => logger },
         config: { load: (_path, options) => options.defaults, env: { boolean: (_value, fallback) => fallback } },
-        player: { find: () => null },
+        player: { find: (name, player) => name === "me" ? player : null },
     };
     if (name === "hmp-mysql") return database;
     if (name === "hmp-core") return core;
@@ -72,4 +72,45 @@ current.handlers.get("hmp-progression:field-guide")(JSON.stringify({ characterId
 assert.deepStrictEqual(restored, [null]);
 assert.strictEqual(current.emits[0].payload.ok, true);
 current.handlers.get("resourceStop")("hmp-progression");
-console.log("hmp-progression bundle contract passed");
+async function commandFailures() {
+    const references = [];
+    const replies = [];
+    const admin = {
+        id: 7, nickname: "Admin",
+        sendChat: (message) => replies.push(message),
+        emit(name, raw) {
+            assert.strictEqual(name, "hmp-progression:request");
+            const request = JSON.parse(raw);
+            assert.strictEqual(request.operation, "levelBounds");
+            clientHandlers.get("hmp-progression:native-result")(admin, JSON.stringify({ ...request, ok: true, bounds: { start: 100 } }));
+        },
+    };
+    core.characters.active = () => ({ id: 42 });
+    database.update = async (sql, values) => {
+        assert.match(sql, /INSERT IGNORE INTO hmp_progression_rewards/);
+        references.push(values[0]);
+        throw new Error("lost reply");
+    };
+    for (const command of ["add", "set", "level"]) {
+        handlers.get("chatCommand")(admin, "", "progression", [command, "2"]);
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.strictEqual(references.length, 1);
+        const reference = references.pop();
+        assert.ok(reference.startsWith(`progression:command:${command}:`));
+        assert.strictEqual(replies.length, 1);
+        const message = replies.pop();
+        assert.ok(message.includes(reference));
+        assert.match(message, /lost reply/);
+    }
+    core.groups.has = async () => false;
+    core.groups.staff = async () => false;
+    handlers.get("chatCommand")(admin, "", "progression", ["add", "2"]);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.strictEqual(references.length, 0);
+    assert.deepStrictEqual(replies, ["[progression] You do not have permission to administer progression."]);
+}
+
+commandFailures().then(() => console.log("hmp-progression bundle contract passed")).catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+});

@@ -733,6 +733,30 @@ test("measures a moving interaction from where its entity is on the server when 
     assert.strictEqual(state.uses(), 2);
 });
 
+test("a moving scan reads each player's location once and refreshes it on the next scan", () => {
+    const { service, live, first, second, near, handler } = movingSetup();
+    for (const [id, areaId] of [[1, "Hogwarts"], [2, "Overland"]] as const) {
+        live.set(`npc:${id}`, { position: { x: 100, y: 0, z: 0 } });
+        service.register({ id: `talk.${id}`, resource: "test", label: "Talk", entity: { kind: "npc", id }, areaId, handler });
+    }
+    let area = "Hogwarts";
+    let reads = 0;
+    let failures = 0;
+    first.location = () => {
+        reads++;
+        return { areaId: area, regionId: "LibraryAnnex", destinationId: null, ...first.position, yaw: 0, revision: 1 };
+    };
+    second.location = () => { failures++; throw new Error("location unavailable"); };
+    service.scanEntities();
+    assert.deepStrictEqual(near(first).at(-1)?.near, [{ id: "talk.1", distance: 100 }]);
+    assert.deepStrictEqual([reads, failures], [1, 1]);
+    area = "Overland";
+    service.scanEntities();
+    assert.deepStrictEqual(near(first).at(-1)?.near, [{ id: "talk.2", distance: 100 }]);
+    assert.deepStrictEqual([reads, failures], [2, 2]);
+    assert.ok(near(second).every((message) => message.near.length === 0));
+});
+
 test("tells each player which moving interactions are near only when that changes, never themselves", () => {
     const state = movingSetup();
     assert.strictEqual(state.ticks(), 0, "no timer before a moving interaction");

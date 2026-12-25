@@ -196,13 +196,15 @@ function createNativeBridge(options: { repository: Repository; core: Core; logge
         loading.add(player.id);
         unattached.set(player.id, false);
         try {
+            const id = Number(character.id);
+            const writing = writes.has(id);
             const rows = sanitizeRows(await repository.loadNative(character.id));
             applyGearCapacity(player);
             const replaced = await callbackCall(player, "replace", rows);
             // The authoritative rows are this character's from here, whether or not the client confirms them.
             unattached.delete(player.id);
-            active.set(player.id, Number(character.id));
-            stored.set(Number(character.id), { digest: digest(rows) });
+            active.set(player.id, id);
+            if (!writing && !writes.has(id)) stored.set(id, { digest: digest(rows) });
             await waitForApplied(player, replaced);
             return true;
         } finally { loading.delete(player.id); }
