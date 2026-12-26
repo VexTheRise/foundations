@@ -1820,6 +1820,25 @@ function hasBroom(player) {
     catch (_) { return false; }   // unreadable inventory: grant, since a spare beats none
 }
 
+// A trip to the pitch and a kickoff can overlap before inventory shows the broom.
+// A player id can be reused while the previous grant is still settling.
+const broomGrants = new Map();
+async function ensureBroom(player) {
+    const id = player.id;
+    if (broomGrants.has(id)) return;
+    const token = Symbol();
+    broomGrants.set(id, token);
+    try {
+        if (!hasBroom(player)) await Inventory.native.give(player, CONFIG.broomItem, 1);
+    } finally {
+        if (broomGrants.get(id) === token) broomGrants.delete(id);
+    }
+}
+
+function requestBroom(player) {
+    void ensureBroom(player).catch((error) => logger.warn(`Broom grant failed: ${error}`));
+}
+
 /** On the deck at the centre, fanned a little by id so a crowd does not arrive inside itself. */
 function pitchArrival(player) {
     const lane = ((player && player.id) || 0) % 5;
@@ -1831,10 +1850,7 @@ function goToPitch(player) {
     const at = pitchArrival(player);
     try { player.teleport(at.x, at.y, at.z); }
     catch (err) { console.error(`[QUIDDITCH] teleport to pitch failed for ${player.id}: ${err}`); return false; }
-    if (!hasBroom(player)) {
-        void Inventory.native.give(player, CONFIG.broomItem, 1)
-            .catch((error) => logger.warn(`Broom grant failed: ${error}`));
-    }
+    requestBroom(player);
     try { player.emit("quidditch:notice", JSON.stringify({ text: "The pitch. Mount your broom to fly." })); } catch (_) {}
     return true;
 }
@@ -1846,14 +1862,7 @@ function briefSeat(seat, i) {
         catch (err) { console.error(`[QUIDDITCH] ${what} failed for ${seat.player.id}: ${err}`); return false; }
     };
 
-    // One broom per player, not one per match. Granting unconditionally handed out a fresh broom
-    // every kickoff and the resource never takes any of them back.
-    step("broom grant", () => {
-        if (!hasBroom(seat.player)) {
-            void Inventory.native.give(seat.player, CONFIG.broomItem, 1)
-                .catch((error) => logger.warn(`Broom grant failed: ${error}`));
-        }
-    });
+    requestBroom(seat.player);
     step("teleport", () => seat.player.teleport(spawn.x, spawn.y, spawn.z));
     const briefed = step("setup", () => seat.player.emit("quidditch:setup", JSON.stringify({
         mode: S.mode,
@@ -3109,7 +3118,10 @@ Events.onClient("quidditch:lobbyOpen", (player) => {
     if (LOBBY && lobbyEligible(player)) openLobbyMenu(player);
 });
 
+Events.on("hmp:character:unloaded", ({ session }) => { broomGrants.delete(session.playerId); });
+Events.on("hmp:session:ended", (session) => { broomGrants.delete(session.playerId); });
 Events.on("playerDisconnect", (player) => {
+    broomGrants.delete(player.id);
     if (LOBBY) {
         LOBBY.picks.delete(player.id);
         // The referee leaving would otherwise strand a lobby nobody can start or cancel.
@@ -3134,6 +3146,7 @@ Events.on("playerDisconnect", (player) => {
 // World objects belong to the server, not the script, so a hot reload would otherwise strand them.
 Events.on("resourceStop", (name) => {
     if (name && name !== RESOURCE) return;
+    broomGrants.clear();
     if (LOBBY) closeLobby("Quidditch resource stopped.");
     if (S) endSession("resource stopped");
     placeBanners([]);
