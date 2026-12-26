@@ -53,10 +53,20 @@ assert.ok(handlers.has("chatCommand"));
 assert.ok(clientHandlers.has("hmp-business:action"));
 assert.strictEqual(exportsSeen.get("status")().state, "starting");
 const manager = { id: 5, sent: [], emit(name, payload) { this.sent.push({ name, payload }); } };
+const unhandled = [];
+const onUnhandled = (error) => unhandled.push(error);
+process.on("unhandledRejection", onUnhandled);
 const screenAction = commands.get("business")({ player: manager, args: [], reply() {} }).then(async () => {
+    manager.sent.length = 0;
+    clientHandlers.get("hmp-business:action")(manager, JSON.stringify({ action: { toString: null } }));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.strictEqual(unhandled.length, 0, "malformed hmp-business:action must not trigger unhandledRejection");
+    assert.strictEqual(manager.sent.at(-1)?.name, "hmp-business:error");
     manager.sent.length = 0;
     clientHandlers.get("hmp-business:action")(manager, { action: "refresh" });
     await new Promise((resolve) => setImmediate(resolve));
+    process.off("unhandledRejection", onUnhandled);
+    assert.deepStrictEqual(unhandled, []);
     return manager.sent;
 });
 

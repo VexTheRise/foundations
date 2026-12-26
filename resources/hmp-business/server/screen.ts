@@ -14,8 +14,17 @@ interface ScreenDependencies {
 
 type Payload = Record<string, unknown>;
 
-const clean = (value: unknown, limit = 191): string => String(value ?? "").trim().slice(0, limit);
-const number = (value: unknown, fallback = 0): number => Number.isFinite(Number(value)) ? Number(value) : fallback;
+const clean = (value: unknown, limit = 191): string => (
+    typeof value === "string" || typeof value === "number" || typeof value === "boolean"
+        ? String(value).trim().slice(0, limit)
+        : ""
+);
+const number = (value: unknown, fallback = 0): number => {
+    if (typeof value !== "number" && typeof value !== "string") return fallback;
+    if (typeof value === "string" && !value.trim()) return fallback;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : fallback;
+};
 const boolean = (value: unknown): boolean => value === true || value === "true" || value === 1 || value === "1";
 const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
@@ -127,9 +136,10 @@ function createBusinessScreen(dependencies: ScreenDependencies) {
 
     async function perform(player: Player, raw: unknown): Promise<boolean> {
         if (!open.has(player.id)) return false;
-        const payload = raw && typeof raw === "object" ? raw as Payload : {};
-        const action = clean(payload.action, 40);
+        let action = "";
         try {
+            const payload = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Payload : {};
+            action = clean(payload.action, 40);
             if (action === "select") { await push(player, "hmp-business:model", payload.businessId); return true; }
             if (action === "refresh") { await push(player); return true; }
             if (action === "create-business") {
@@ -235,7 +245,7 @@ function createBusinessScreen(dependencies: ScreenDependencies) {
             return true;
         } catch (error) {
             logger.warn(`[hmp-business] screen action '${action}' failed for #${player.id}: ${messageOf(error)}`);
-            player.emit("hmp-business:error", JSON.stringify({ message: messageOf(error) }));
+            try { player.emit("hmp-business:error", JSON.stringify({ message: messageOf(error) })); } catch (_) { /* disconnected */ }
             return false;
         }
     }

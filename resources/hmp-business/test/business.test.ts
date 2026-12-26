@@ -752,3 +752,45 @@ test("creates the configured businesses when a later start succeeds", async () =
     await new Promise((resolve) => setImmediate(resolve));
     assert.strictEqual(state.service.businesses.list().length, 1);
 });
+
+test("rejects malformed console action payloads without unhandled rejections and keeps subsequent actions working", async () => {
+    const state = setup();
+    await pippins(state);
+    const errors: string[] = [];
+    const models: unknown[] = [];
+    let failEmit = false;
+    const manager = {
+        ...state.josh,
+        emit: (name: string, payload: string) => {
+            if (failEmit) throw new Error("Entity handle gone");
+            if (name === "hmp-business:error") errors.push(JSON.parse(payload).message);
+            if (name === "hmp-business:model") models.push(JSON.parse(payload));
+        },
+    } as Player;
+    const screen = createBusinessScreen({
+        service: state.service,
+        core: { characters: { active: () => ({ id: 12 }) }, groups: { staff: async () => false } } as never,
+        inventory: { items: { list: () => [] } } as never,
+        banking: { currencies: { get: () => null, list: () => [] } } as never,
+        jobs: { jobs: { get: () => null, list: () => [] }, employment: { employees: async () => [] }, duty: { list: () => [] } } as never,
+        prices: { floor: 1, ceiling: 100000, ceilings: {}, buybacks: { enabled: false, maxRatio: 0.5, referenceValues: {} } },
+        adminGroups: [],
+        logger: { info() {}, warn() {}, error() {} } as never,
+    });
+    assert.strictEqual(await screen.show(manager), true);
+
+    // Non-primitive objects in action, string, and numeric fields must not reject the Promise.
+    assert.strictEqual(await screen.perform(manager, JSON.parse('{"action":{"toString":null}}')), false);
+    assert.strictEqual(await screen.perform(manager, JSON.parse('{"action":"set-offer","shopId":{"toString":null},"offerId":{"toString":null},"buyPrice":{"valueOf":null,"toString":null}}')), false);
+    assert.ok(errors.length >= 2);
+
+    // Even if player.emit throws while reporting a failed action (disconnected player), perform resolves false cleanly.
+    failEmit = true;
+    assert.strictEqual(await screen.perform(manager, { action: "unknown" }), false);
+    failEmit = false;
+
+    // A healthy management action immediately afterwards still succeeds.
+    assert.strictEqual(await screen.perform(manager, { action: "set-offer", shopId: "hogsmeade", offerId: "wiggenweld", buyPrice: 31, maxQuantity: 8 }), true);
+    assert.strictEqual(state.service.offers.get("pippins", "hogsmeade", "wiggenweld")!.buyPrice, 31);
+    assert.ok(models.length >= 1);
+});
