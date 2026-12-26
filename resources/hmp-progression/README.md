@@ -53,10 +53,12 @@ await progression.add(player, 250, {
 });
 ```
 
-`talents.purchase` asks the player's native tree to validate the talent's prerequisites, then records
-the entitlement and spends exactly one Foundations talent point. `talents.grant` is the administrative
-path: it deliberately ignores native purchase gates and costs no point. Revocations are retained as
-tombstones so a talent cannot return from the local save on reconnect.
+`talents.purchase` checks the level of all 48 built-in tree talents and, when `hmp-spells` is
+running, the required spell. The game handles Room of Requirement tool-wheel locks and IDs added
+by mods. The eight built-in General and ChallengeReward entries are unavailable for purchase.
+The transaction checks level where applicable and spends one point. A later sync failure is logged
+and the purchase stands. `talents.grant` remains available to administrators without spending a point.
+Revocations are retained as tombstones so a talent cannot return from the local save on reconnect.
 
 ## Floo flames
 

@@ -5,6 +5,12 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-progression` checks level and available spell unlocks for built-in talent purchases and
+  keeps the eight non-tree rewards out of the purchase path. Mod talents still go to the game.
+  A sync failure after payment no longer rolls back the purchase on the client.
+
 ## [0.17.0] - 2026-12-26
 
 **Update as soon as you can: this release closes several ways to abuse a server.** Thanks to VexTheRise for
