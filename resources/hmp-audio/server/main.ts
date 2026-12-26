@@ -98,6 +98,26 @@ Events.onClient("hmp-audio:ready", (player: HmpAudioPlayer) => {
     syncCatalog(player);
     sendVoice(player);
 });
+
+async function isAdmin(player: HmpAudioPlayer): Promise<boolean> {
+    const api = core();
+    if (!api || typeof api.groups?.staff !== "function") return false;
+    const id = player.id;
+    try {
+        return await api.groups.staff(player, config.adminGroups);
+    } catch (error) {
+        const code = error && typeof error === "object" && "code" in error ? (error as { code?: unknown }).code : undefined;
+        if (code !== "HMP_CORE_SESSION_MISSING") {
+            logger.warn(`Could not verify audio command permission for #${id}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        return false;
+    }
+}
+
+function resolveCommandEvent(event: string): string | null {
+    try { return audio.catalog.resolve(event); } catch { return null; }
+}
+
 Events.on("playerConnect", syncCatalog);
 Events.on("playerDisconnect", (player: HmpAudioPlayer) => audio.sounds.release({ resource: "hmp-audio", id: `command-${player.id}` }));
 Events.on("resourceStop", (name?: string) => {
@@ -114,6 +134,7 @@ if (config.enableCommands) {
         aliases: ["sounds"],
         usage: `/${config.command} <list [search]|play <event> [range]|local <event>|stop <handle>|status>`,
         description: "Inspect and test Foundations audio.",
+        guard: async ({ player }) => (await isAdmin(player)) || "You do not have permission to use audio commands.",
     }, ({ player, args, invokedAs, reply, usage }) => {
         const action = String(args.shift() || (invokedAs === "sounds" ? "list" : "status")).toLowerCase();
         const owner = { resource: "hmp-audio", id: `command-${player.id}` };
@@ -130,17 +151,40 @@ if (config.enableCommands) {
         if (action === "play") {
             const event = args[0];
             if (!event || !player.position) return reply(usage);
-            const range = args[1] === undefined ? undefined : Math.min(Number(args[1]), config.defaultRange);
+            if (config.defaultRange <= 0) {
+                reply("Positional /audio play requires a positive defaultRange; use /audio local instead.");
+                return;
+            }
+            let range = config.defaultRange;
+            if (args[1] !== undefined) {
+                const requested = Number(args[1]);
+                if (!Number.isFinite(requested) || requested <= 0) {
+                    reply("Range must be a positive number of centimetres (range 0 is not allowed from the chat command).");
+                    return;
+                }
+                range = Math.min(requested, config.defaultRange);
+            }
+            const resolved = resolveCommandEvent(event);
+            if (!resolved) {
+                reply("Event name must be a non-empty string up to 200 characters.");
+                return;
+            }
             audio.sounds.release(owner);
-            const handle = audio.sounds.playAt(owner, event, player.position, { range });
-            reply(handle ? `Playing '${audio.catalog.resolve(event)}' at your position as ${handle}.` : `The engine refused '${audio.catalog.resolve(event)}'.`);
+            const handle = audio.sounds.playAt(owner, resolved, player.position, { range });
+            reply(handle ? `Playing '${resolved}' at your position as ${handle}.` : `The engine refused '${resolved}'.`);
             return;
         }
         if (action === "local") {
             const event = args[0];
             if (!event) return reply(usage);
-            const handle = audio.sounds.playForPlayer(owner, player, event);
-            reply(handle ? `Playing '${audio.catalog.resolve(event)}' privately as ${handle}.` : `The engine refused '${audio.catalog.resolve(event)}'.`);
+            const resolved = resolveCommandEvent(event);
+            if (!resolved) {
+                reply("Event name must be a non-empty string up to 200 characters.");
+                return;
+            }
+            audio.sounds.release(owner);
+            const handle = audio.sounds.playForPlayer(owner, player, resolved);
+            reply(handle ? `Playing '${resolved}' privately as ${handle}.` : `The engine refused '${resolved}'.`);
             return;
         }
         if (action === "stop") {

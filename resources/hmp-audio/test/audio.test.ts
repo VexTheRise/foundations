@@ -1,11 +1,14 @@
 import assert = require("node:assert");
+import configModule = require("../server/config");
 import serverModule = require("../server/service");
 import clientModule = require("../client/service");
 import dialogueModule = require("../server/dialogue");
 import voiceStoreModule = require("../server/voice");
 import sharedVoiceModule = require("../shared/voice");
+import type { HmpLibServer } from "../../hmp-lib/types";
 import type { HmpAudioDialoguePolicy, HmpAudioPlayer } from "../types";
 
+const { loadConfig } = configModule;
 const { createAudioService } = serverModule;
 const { normalizeDialogue } = dialogueModule;
 const { createAudioClient } = clientModule;
@@ -37,6 +40,7 @@ function run(): void {
             oneShotHandleMs: 5000,
             enableCommands: false,
             command: "audio",
+            adminGroups: [{ key: "admin", minimumGrade: 1 }],
             dialogue: {},
             voiceVolume: { enabled: true, upKey: "pageup", downKey: "pagedown", step: 10, label: "Voices" },
         },
@@ -142,7 +146,7 @@ function run(): void {
             get dialoguePolicy() { return { ...host }; },
             setDialoguePolicy: (patch: Partial<HmpAudioDialoguePolicy>) => { writes.push(patch); Object.assign(host, patch); return true; },
         },
-        config: { aliases: { click: "UI_Menu_Select" }, defaultRange: 1, maxActivePerOwner: 1, oneShotHandleMs: 1000, enableCommands: false, command: "audio", dialogue: { floo: false }, voiceVolume: { enabled: true, upKey: "pageup", downKey: "pagedown", step: 10, label: "Voices" } },
+        config: { aliases: { click: "UI_Menu_Select" }, defaultRange: 1, maxActivePerOwner: 1, oneShotHandleMs: 1000, enableCommands: false, command: "audio", adminGroups: [{ key: "admin", minimumGrade: 1 }], dialogue: { floo: false }, voiceVolume: { enabled: true, upKey: "pageup", downKey: "pagedown", step: 10, label: "Voices" } },
     });
     assert.deepStrictEqual(writes.splice(0), [{ floo: false }], "the configured speakers are applied at start");
     host.player = "nonverbal"; // another resource's own call
@@ -252,7 +256,27 @@ async function failedVoiceVolume(): Promise<void> {
     assert.deepStrictEqual(writes, [1.5, 1.5, 0.75, 0.75]);
 }
 
+function configChecks(): void {
+    const load = (overrides: Record<string, unknown> = {}) => loadConfig({
+        text: { clean: (value: unknown) => String(value ?? "").trim() },
+        config: {
+            load: (_path: string, options: { defaults: Record<string, unknown> }) => ({ ...options.defaults, ...overrides }),
+            env: { boolean: (_value: unknown, fallback: boolean) => fallback },
+        },
+    } as unknown as HmpLibServer<HmpAudioPlayer>, { env: {} });
+
+    const defaults = load();
+    assert.deepStrictEqual(defaults.adminGroups, [{ key: "admin", minimumGrade: 1 }], "audio commands default to admin grade 1");
+    const custom = load({ adminGroups: [{ key: " Staff ", minimumGrade: 2 }], defaultRange: 0 });
+    assert.deepStrictEqual(custom.adminGroups, [{ key: "staff", minimumGrade: 2 }]);
+    assert.strictEqual(custom.defaultRange, 0, "programmatic defaultRange 0 remains allowed");
+    assert.throws(() => load({ adminGroups: "admin" }), /adminGroups must be an array/);
+    assert.throws(() => load({ adminGroups: [null] }), /must be an object/);
+    assert.throws(() => load({ adminGroups: [{ key: "   " }] }), /non-empty string/);
+}
+
 run();
+configChecks();
 voiceVolumes().then(failedVoiceVolume).then(() => console.log("hmp-audio tests passed"), (error) => {
     console.error(error);
     process.exit(1);

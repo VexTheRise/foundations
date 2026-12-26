@@ -82,6 +82,10 @@ await Shops.shops.open(player, "gladrags");
 The UI presents at most 24 offers. Prices, balances, stock, owned counts and enabled actions are built
 on the server. The client only answers the exact menu/input/confirmation requests offered by
 `hmp-ui`; it never sends a price, currency, item name or arbitrary purchase payload.
+When a menu opens inside the shop's interaction range, the server rechecks the player's position,
+area and region between prompts and before starting the transaction. Walking away cancels the trade.
+Commands, quests and NPCs can still use `shops.open` away from the counter. All menus stay bound
+to the same character and virtual world.
 
 ## Direct transactions
 
