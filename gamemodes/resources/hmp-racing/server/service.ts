@@ -105,7 +105,7 @@ export function createRacingService(dependencies: RacingDependencies) {
     }
 
     function everyone(record: RaceRecord, message: string): void {
-        for (const racer of record.racers) tell(racer.playerId, message);
+        for (const racer of record.racers) if (byPlayer.get(racer.playerId) === record.sessionId) tell(racer.playerId, message);
     }
 
     function gates(record: RaceRecord, playerId: number): GateState {
@@ -173,9 +173,11 @@ export function createRacingService(dependencies: RacingDependencies) {
     function release(record: RaceRecord): void {
         clearTimers(record);
         record.phase = "done";
-        for (const racer of record.racers) {
-            restore(record, racer.playerId);
-            if (byPlayer.get(racer.playerId) === record.sessionId) byPlayer.delete(racer.playerId);
+        // Results keep the original grid. A disconnected racer's number may be in another race now.
+        for (const { playerId } of record.racers) {
+            if (byPlayer.get(playerId) !== record.sessionId) continue;
+            restore(record, playerId);
+            byPlayer.delete(playerId);
         }
         races.delete(record.sessionId);
     }
@@ -203,8 +205,7 @@ export function createRacingService(dependencies: RacingDependencies) {
             if (!record) return;
             // The last disconnect cancels the activity instead of calling onLeft.
             if (player && !session.participants.length && record.phase === "racing") {
-                record.race?.leave(player.id);
-                void finish(record, false);
+                left(session.id, player.id);
             } else release(record);
         },
         onCompleted: ({ session }) => { const record = races.get(session.id); if (record) release(record); },

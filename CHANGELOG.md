@@ -7,6 +7,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-racing` and `hmp-expeditions` no longer close a new run's HUD or release its countdown
+  hold when a previous run ends after a disconnect and the player number has been reused.
 - In-game edits to a race or expedition keep the previous course playable until every new gate
   or stage is saved. An interrupted edit no longer mixes old and new positions.
 - The `/business` console keeps what its forms do not show. Saving a counter erased its description, and changing an
