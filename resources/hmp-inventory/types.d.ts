@@ -125,8 +125,13 @@ export interface HmpInventoryUseContext<P = HmpInventoryPlayer> {
     item: HmpItemDefinition<P>;
     slot: number;
     metadata: Record<string, unknown>;
+    /** Read these two; another resource holds a copy, so setting them there does nothing. */
     cancelled: boolean;
     consume: boolean;
+    /** Refuses the use, from any resource, until the handler or listener returns or its promise settles. */
+    cancel(): void;
+    /** Whether an accepted use takes the item; starts as the definition's `consumable`. */
+    setConsume(consume: boolean): void;
 }
 
 export interface HmpItemDefinition<P = HmpInventoryPlayer> {
