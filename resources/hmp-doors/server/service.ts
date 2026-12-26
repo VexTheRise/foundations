@@ -349,6 +349,11 @@ function createDoorService<P extends HmpDoorPlayer>(dependencies: DoorDependenci
     return Object.freeze({
         policy: Object.freeze({ resolve, sync, syncAll }),
         grants: Object.freeze({ list, grant, revoke, clear }),
+        disconnect(player: P) {
+            const id = Number(player.id);
+            syncing.delete(id);
+            synced.delete(id);
+        },
         unlockRequested,
         gateSolved,
         forgetShared,

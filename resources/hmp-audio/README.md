@@ -187,7 +187,9 @@ Copy `examples/config/data/hmp-audio.json` to the server's `data` directory. Sup
 - `defaultRange` — default positional delivery range in centimetres;
 - `maxActivePerOwner` — guard against an owner leaking handles;
 - `oneShotHandleMs` — how long a one-shot remains stoppable and visible to diagnostics;
-- `enableCommands` and `command` — enable the self-scoped `/audio` test command;
+- `enableCommands`, `command`, and `adminGroups` — enable the `/audio` diagnostic command for members
+  of the configured `hmp-core` staff groups (`[{ "key": "admin", "minimumGrade": 1 }]` by default,
+  verified via `core.groups.staff`; without `hmp-core` the command fails closed);
 - `dialogue` — the game's own spoken lines, by who says them (see above);
 - `voiceVolume` — `enabled` (`true` by default; `false` binds no keys for anyone), `upKey` and `downKey`,
   the key names `Key.bind` takes that turn voice chat up and down
@@ -197,9 +199,11 @@ Copy `examples/config/data/hmp-audio.json` to the server's `data` directory. Sup
   players may rebind on the game's Controls page.
 
 `/audio list`, `/audio play <event> [range]`, `/audio local <event>`, `/audio stop <handle>`, and
-`/audio status` only inspect or play sounds for the caller: `play` reaches no further than `defaultRange`
-(a shorter range is kept) and replaces the caller's last test sound. The resource deliberately does not ship a
-public server-wide sound, bank, or stop-all command.
+`/audio status` (including the `/sounds` alias) require a verified member of a configured staff group
+and a running `hmp-core`. `play` requires a positive range capped at `defaultRange`
+(rejecting `0`, negative, and non-finite values, and refusing positional `play` when `defaultRange` is
+`0`), and both `play` and `local` replace the caller's last test sound. The resource deliberately does
+not ship a public server-wide sound, bank, or stop-all command.
 
 Environment overrides are `HMP_AUDIO_CONFIG`, `HMP_AUDIO_RANGE`, `HMP_AUDIO_MAX_ACTIVE`,
 `HMP_AUDIO_HANDLE_MS`, `HMP_AUDIO_COMMANDS`, and `HMP_AUDIO_COMMAND`.

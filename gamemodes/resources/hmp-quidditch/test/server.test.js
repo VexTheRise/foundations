@@ -281,6 +281,13 @@ const chat = (player, ...args) => handlers.get("chatCommand")(player, `/quidditc
     admin.position = { x: ball.opts.x, y: ball.opts.y, z: ball.opts.z };
     tick();
     handlers.get("client:quidditch:pickup")(admin);
+    const pickupPosition = admin.position;
+    admin.position = null;
+    tick();
+    handlers.get("client:quidditch:throw")(admin, { x: 1, y: 0, z: 0 });
+    assert.deepStrictEqual(launches, [], "a throw used a stale position");
+    admin.position = pickupPosition;
+    tick();
     handlers.get("client:quidditch:throw")(admin, { x: 1 });
     assert.deepStrictEqual(launches, [], "a throw with a partial aim launched the quaffle");
     handlers.get("client:quidditch:throw")(admin, { x: 1, y: 0, z: 0 });
@@ -326,6 +333,30 @@ const chat = (player, ...args) => handlers.get("chatCommand")(player, `/quidditc
     stop("test");
     await flush();
     admin.position = guest.position = { x: 0, y: 0, z: 0 };
+
+    // A missed sample breaks the hold immediately. A fresh position starts a full new hold.
+    start(admin, "snitchHunt", true);
+    await flush();
+    const target = [...objects.values()].find((o) => o.model === SNITCH).position;
+    admin.events = [];
+    for (const bad of [null, { ...target, x: NaN }, { ...target, y: Infinity }, { get z() { throw new Error("unavailable"); } }]) {
+        admin.position = { ...target };
+        for (let i = 0; i < holdTicks; i++) tick();
+        admin.position = bad;
+        tick();
+        tick();
+        assert.deepStrictEqual(emitted(admin, "quidditch:snitchCaught"), []);
+        assert.deepStrictEqual(emitted(admin, "quidditch:catching").map(event => event.on), [true, false]);
+        admin.events = [];
+    }
+    admin.position = { ...target };
+    for (let i = 0; i < holdTicks; i++) tick();
+    assert.deepStrictEqual(emitted(admin, "quidditch:snitchCaught"), []);
+    tick();
+    assert.deepStrictEqual(emitted(admin, "quidditch:snitchCaught"), [{ by: admin.id }]);
+    stop("test");
+    await flush();
+    admin.position = { x: 0, y: 0, z: 0 };
 
     // The activity queue can still be creating the first match when the next one takes the pitch.
     const sessions = services["hmp-activities"].sessions;

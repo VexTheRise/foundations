@@ -56,6 +56,12 @@ export interface TalentMutation {
     reason: string;
 }
 
+export interface SpellPolicyReader {
+    policy: {
+        resolve(player: Player): Promise<{ policy?: { unlockSpells?: ReadonlyArray<string> } }>;
+    };
+}
+
 /** One row of the game's misc save data, as playerSaveDataWritten reports it and player.setSaveData writes it. */
 export interface GameSaveRow {
     owner: string;
@@ -76,7 +82,7 @@ export interface ProgressionRepository {
     talents(characterId: number, includeRevoked: boolean): Promise<HmpManagedTalent[]>;
     talent(characterId: number, talentId: string, tx?: HmpMySQLTransaction, lock?: boolean): Promise<HmpManagedTalent | null>;
     mutateTalent(mutation: TalentMutation): Promise<HmpManagedTalent>;
-    purchaseTalent(mutation: TalentMutation): Promise<HmpManagedTalent>;
+    purchaseTalent(mutation: TalentMutation, levelRequirement?: number): Promise<HmpManagedTalent>;
     resetTalents(characterId: number, mutation: Omit<TalentMutation, "characterId" | "talentId" | "level" | "status" | "acquisition">): Promise<number>;
     setTalentPoints(characterId: number, points: number): Promise<HmpProgressionProfile>;
     flooFlames(characterId: number): Promise<string[]>;
@@ -102,6 +108,7 @@ export interface ProgressionDependencies {
     logger: Logger;
     config: ProgressionConfig;
     migrations: HmpMySQLMigration[];
+    spells?: () => SpellPolicyReader | null;
     now?: () => number;
     setTimer?: typeof setTimeout;
     clearTimer?: typeof clearTimeout;

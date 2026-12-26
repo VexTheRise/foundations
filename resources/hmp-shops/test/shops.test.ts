@@ -1,4 +1,5 @@
 import assert = require("node:assert");
+import position = require("../../hmp-lib/shared/position");
 import { test } from "node:test";
 import configModule = require("../server/config");
 import normalizeModule = require("../shared/normalize");
@@ -13,7 +14,18 @@ const { createShopsService } = serviceModule;
 function setup() {
     let clock = 1000;
     let nextTransactionId = 1;
-    const player = { id: 7, nickname: "Poppy", position: { x: 0, y: 0, z: 0 }, emit() {}, teleport: () => 0 } as Player;
+    let activeCharacterId: number | null = 12;
+    let currentLocation: { areaId: string; regionId: string } | null | undefined = undefined;
+    const player = {
+        id: 7,
+        nickname: "Poppy",
+        connected: true,
+        position: { x: 0, y: 0, z: 0 },
+        virtualWorld: 0,
+        location: () => currentLocation ?? { areaId: "Hogsmeade", regionId: "HighStreet" },
+        emit() {},
+        teleport: () => 0,
+    } as unknown as Player;
     const counts = new Map<string, number>([["native:galleons", 100], ["potion", 2], ["ingredient", 0]]);
     const stocks = new Map<string, number>();
     const transactions = new Map<string, HmpShopTransaction>();
@@ -27,7 +39,7 @@ function setup() {
     const inputChoices: Array<Record<string, string | number | boolean> | null> = [];
     const alertChoices: Array<"confirm" | "cancel" | null> = [];
     const failAdds = new Map<string, number>();
-    const hooks: { onAlert?: () => "confirm" } = {};
+    const hooks: { onContext?: (call: number) => void; onAlert?: () => "confirm"; resolvePlayer?: (id: number) => Player | null } = {};
 
     const repository: ShopsRepository = {
         async migrate() {},
@@ -100,8 +112,9 @@ function setup() {
     };
 
     const service = createShopsService({
+        position,
         repository,
-        core: { characters: { active: () => ({ id: 12 }) }, groups: { has: async () => true } } as never,
+        core: { characters: { active: () => (activeCharacterId === null ? null : { id: activeCharacterId }) }, groups: { has: async () => true } } as never,
         inventory: inventory as never,
         interact: {
             register(definition: { id: string }) {
@@ -111,7 +124,12 @@ function setup() {
         } as never,
         ui: {
             notify(_player: Player, value: unknown) { notifications.push(value); return true; },
-            async context(_player: Player, value: unknown) { menus.push(value); return contextChoices.shift() ?? null; },
+            async context(_player: Player, value: unknown) {
+                menus.push(value);
+                const choice = contextChoices.shift() ?? null;
+                hooks.onContext?.(menus.length);
+                return choice;
+            },
             async input(_player: Player, value: unknown) { inputs.push(value); return inputChoices.shift() ?? null; },
             async alert(_player: Player, value: unknown) { alerts.push(value); return hooks.onAlert?.() ?? alertChoices.shift() ?? null; },
         } as never,
@@ -119,11 +137,14 @@ function setup() {
         logger: { info: () => true, warn: () => true, error: () => true },
         migrations: [],
         now: () => clock,
+        resolvePlayer: (id) => (hooks.resolvePlayer ? hooks.resolvePlayer(id) : null),
     });
 
     return {
         service, repository, player, counts, stocks, transactions, interactions, notifications, menus, inputs, alerts, emitted,
         contextChoices, inputChoices, alertChoices, hooks, failAdd(name: string, times = 1) { failAdds.set(name, times); },
+        setCharacter(id: number | null) { activeCharacterId = id; },
+        setLocation(next: { areaId: string; regionId: string } | null | undefined) { currentLocation = next; },
         advance(ms: number) { clock += ms; },
     };
 }
@@ -404,6 +425,7 @@ function multiCharacterSetup() {
     };
 
     const service = createShopsService({
+        position,
         repository,
         core: {
             characters: { active: (target: Player | number) => activeByPlayer.get(typeof target === "number" ? target : target.id) ?? null },
@@ -648,4 +670,200 @@ test("a trade that never ends holds up a character switch for ten seconds at mos
     context.mock.timers.tick(1);
     await new Promise((resolve) => setImmediate(resolve));
     assert.strictEqual(unloaded, true);
+});
+
+test("rejects buy and sell confirmation after leaving the shop radius, and still succeeds in range", async () => {
+    const state = setup();
+    await state.service.start();
+    state.service.shops.register(shop());
+
+    // Buy: walk out of radius while confirmation alert is open.
+    state.contextChoices.push("potion", "buy");
+    state.inputChoices.push({ quantity: 2 });
+    state.hooks.onAlert = () => { state.player.position = { x: 600, y: 0, z: 0 }; return "confirm"; };
+    assert.strictEqual(await state.service.shops.open(state.player, "potions"), null);
+    assert.strictEqual(state.counts.get("native:galleons"), 100, "remote buy must not debit Galleons");
+    assert.strictEqual(state.counts.get("potion"), 2, "remote buy must not add items");
+    assert.strictEqual(await state.service.stock.get("potions", "potion"), 5, "remote buy must not reserve stock");
+    assert.strictEqual(state.transactions.size, 0, "remote buy must not create a ledger row");
+    assert.match(JSON.stringify(state.notifications.at(-1)), /too far|left|range/i);
+
+    // Sell: walk back in range to open, then walk out before confirming.
+    state.player.position = { x: 50, y: 0, z: 0 };
+    state.contextChoices.push("potion", "sell");
+    state.inputChoices.push({ quantity: 1 });
+    state.hooks.onAlert = () => { state.player.position = { x: 0, y: 300, z: 0 }; return "confirm"; };
+    assert.strictEqual(await state.service.shops.open(state.player, "potions"), null);
+    assert.strictEqual(state.counts.get("native:galleons"), 100, "remote sell must not credit Galleons");
+    assert.strictEqual(state.counts.get("potion"), 2, "remote sell must not remove items");
+    assert.strictEqual(await state.service.stock.get("potions", "potion"), 5, "remote sell must not change stock");
+    assert.strictEqual(state.transactions.size, 0, "remote sell must not create a ledger row");
+
+    // Early cancel: walking away after offer selection cancels before later prompts appear.
+    state.player.position = { x: 0, y: 0, z: 0 };
+    state.hooks.onAlert = undefined;
+    const menusBefore = state.menus.length;
+    const alertsBefore = state.alerts.length;
+    state.contextChoices.push("potion", "buy");
+    state.hooks.onContext = (call) => { if (call === menusBefore + 1) state.player.position = { x: 500, y: 0, z: 0 }; };
+    assert.strictEqual(await state.service.shops.open(state.player, "potions"), null);
+    assert.strictEqual(state.menus.length, menusBefore + 1, "direction menu must not open once out of range");
+    assert.strictEqual(state.alerts.length, alertsBefore);
+    state.hooks.onContext = undefined;
+    state.contextChoices.length = 0;
+
+    // Positive control: returning within radius lets normal purchase succeed.
+    state.player.position = { x: 200, y: 0, z: 0 };
+    state.contextChoices.push("potion", "buy");
+    state.inputChoices.push({ quantity: 2 });
+    state.alertChoices.push("confirm");
+    const completed = await state.service.shops.open(state.player, "potions");
+    assert.strictEqual(completed?.status, "completed");
+    assert.strictEqual(state.counts.get("native:galleons"), 80);
+    assert.strictEqual(state.counts.get("potion"), 4);
+    assert.strictEqual(await state.service.stock.get("potions", "potion"), 3);
+});
+
+test("cancels pending shop flow on world, area, character change, or disconnect before confirmation", async () => {
+    const state = setup();
+    await state.service.start();
+    state.service.shops.register({
+        ...shop(),
+        interaction: { position: { x: 0, y: 0, z: 0 }, radius: 250, areaId: "Hogsmeade", regionId: "HighStreet" },
+    });
+
+    // Virtual world change before confirmation.
+    state.contextChoices.push("potion", "buy");
+    state.inputChoices.push({ quantity: 1 });
+    state.hooks.onAlert = () => { state.player.virtualWorld = 7; return "confirm"; };
+    assert.strictEqual(await state.service.shops.open(state.player, "potions"), null);
+    assert.strictEqual(state.transactions.size, 0, "world change must cancel before ledger write");
+
+    // Area/region change at the same coordinates before confirmation.
+    state.player.virtualWorld = 0;
+    state.contextChoices.push("potion", "buy");
+    state.inputChoices.push({ quantity: 1 });
+    state.hooks.onAlert = () => { state.setLocation({ areaId: "Hogwarts", regionId: "GreatHall" }); return "confirm"; };
+    assert.strictEqual(await state.service.shops.open(state.player, "potions"), null);
+    assert.strictEqual(state.transactions.size, 0, "area change must cancel before ledger write");
+
+    // Character switch before confirmation.
+    state.setLocation({ areaId: "Hogsmeade", regionId: "HighStreet" });
+    state.contextChoices.push("potion", "buy");
+    state.inputChoices.push({ quantity: 1 });
+    state.hooks.onAlert = () => { state.setCharacter(13); return "confirm"; };
+    assert.strictEqual(await state.service.shops.open(state.player, "potions"), null);
+    assert.strictEqual(state.transactions.size, 0, "character switch must cancel before ledger write");
+
+    // Disconnect before confirmation cancels quietly without mutating state.
+    state.setCharacter(12);
+    const noticesBefore = state.notifications.length;
+    state.contextChoices.push("potion", "buy");
+    state.inputChoices.push({ quantity: 1 });
+    state.hooks.onAlert = () => { state.service.disconnect(state.player); return "confirm"; };
+    assert.strictEqual(await state.service.shops.open(state.player, "potions"), null);
+    assert.strictEqual(state.transactions.size, 0);
+    assert.strictEqual(state.notifications.length, noticesBefore, "disconnect cancels quietly");
+    assert.strictEqual(state.counts.get("native:galleons"), 100);
+    assert.strictEqual(await state.service.stock.get("potions", "potion"), 5);
+});
+
+test("revalidates proximity after async access checks inside buy before mutating state", async () => {
+    const state = setup();
+    await state.service.start();
+    let allowCalls = 0;
+    state.service.shops.register({
+        ...shop(),
+        requirements: {
+            allow: async ({ direction }) => {
+                allowCalls += 1;
+                if (direction === "buy") {
+                    await Promise.resolve();
+                    // Player teleports away while async requirements check is in flight after confirmation.
+                    state.player.position = { x: 900, y: 0, z: 0 };
+                }
+                return true;
+            },
+        },
+    });
+    state.contextChoices.push("potion", "buy");
+    state.inputChoices.push({ quantity: 1 });
+    state.alertChoices.push("confirm");
+    assert.strictEqual(await state.service.shops.open(state.player, "potions"), null);
+    assert.ok(allowCalls >= 2);
+    assert.strictEqual(state.alerts.length, 1, "the final access check ran after confirmation");
+    assert.strictEqual(state.counts.get("native:galleons"), 100);
+    assert.strictEqual(state.counts.get("potion"), 2);
+    assert.strictEqual(await state.service.stock.get("potions", "potion"), 5);
+    assert.strictEqual(state.transactions.size, 0);
+});
+
+test("preserves remote shop opens, API-only shops and direct transactions", async () => {
+    const state = setup();
+    await state.service.start();
+    state.service.shops.register(shop());
+    state.service.shops.register({
+        id: "remote-api",
+        resource: "hmp-potions",
+        label: "Owl Order",
+        offers: [{ id: "potion", item: "potion", buyPrice: 10, stock: 5, maxQuantity: 10 }],
+    });
+
+    // Commands, quests and NPCs can open a shop away from its registered counter.
+    state.player.position = { x: 9999, y: 0, z: 0 };
+    state.contextChoices.push("potion", "buy");
+    state.inputChoices.push({ quantity: 1 });
+    state.alertChoices.push("confirm");
+    const remote = await state.service.shops.open(state.player, "potions");
+    assert.strictEqual(remote?.status, "completed");
+    assert.strictEqual(state.transactions.size, 1);
+
+    // Direct programmatic transactions on a physical shop still work for server scripts (e.g. quests).
+    const direct = await state.service.transactions.buy(state.player, "potions", "potion", 1, { reference: "quest-direct" });
+    assert.strictEqual(direct.status, "completed");
+
+    // API-only shop (no interaction) still opens and completes at any coordinates while world/character stay unchanged.
+    state.contextChoices.push("potion", "buy");
+    state.inputChoices.push({ quantity: 1 });
+    state.alertChoices.push("confirm");
+    const apiOrder = await state.service.shops.open(state.player, "remote-api");
+    assert.strictEqual(apiOrder?.status, "completed");
+
+    // Even on an API-only shop, changing virtualWorld before confirmation cancels.
+    state.contextChoices.push("potion", "buy");
+    state.inputChoices.push({ quantity: 1 });
+    state.hooks.onAlert = () => { state.player.virtualWorld = 9; return "confirm"; };
+    assert.strictEqual(await state.service.shops.open(state.player, "remote-api"), null);
+});
+
+test("reads live player position, world, and presence via resolvePlayer even if the passed player object is stale", async () => {
+    const state = setup();
+    await state.service.start();
+    state.service.shops.register(shop());
+    let live: Player | null = { ...state.player, position: { x: 0, y: 0, z: 0 }, virtualWorld: 0 };
+    const staleSnapshot = { ...state.player, position: { x: 0, y: 0, z: 0 }, virtualWorld: 0 };
+    state.hooks.resolvePlayer = (id) => (id === staleSnapshot.id ? live : null);
+
+    // Move only the live player; staleSnapshot keeps (0,0,0).
+    state.contextChoices.push("potion", "buy");
+    state.inputChoices.push({ quantity: 1 });
+    state.hooks.onAlert = () => { live = { ...live!, position: { x: 700, y: 0, z: 0 } }; return "confirm"; };
+    assert.strictEqual(await state.service.shops.open(staleSnapshot, "potions"), null);
+    assert.strictEqual(state.transactions.size, 0);
+
+    // Change virtualWorld on live player only.
+    live = { ...staleSnapshot, position: { x: 0, y: 0, z: 0 }, virtualWorld: 0 };
+    state.contextChoices.push("potion", "buy");
+    state.inputChoices.push({ quantity: 1 });
+    state.hooks.onAlert = () => { live = { ...live!, virtualWorld: 4 }; return "confirm"; };
+    assert.strictEqual(await state.service.shops.open(staleSnapshot, "potions"), null);
+    assert.strictEqual(state.transactions.size, 0);
+
+    // Live player disappears from PlayerManager before playerDisconnect fires.
+    live = { ...staleSnapshot, position: { x: 0, y: 0, z: 0 }, virtualWorld: 0 };
+    state.contextChoices.push("potion", "buy");
+    state.inputChoices.push({ quantity: 1 });
+    state.hooks.onAlert = () => { live = null; return "confirm"; };
+    assert.strictEqual(await state.service.shops.open(staleSnapshot, "potions"), null);
+    assert.strictEqual(state.transactions.size, 0);
 });

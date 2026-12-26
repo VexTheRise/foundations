@@ -14,6 +14,10 @@ const database = {
 const core = {
     characters: { active: () => null }, sessions: { all: () => [] }, groups: { has: async () => true, staff: async () => true },
 };
+let unlockedSpells = ["Spell_Protego", "Spell_Stupefy", "Spell_AimMode", "Spell_Accio"];
+const spells = {
+    policy: { resolve: async () => ({ policy: { unlockSpells: [...unlockedSpells] } }) },
+};
 global.Exports = { register: (name, value) => exportsMap.set(name, value) };
 global.Imports = { get: (name) => {
     if (name === "hmp-lib") return {
@@ -23,6 +27,7 @@ global.Imports = { get: (name) => {
     };
     if (name === "hmp-mysql") return database;
     if (name === "hmp-core") return core;
+    if (name === "hmp-spells") return spells;
     throw new Error(`Unexpected import ${name}`);
 } };
 global.Events = {
@@ -135,7 +140,7 @@ async function commandFailures() {
     const requester = { id: 12, nickname: "Req", emit(name, raw) { if (name === "hmp-progression:request") capturedRequests.push(JSON.parse(raw)); } };
     database.update = async () => 1;
     database.single = async (sql) => sql.includes("hmp_progression_profiles")
-        ? { character_id: 42, experience_points: 0, level: 1, talent_points: 1, revision: 1, applied_revision: 1, last_synced_at: null, updated_at: null }
+        ? { character_id: 42, experience_points: 2195, native_level: 5, talent_points: 1, revision: 1, applied_revision: 1, last_synced_at: null, updated_at: null }
         : null;
     const pendingPurchase = exportsMap.get("talents").purchase(requester, "Talent_Spell_Accio", { resource: "test" });
     for (let i = 0; i < 6; i++) await new Promise((resolve) => setImmediate(resolve));
@@ -151,6 +156,86 @@ async function commandFailures() {
     logger.warn = realWarn;
     process.off("unhandledRejection", onUnhandled);
     assert.deepStrictEqual(unhandled, [], "malformed hmp-progression:native-result must not cause unhandledRejection");
+
+    // Player /progression buy rejects unmet level and non-tree rewards before a native purchase.
+    replies.length = 0;
+    const savedProfile = { character_id: 42, experience_points: 2195, native_level: 5, talent_points: 1, revision: 1, applied_revision: 1, created_at: "now", updated_at: "now" };
+    const ownedTalents = new Map();
+    const origSingle = database.single;
+    const origUpdate = database.update;
+    const origQuery = database.query;
+    database.single = async (sql, params) => {
+        if (sql.includes("FROM hmp_progression_profiles")) return { ...savedProfile };
+        if (sql.includes("FROM hmp_progression_talents")) return ownedTalents.get(params[1]) || null;
+        return null;
+    };
+    database.query = async (sql) => {
+        if (sql.includes("FROM hmp_progression_talents")) return [...ownedTalents.values()];
+        return [];
+    };
+    database.update = async (sql, params) => {
+        if (sql.includes("INSERT INTO hmp_progression_talents")) {
+            ownedTalents.set(params[1], {
+                character_id: params[0], talent_id: params[1], talent_level: params[2], status: params[3],
+                acquisition: params[4], actor_character_id: params[5], source_resource: params[6], reason_text: params[7],
+                created_at: "now", updated_at: "now",
+            });
+            return 1;
+        }
+        if (sql.includes("SET talent_points = talent_points - 1")) {
+            savedProfile.talent_points -= 1;
+            savedProfile.revision += 1;
+            return 1;
+        }
+        return 1;
+    };
+    const buyer = {
+        id: 12, nickname: "Forger",
+        sendChat: (message) => replies.push(message),
+        emit(name, raw) {
+            if (name === "hmp-progression:request") {
+                const req = JSON.parse(raw);
+                if (req.operation === "purchase") {
+                    clientHandlers.get("hmp-progression:native-result")(buyer, JSON.stringify({ ...req, ok: true }));
+                }
+            }
+        },
+    };
+    const origSessionsAll = core.sessions.all;
+    core.sessions.all = () => [{ player: buyer, character: { id: 42 } }];
+    const flush = async () => { for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+    handlers.get("chatCommand")(buyer, "", "progression", ["buy", "Talent_Core_ProtegoBlast"]);
+    await flush();
+    assert.match(replies.at(-1), /level 22/i, "level 22 talent is unavailable at level 5");
+    assert.strictEqual(savedProfile.talent_points, 1);
+    assert.strictEqual(ownedTalents.size, 0);
+
+    handlers.get("chatCommand")(buyer, "", "progression", ["buy", "GEN_Inventory_1"]);
+    await flush();
+    assert.match(replies.at(-1), /unknown|non-purchasable/i, "non-tree challenge rewards cannot be purchased");
+    assert.strictEqual(savedProfile.talent_points, 1);
+
+    handlers.get("chatCommand")(buyer, "", "progression", ["buy", "Talent_Spell_Confringo"]);
+    await flush();
+    assert.match(replies.at(-1), /requires spell 'Spell_Confringo'/i, "missing hmp-spells lock rejects purchase");
+    assert.strictEqual(savedProfile.talent_points, 1);
+
+    handlers.get("chatCommand")(buyer, "", "progression", ["buy", "Talent_Core_DodgeFast"]);
+    await flush();
+    assert.strictEqual(replies.at(-1), "[progression] Purchased Talent_Core_DodgeFast.");
+    assert.strictEqual(savedProfile.talent_points, 0);
+    assert.ok(ownedTalents.has("Talent_Core_DodgeFast"));
+
+    savedProfile.talent_points = 1;
+    handlers.get("chatCommand")(buyer, "", "progression", ["buy", "Mod_CustomTalent"]);
+    await flush();
+    assert.ok(ownedTalents.has("Mod_CustomTalent"));
+    assert.strictEqual(savedProfile.talent_points, 0);
+
+    core.sessions.all = origSessionsAll;
+    database.single = origSingle;
+    database.update = origUpdate;
+    database.query = origQuery;
 }
 
 commandFailures().then(() => console.log("hmp-progression bundle contract passed")).catch((error) => {

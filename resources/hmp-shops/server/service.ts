@@ -5,6 +5,7 @@ import type {
     HmpShopCurrencyContext,
     HmpShopCurrencyProvider,
     HmpShopDefinition,
+    HmpShopInteraction,
     HmpShopOffer,
     HmpShopRequirements,
     HmpShopTransaction,
@@ -26,6 +27,31 @@ const UNLOAD_WAIT_MS = 10_000;
 interface GateResult {
     ok: boolean;
     reason: string;
+}
+
+function locationContext(player: Player): HogwartsMpPlayerLocation | null | undefined {
+    if (typeof player.location !== "function") return undefined;
+    try { return player.location(); }
+    catch (_) { return null; }
+}
+
+function matchesLocation(interaction: HmpShopInteraction<Player>, location: ReturnType<typeof locationContext>): boolean {
+    if (location === null) return false;
+    if (!interaction.areaId && !interaction.regionId) return true;
+    if (!location) return false;
+    if (interaction.areaId && interaction.areaId.toLowerCase() !== location.areaId.toLowerCase()) return false;
+    return !interaction.regionId || interaction.regionId.toLowerCase() === location.regionId.toLowerCase();
+}
+
+function interactionRadius(interaction: HmpShopInteraction<Player>): number {
+    const value = Number(interaction.radius);
+    return Math.min(10000, Math.max(25, Number.isFinite(value) ? value : 250));
+}
+
+function interactionWorld(interaction: HmpShopInteraction<Player>): number | undefined {
+    if (interaction.virtualWorld === undefined) return undefined;
+    const value = Number(interaction.virtualWorld);
+    return Math.trunc(Math.min(2147483647, Math.max(0, Number.isFinite(value) ? value : 0)));
 }
 
 function shopError(code: string, message: string): Error {
@@ -326,7 +352,7 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
         if (!offerGate.ok) throw shopError("HMP_SHOP_ACCESS", offerGate.reason);
     }
 
-    async function buy(player: Player, shopId: string, offerId: string, quantity = 1, options?: HmpShopTransactionOptions): Promise<HmpShopTransaction> {
+    async function executeBuy(player: Player, shopId: string, offerId: string, quantity = 1, options?: HmpShopTransactionOptions, beforeCommit?: () => void): Promise<HmpShopTransaction> {
         const owner = playerId(player);
         if (activeTransactions.has(owner)) throw shopError("HMP_SHOP_BUSY", "A shop transaction is already in progress.");
         const token = Symbol(`buy:${owner}`);
@@ -341,6 +367,7 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
             const { record, shop, offer } = find(shopId, offerId);
             await shopReady(record);
             await validateAccess(player, shop, offer, "buy");
+            beforeCommit?.();
             const started = await begin(player, shop, offer, "buy", quantity, options);
             if (started.existing) return started.existing;
             reference = started.reference;
@@ -399,7 +426,11 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
         }
     }
 
-    async function sell(player: Player, shopId: string, offerId: string, quantity = 1, options?: HmpShopTransactionOptions): Promise<HmpShopTransaction> {
+    function buy(player: Player, shopId: string, offerId: string, quantity = 1, options?: HmpShopTransactionOptions): Promise<HmpShopTransaction> {
+        return executeBuy(player, shopId, offerId, quantity, options);
+    }
+
+    async function executeSell(player: Player, shopId: string, offerId: string, quantity = 1, options?: HmpShopTransactionOptions, beforeCommit?: () => void): Promise<HmpShopTransaction> {
         const owner = playerId(player);
         if (activeTransactions.has(owner)) throw shopError("HMP_SHOP_BUSY", "A shop transaction is already in progress.");
         const token = Symbol(`sell:${owner}`);
@@ -414,6 +445,7 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
             const { record, shop, offer } = find(shopId, offerId);
             await shopReady(record);
             await validateAccess(player, shop, offer, "sell");
+            beforeCommit?.();
             const started = await begin(player, shop, offer, "sell", quantity, options);
             if (started.existing) return started.existing;
             reference = started.reference;
@@ -475,8 +507,19 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
         }
     }
 
+    function sell(player: Player, shopId: string, offerId: string, quantity = 1, options?: HmpShopTransactionOptions): Promise<HmpShopTransaction> {
+        return executeSell(player, shopId, offerId, quantity, options);
+    }
+
     function money(amount: number, provider: HmpShopCurrencyProvider<Player>): string {
         return provider.symbol ? `${provider.symbol}${amount}` : `${amount} ${provider.label}`;
+    }
+
+    function inInteractionRange(player: Player, interaction: HmpShopInteraction<Player>): boolean {
+        const world = interactionWorld(interaction);
+        return (world === undefined || Number(player.virtualWorld || 0) === world)
+            && matchesLocation(interaction, locationContext(player))
+            && dependencies.position.within(player, interaction.position, interactionRadius(interaction));
     }
 
     async function quantityPrompt(player: Player, maximum: number): Promise<number | null> {
@@ -498,15 +541,43 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
         if (!record || openPlayers.has(owner)) return null;
         const openToken = Symbol(`open:${owner}`);
         openPlayers.set(owner, openToken);
+        let trading = false;
         try {
-            const openingCharacter = characterOf(player);
+            const live = dependencies.resolvePlayer?.(owner);
+            const initial = live ?? player;
+            const openingCharacter = characterOf(initial);
+            const openingWorld = Number(initial.virtualWorld || 0);
+            // A quest or command may open the same shop away from its counter.
+            const placement = record.definition.interaction;
+            const local = placement && inInteractionRange(initial, placement);
+            const assertStillOpen = (): void => {
+                const current = dependencies.resolvePlayer?.(owner);
+                const target = current ?? player;
+                if (state === "stopped" || openPlayers.get(owner) !== openToken || (live && !current) || target.connected === false) {
+                    throw shopError("HMP_SHOP_CLOSED", "Shop session closed.");
+                }
+                if (!sameCharacter(owner, openingCharacter.id)) {
+                    throw shopError("HMP_SHOP_CHARACTER", "Your active character changed while the shop was open.");
+                }
+                const shop = shops.get(shopId)?.definition;
+                if (!shop) throw shopError("HMP_SHOP_CLOSED", "Shop session closed.");
+                if (Number(target.virtualWorld || 0) !== openingWorld) {
+                    throw shopError("HMP_SHOP_RANGE", "You left the shop.");
+                }
+                if (local && (!shop.interaction || !inInteractionRange(target, shop.interaction))) {
+                    throw shopError("HMP_SHOP_RANGE", "You are too far away from this shop.");
+                }
+            };
             await shopReady(record);
+            assertStillOpen();
             const shop = record.definition;
             const shopGate = await gate(shop.requirements, accessContext(player, shop, null, null));
+            assertStillOpen();
             if (!shopGate.ok) { ui.notify(player, { description: shopGate.reason, tone: "warning" }); return null; }
             const provider = providerFor(shop);
             const balance = await providerBalance(player, provider);
             const stocks = await Promise.all(shop.offers.map((offer) => offer.stock === null || offer.stock === undefined ? null : repository.getStock(shop.id, offer.id)));
+            assertStillOpen();
             const selectedId = await ui.context(player, {
                 title: shop.label,
                 description: `${shop.description || "Choose an item."} Balance: ${money(balance, provider)}.`,
@@ -529,6 +600,7 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
                 canClose: true,
             });
             if (!selectedId) return null;
+            assertStillOpen();
             const offer = shop.offers.find((candidate) => candidate.id === selectedId);
             if (!offer) return null;
             const owned = await inventory.inventory.count(player, offer.item, offer.itemOptions);
@@ -540,12 +612,14 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
                 const unavailable = direction === "buy" ? currentStock === 0 || (price > 0 && balance < price) : owned < 1;
                 return { id: direction, title: direction === "buy" ? "Buy" : "Sell", description: result.ok ? `${money(price, provider)} each` : result.reason, disabled: !result.ok || unavailable };
             }));
+            assertStillOpen();
             const direction = await ui.context(player, {
                 title: offer.label || inventory.items.get(offer.item)?.label || offer.item,
                 options: directions.filter((value): value is NonNullable<typeof value> => value !== null),
                 canClose: true,
             }) as "buy" | "sell" | null;
             if (!direction) return null;
+            assertStillOpen();
             const price = direction === "buy" ? offer.buyPrice! : offer.sellPrice!;
             let maximum = offer.maxQuantity || 99;
             if (direction === "buy") {
@@ -555,6 +629,7 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
             if (maximum < 1) { ui.notify(player, { description: direction === "buy" ? "You cannot afford that item or it is out of stock." : "You do not have that item.", tone: "warning" }); return null; }
             const quantity = await quantityPrompt(player, maximum);
             if (!quantity) return null;
+            assertStillOpen();
             const confirmation = await ui.alert(player, {
                 title: `${direction === "buy" ? "Buy" : "Sell"} ${quantity} × ${offer.label || inventory.items.get(offer.item)?.label || offer.item}?`,
                 content: `Total: ${money(price * quantity, provider)}`,
@@ -563,21 +638,19 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
                 cancel: true,
             });
             if (confirmation !== "confirm") return null;
-            if (!sameCharacter(owner, openingCharacter.id)) {
-                ui.notify(player, { description: "Your active character changed while the shop was open.", tone: "warning" });
-                return null;
-            }
-            try {
-                const transaction = direction === "buy" ? await buy(player, shop.id, offer.id, quantity, { unitPrice: price }) : await sell(player, shop.id, offer.id, quantity, { unitPrice: price });
-                ui.notify(player, { description: `${direction === "buy" ? "Purchased" : "Sold"} ${quantity} × ${offer.label || inventory.items.get(offer.item)?.label || offer.item}.`, tone: "success" });
-                return transaction;
-            } catch (error) {
-                ui.notify(player, { description: messageOf(error), tone: "error" });
-                return null;
-            }
+            assertStillOpen();
+            trading = true;
+            const transaction = direction === "buy"
+                ? await executeBuy(player, shop.id, offer.id, quantity, { unitPrice: price }, assertStillOpen)
+                : await executeSell(player, shop.id, offer.id, quantity, { unitPrice: price }, assertStillOpen);
+            ui.notify(player, { description: `${direction === "buy" ? "Purchased" : "Sold"} ${quantity} × ${offer.label || inventory.items.get(offer.item)?.label || offer.item}.`, tone: "success" });
+            return transaction;
         } catch (error) {
-            logger.warn(`[hmp-shops] could not open '${shopId}' for #${owner}: ${messageOf(error)}`);
-            ui.notify(player, { description: messageOf(error), tone: "error" });
+            const code = error instanceof Error && "code" in error ? error.code : undefined;
+            if (code === "HMP_SHOP_CLOSED") return null;
+            const warning = code === "HMP_SHOP_RANGE" || code === "HMP_SHOP_CHARACTER";
+            if (!trading && !warning) logger.warn(`[hmp-shops] could not open '${shopId}' for #${owner}: ${messageOf(error)}`);
+            ui.notify(player, { description: messageOf(error), tone: warning ? "warning" : "error" });
             return null;
         } finally {
             if (openPlayers.get(owner) === openToken) openPlayers.delete(owner);

@@ -1,12 +1,11 @@
 import type {
     HmpWorldStateChange, HmpWorldStateEntry, HmpWorldStatePlayer, HmpWorldStateStatus, HmpWorldStateSystemOptions, HmpWorldStateWriteOptions,
 } from "../types";
-import type { ChangePayload, SyncPayload, WorldStateDependencies, WorldStateService } from "./internal";
+import { DEFAULT_MAX_ENTRIES, type ChangePayload, type SyncPayload, type WorldStateDependencies, type WorldStateService } from "./internal";
 
 const SYSTEM_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
 const KEY_MAX = 64;
 const VALUE_MAX = 256;
-const DEFAULT_MAX_ENTRIES = 100000;
 
 interface SystemRecord {
     options: HmpWorldStateSystemOptions;
@@ -232,6 +231,7 @@ function createWorldStateService<P extends HmpWorldStatePlayer>(dependencies: Wo
     });
 
     const service: WorldStateService<P> = {
+        entryCount: (name) => system(name).entries.size,
         state: stateApi,
         systems: systemsApi,
         breakables: undefined as never, // attached by breakables.ts before the service is exported

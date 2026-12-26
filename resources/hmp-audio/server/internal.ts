@@ -25,6 +25,7 @@ export interface AudioConfig {
     oneShotHandleMs: number;
     enableCommands: boolean;
     command: string;
+    adminGroups: Array<{ key: string; minimumGrade: number }>;
     dialogue: Partial<HmpAudioDialoguePolicy>;
     voiceVolume: VoiceVolumeConfig;
 }

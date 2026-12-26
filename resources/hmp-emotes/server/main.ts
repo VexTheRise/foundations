@@ -25,6 +25,7 @@ const config = loadConfig(Hmp);
 const repository = createRepository(database);
 const service = createEmoteService({ database, repository, core, config, migrations, players: () => PlayerManager.getAll(), events: Events, warn: (message) => logger.warn(message) });
 const actions = Hmp.rateLimit.create<number>({ limit: 10, windowMs: 2000 });
+const syncs = Hmp.rateLimit.create<number>({ limit: 6, windowMs: 10_000 });
 
 for (const name of ["emotes", "aliases", "favorites", "ui", "activities", "status"] as const) Exports.register(name, service[name]);
 
@@ -36,9 +37,18 @@ function run(player: HmpEmotePlayer, work: () => Promise<unknown> | unknown): vo
     });
 }
 
-Events.onClient("hmp-emotes:ready", (player, raw) => run(player, () => service.onClientReady(player, { wheel: parse(raw).wheel === true })));
-Events.onClient("hmp-emotes:aliases-request", (player) => run(player, () => service.aliasRequest(player)));
-Events.onClient("hmp-emotes:favorites-request", (player) => run(player, () => service.favoriteRequest(player)));
+Events.onClient("hmp-emotes:ready", (player, raw) => {
+    if (!syncs.allow(Number(player.id))) return;
+    run(player, () => service.onClientReady(player, { wheel: parse(raw).wheel === true }));
+});
+Events.onClient("hmp-emotes:aliases-request", (player) => {
+    if (!syncs.allow(Number(player.id))) return;
+    run(player, () => service.aliasRequest(player));
+});
+Events.onClient("hmp-emotes:favorites-request", (player) => {
+    if (!syncs.allow(Number(player.id))) return;
+    run(player, () => service.favoriteRequest(player));
+});
 Events.onClient("hmp-emotes:favorite-toggle", (player, raw) => {
     if (!actions.allow(player.id)) return;
     const payload = parse(raw);
@@ -118,13 +128,22 @@ Events.on("hmp:groups:changed", (change: unknown) => {
     // An editor's group decides what the menu offers and which favourites the wheel may hold.
     for (const player of groupChangePlayers(change) ?? PlayerManager.getAll()) run(player, () => Promise.all([service.aliasRequest(player), service.wheelRequest(player)]));
 });
+function endPlayer(player: HmpEmotePlayer): void {
+    actions.reset(Number(player.id));
+    syncs.reset(Number(player.id));
+    service.disconnect(player);
+}
+Events.on("playerDisconnect", endPlayer);
 Events.on("hmp:session:ended", (raw: unknown) => {
     const session = raw as HmpCoreSession<HmpEmotePlayer>;
-    if (session?.player) service.disconnect(session.player);
+    if (session?.player) endPlayer(session.player);
 });
 Events.on("resourceStop", (name?: string) => {
-    if (!name || name === "hmp-emotes") service.stop();
-    else service.removeForResource(name);
+    if (!name || name === "hmp-emotes") {
+        actions.clear();
+        syncs.clear();
+        service.stop();
+    } else service.removeForResource(name);
 });
 
 const router = Hmp.command.createRouter({ logger });
