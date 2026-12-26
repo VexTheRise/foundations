@@ -30,6 +30,9 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
   and favourite requests in the same interval. Server-initiated updates remain independent.
 - `hmp-shops` cancels a trade if a player opens the menu at a counter and leaves its range before
   the transaction starts. Commands, quests and NPCs can still open the same shop remotely.
+- `hmp-business` keeps a counter move or a change to finite stock when a manager edits the same
+  counter or retires the offer at the same time. Price edits use the current stock setting and
+  a slow save no longer overwrites a later price.
 ### Changed
 
 - `hmp-audio` removes access to `/audio` and `/sounds` for ordinary players. Both commands now

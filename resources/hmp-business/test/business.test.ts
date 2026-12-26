@@ -52,6 +52,7 @@ function setup(overrides: { houseCutPercent?: number; jobRegistered?: boolean; b
     const players = new Map<number, Player>([[7, josh], [8, clerk], [9, customer]]);
     const characterOf = (player: Player | number) => ({ 7: 12, 8: 13, 9: 14 } as Record<number, number>)[typeof player === "number" ? player : player.id];
     const managers = new Set<number>([12]);
+    const permissions = { has: async (target: Player | number, permission: string, jobId: string) => permission === "shop.manage" && jobId === "pippins" && managers.has(typeof target === "number" ? target : characterOf(target)) };
     const staff = new Set<number>([12, 13]);
     const duties: Array<{ playerId: number; characterId: number; jobId: string; since: Date }> = [];
     let jobRegistered = overrides.jobRegistered !== false;
@@ -204,7 +205,7 @@ function setup(overrides: { houseCutPercent?: number; jobRegistered?: boolean; b
         shops: shops as never,
         jobs: {
             jobs: { get: (id: string) => jobRegistered && id === "pippins" ? JOB : null },
-            permissions: { has: async (target: Player | number, permission: string, jobId: string) => permission === "shop.manage" && jobId === "pippins" && managers.has(typeof target === "number" ? target : characterOf(target)) },
+            permissions,
             duty: { list: (jobId?: string) => duties.filter((duty) => !jobId || duty.jobId === jobId), toggle: async (player: Player, jobId: string) => ({ playerId: player.id, jobId }) },
         } as never,
         lib: {
@@ -224,7 +225,7 @@ function setup(overrides: { houseCutPercent?: number; jobRegistered?: boolean; b
 
     return {
         service, repository, josh, clerk, customer, audits, registrations, currencies, stocks, balances, transfers, counts, interactions, notifications, menus, inputs, alerts, emitted,
-        contextChoices, inputChoices, alertChoices, duties, customItems, logs,
+        contextChoices, inputChoices, alertChoices, duties, customItems, logs, permissions, shopRows, offerRows,
         failAdd(name: string, times = 1) { failAdds.set(name, times); },
         failAdjustOnce() { failAdjust = 1; },
         registerJob(value: boolean) { jobRegistered = value; },
@@ -1101,4 +1102,193 @@ test("bounds switch hold to ten seconds, frees locks on disconnect for reused pl
     state.hooks.onGet = undefined;
     assert.strictEqual(await state.service.stock.withdraw(state.manager, "pippins", "hogsmeade", "tonic", 1), 3);
     assert.strictEqual(state.count(22, "custom:tonic"), 3);
+});
+
+function gate() {
+    let enter!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>((resolve) => { enter = resolve; });
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    return { entered, release, pause() { enter(); return wait; } };
+}
+
+function pausePermission(state: ReturnType<typeof setup>) {
+    const permission = gate();
+    const has = state.permissions.has;
+    state.permissions.has = async (...args) => {
+        state.permissions.has = has;
+        await permission.pause();
+        return has(...args);
+    };
+    return permission;
+}
+
+for (const action of ["retire", "reprice"] as const) {
+    test(`${action} uses the stock setting in effect after the permission check`, async () => {
+        const state = setup();
+        await pippins(state);
+        const { offers } = state.service;
+        const input = { id: "wiggenweld", item: "native:wiggenweld_potion", buyPrice: 25 };
+        await offers.set("pippins", "hogsmeade", { ...input, unlimited: true });
+        assert.strictEqual(state.registrations.get(key)?.offers[0]?.stock, null);
+
+        const permission = pausePermission(state);
+        const pending = action === "retire"
+            ? offers.retire("pippins", "hogsmeade", input.id, { actor: state.josh })
+            : offers.setPrices("pippins", "hogsmeade", input.id, { buyPrice: 55 }, { actor: state.josh });
+        await permission.entered;
+        await offers.set("pippins", "hogsmeade", { ...input, unlimited: false });
+        permission.release();
+        const saved = await pending;
+        assert.strictEqual(saved.unlimited, false);
+        assert.strictEqual(saved.enabled, action !== "retire");
+        assert.strictEqual(saved.buyPrice, action === "retire" ? 25 : 55);
+        assert.strictEqual(state.offerRows.get("pippins/hogsmeade/wiggenweld")?.unlimited, false);
+        if (action === "retire") await offers.restore("pippins", "hogsmeade", input.id, { actor: state.josh });
+        assert.strictEqual(state.registrations.get(key)?.offers[0]?.stock, 0);
+    });
+}
+
+test("a slow price save cannot overwrite a later price", async () => {
+    const state = setup();
+    await pippins(state);
+    const first = gate();
+    const saved: number[] = [];
+    const save = state.repository.saveOffer;
+    state.repository.saveOffer = async (offer) => {
+        if (offer.buyPrice === 50) await first.pause();
+        await save(offer);
+        saved.push(offer.buyPrice!);
+    };
+    const edit = (buyPrice: number) => state.service.offers.setPrices("pippins", "hogsmeade", "wiggenweld", { buyPrice }, { actor: state.josh });
+    const earlier = edit(50);
+    await first.entered;
+    const later = edit(55);
+    await new Promise((resolve) => setImmediate(resolve));
+    first.release();
+    await Promise.all([earlier, later]);
+    assert.deepStrictEqual(saved, [50, 55]);
+    assert.strictEqual(state.offerRows.get("pippins/hogsmeade/wiggenweld")?.buyPrice, 55);
+    assert.strictEqual(state.service.offers.get("pippins", "hogsmeade", "wiggenweld")?.buyPrice, 55);
+});
+
+test("a staffing change keeps a move made during the permission check", async () => {
+    const state = setup();
+    await pippins(state);
+    const permission = pausePermission(state);
+    const { shops } = state.service;
+    const edit = shops.update("pippins", "hogsmeade", { staffing: "kiosk" }, { actor: state.josh });
+    await permission.entered;
+    const position = { x: 9000, y: 8000, z: 400 };
+    const dutyPoint = { ...position, x: 9100 };
+    await shops.update("pippins", "hogsmeade", { position, radius: 450, dutyPoint });
+    permission.release();
+    const result = await edit;
+    assert.strictEqual(result.staffing, "kiosk");
+    assert.deepStrictEqual(result.position, position);
+    assert.deepStrictEqual(result.dutyPoint, dutyPoint);
+    assert.strictEqual(result.radius, 450);
+    assert.deepStrictEqual(state.shopRows.get("pippins/hogsmeade")?.position, position);
+});
+
+test("a third counter edit waits for the second save after the first completes", async () => {
+    const state = setup();
+    await pippins(state);
+    const first = gate(), second = gate();
+    const save = state.repository.saveShop;
+    const writes: string[] = [];
+    state.repository.saveShop = async (shop) => {
+        writes.push(shop.label);
+        if (writes.length === 1) await first.pause();
+        else if (writes.length === 2) await second.pause();
+        await save(shop);
+    };
+    const { shops } = state.service;
+    const rename = shops.update("pippins", "hogsmeade", { label: "New name" }, { actor: state.josh });
+    await first.entered;
+    const move = shops.update("pippins", "hogsmeade", { radius: 450 });
+    await new Promise((resolve) => setImmediate(resolve));
+    first.release();
+    await rename;
+    await second.entered;
+    const edit = shops.update("pippins", "hogsmeade", { staffing: "kiosk" }, { actor: state.josh });
+    await new Promise((resolve) => setImmediate(resolve));
+    const started = writes.length;
+    second.release();
+    await Promise.all([move, edit]);
+    assert.strictEqual(started, 2);
+    assert.deepStrictEqual(writes, ["New name", "New name", "New name"]);
+    const final = state.shopRows.get("pippins/hogsmeade");
+    assert.strictEqual(final?.staffing, "kiosk");
+    assert.strictEqual(final?.radius, 450);
+});
+
+test("a failed offer save leaves the next edit free to retry", async () => {
+    const state = setup();
+    await pippins(state);
+    const save = state.repository.saveOffer;
+    const edit = (buyPrice: number) => state.service.offers.setPrices("pippins", "hogsmeade", "wiggenweld", { buyPrice });
+    for (const sync of [true, false]) {
+        state.repository.saveOffer = () => {
+            if (sync) throw new Error("sync failure");
+            return Promise.reject(new Error("rejected save"));
+        };
+        await assert.rejects(edit(40), sync ? /sync failure/ : /rejected save/);
+        state.repository.saveOffer = save;
+        const price = sync ? 45 : 50;
+        assert.strictEqual((await edit(price)).buyPrice, price);
+    }
+});
+
+test("counter edits recover after a throw or rejection and skip a removed counter", async () => {
+    const state = setup();
+    await pippins(state);
+    const { shops } = state.service;
+    const edit = (label: string) => shops.update("pippins", "hogsmeade", { label }, { actor: state.josh });
+    const save = state.repository.saveShop;
+    for (const sync of [true, false]) {
+        state.repository.saveShop = () => {
+            if (sync) throw new Error("sync failure");
+            return Promise.reject(new Error("rejected save"));
+        };
+        await assert.rejects(edit("Failed"), sync ? /sync failure/ : /rejected save/);
+        state.repository.saveShop = save;
+        const name = sync ? "First retry" : "Second retry";
+        assert.strictEqual((await edit(name)).label, name);
+    }
+    const permission = pausePermission(state);
+    const stale = edit("Gone");
+    await permission.entered;
+    await shops.remove("pippins", "hogsmeade");
+    permission.release();
+    await assert.rejects(stale, (error: { code?: string }) => error.code === "HMP_BUSINESS_SHOP");
+    assert.strictEqual(state.shopRows.size, 0);
+});
+
+test("stop releases all queued edits without waiting for the active save", async () => {
+    const state = setup();
+    await pippins(state);
+    const first = gate();
+    const writes: string[] = [];
+    const save = state.repository.saveShop;
+    state.repository.saveShop = async (shop) => {
+        writes.push(shop.label);
+        if (writes.length === 1) await first.pause();
+        await save(shop);
+    };
+    const edit = (label: string) => state.service.shops.update("pippins", "hogsmeade", { label });
+    const active = edit("Active");
+    await first.entered;
+    const waiting = Promise.allSettled([edit("Second"), edit("Third")]);
+    await new Promise((resolve) => setImmediate(resolve));
+    await state.service.stop();
+    const results = await Promise.race([waiting, new Promise<null>((resolve) => setImmediate(() => resolve(null)))]);
+    first.release();
+    await active;
+    assert.ok(results, "queued edits are still waiting for the active save");
+    for (const result of results) {
+        assert.strictEqual(result.status, "rejected");
+        assert.match(result.reason.message, /stopped/);
+    }
+    assert.deepStrictEqual(writes, ["Active"]);
 });
