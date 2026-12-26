@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-racing` and `hmp-expeditions` no longer close a new run's HUD or release its countdown
+  hold when a previous run ends after a disconnect and the player number has been reused.
+
 ## [0.16.0] - 2026-12-25
 
 ### Changed
