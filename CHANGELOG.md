@@ -5,6 +5,12 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-business` refuses character switches for up to ten seconds while a stock restock or withdrawal is
+  in progress, keeps stock inventory writes and refunds bound to the character that started the movement,
+  and releases the per-player lock on disconnect so a reused player ID is never blocked.
+
 ## [0.17.0] - 2026-12-26
 
 **Update as soon as you can: this release closes several ways to abuse a server.** Thanks to VexTheRise for

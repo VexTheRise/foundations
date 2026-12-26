@@ -794,3 +794,311 @@ test("rejects malformed console action payloads without unhandled rejections and
     assert.strictEqual(state.service.offers.get("pippins", "hogsmeade", "wiggenweld")!.buyPrice, 31);
     assert.ok(models.length >= 1);
 });
+
+function multiCharacterStockSetup() {
+    let clock = 1_000_000;
+    let nextAuditId = 1;
+    let activeCharId: number | null = 12;
+    const manager = { id: 7, nickname: "Josh", position: { x: 0, y: 0, z: 0 }, emit() {}, teleport: () => 0 } as unknown as Player;
+    const managers = new Set<number>([12, 22]);
+    const businesses = new Map<string, HmpBusiness>();
+    const shopRows = new Map<string, HmpBusinessShop>();
+    const offerRows = new Map<string, HmpBusinessOffer>();
+    const audits: HmpBusinessAuditEntry[] = [];
+    const stocks = new Map<string, number>();
+    const bags = new Map<number, Map<string, number>>([
+        [12, new Map([["custom:tonic", 4], ["native:wiggenweld_potion", 4]])],
+        [22, new Map([["custom:tonic", 1], ["native:wiggenweld_potion", 1]])],
+        [99, new Map([["custom:tonic", 4], ["native:wiggenweld_potion", 4]])],
+    ]);
+    const logs: string[] = [];
+    const hooks: {
+        onGet?: () => Promise<void> | void;
+        onAdjust?: (delta: number) => Promise<void> | void;
+        onHas?: () => Promise<void> | void;
+        onRemove?: () => Promise<void> | void;
+    } = {};
+
+    const bagOf = (characterId: number) => {
+        let bag = bags.get(characterId);
+        if (!bag) { bag = new Map(); bags.set(characterId, bag); }
+        return bag;
+    };
+    const resolveTarget = (target: Player | number, itemName: string): number => {
+        if (typeof target === "number") {
+            if (itemName.startsWith("native:")) throw Object.assign(new Error("Native items require an online player"), { code: "HMP_INVENTORY_NATIVE_OFFLINE" });
+            return target;
+        }
+        if (activeCharId === null) throw Object.assign(new Error("No character is active"), { code: "HMP_INVENTORY_NO_CHARACTER" });
+        return activeCharId;
+    };
+
+    const repository: BusinessRepository = {
+        async migrate() {},
+        async loadAll() { return { businesses: [...businesses.values()], shops: [...shopRows.values()], offers: [...offerRows.values()] }; },
+        async createBusiness(values) { const b = { ...values, createdAt: new Date(clock), updatedAt: new Date(clock) }; businesses.set(values.id, b); return b; },
+        async updateBusiness(values) { const b = { ...businesses.get(values.id)!, ...values, updatedAt: new Date(clock) }; businesses.set(values.id, b); return b; },
+        async deleteBusiness(id) { return businesses.delete(id); },
+        async saveShop(shop) { shopRows.set(`${shop.businessId}/${shop.id}`, shop); },
+        async deleteShop(businessId, shopId) { return shopRows.delete(`${businessId}/${shopId}`); },
+        async saveOffer(offer) { offerRows.set(`${offer.businessId}/${offer.shopId}/${offer.id}`, offer); },
+        async audit(draft: AuditDraft) {
+            const entry: HmpBusinessAuditEntry = { id: nextAuditId++, businessId: draft.businessId, shopId: draft.shopId ?? null, offerId: draft.offerId ?? null, action: draft.action, actorCharacterId: draft.actorCharacterId ?? null, before: draft.before ?? null, after: draft.after ?? null, reason: draft.reason || "", createdAt: new Date(clock) };
+            audits.push(entry);
+            return entry;
+        },
+        async history(businessId, limit) { return audits.filter((entry) => entry.businessId === businessId).slice(-limit).reverse(); },
+    };
+
+    const service = createBusinessService({
+        repository,
+        core: {
+            characters: { active: (target: Player | number) => (typeof target === "number" ? target === manager.id : target.id === manager.id) && activeCharId !== null ? { id: activeCharId } : null },
+            groups: { has: async () => false },
+        } as never,
+        inventory: {
+            items: {
+                get: (name: string) => ({
+                    "custom:tonic": { name: "custom:tonic", label: "Custom Tonic", native: false },
+                    "native:wiggenweld_potion": { name: "native:wiggenweld_potion", label: "Wiggenweld Potion", native: true },
+                } as Record<string, unknown>)[name] || null,
+            },
+            inventory: {
+                async count(target: Player | number, name: string) { return bagOf(resolveTarget(target, name)).get(name) || 0; },
+                async has(target: Player | number, name: string, amount = 1) {
+                    if (hooks.onHas) await hooks.onHas();
+                    return (bagOf(resolveTarget(target, name)).get(name) || 0) >= amount;
+                },
+                async add(target: Player | number, name: string, amount = 1) {
+                    const id = resolveTarget(target, name);
+                    const bag = bagOf(id);
+                    bag.set(name, (bag.get(name) || 0) + amount);
+                    return amount;
+                },
+                async remove(target: Player | number, name: string, amount = 1) {
+                    if (hooks.onRemove) await hooks.onRemove();
+                    const id = resolveTarget(target, name);
+                    const bag = bagOf(id);
+                    const current = bag.get(name) || 0;
+                    if (current < amount) throw new Error(`not enough ${name}`);
+                    bag.set(name, current - amount);
+                    return amount;
+                },
+            },
+        } as never,
+        interact: { register: () => () => true } as never,
+        ui: { notify: () => true, context: async () => null, input: async () => null, alert: async () => null, close: () => true } as never,
+        banking: {
+            accounts: { personal: async () => ({ id: 1, balance: 0 }), organization: async () => null },
+            organizations: { get: () => null, register: () => () => true },
+            currencies: { get: () => ({ id: "galleons", resource: "hmp-banking", label: "Galleons", symbol: "Ⓖ" }) },
+            transactions: { transfer: async () => ({ status: "completed" }) },
+        } as never,
+        shops: {
+            shops: { register: () => () => true },
+            currencies: { register: () => () => true, get: () => null },
+            stock: {
+                get(shopId: string, offerId: string) {
+                    if (hooks.onGet) {
+                        const result = hooks.onGet();
+                        if (result && typeof result.then === "function") return result.then(() => stocks.get(`${shopId}:${offerId}`) ?? null);
+                    }
+                    return Promise.resolve(stocks.get(`${shopId}:${offerId}`) ?? null);
+                },
+                async set(shopId: string, offerId: string, quantity: number) { stocks.set(`${shopId}:${offerId}`, quantity); return quantity; },
+                async adjust(shopId: string, offerId: string, delta: number) {
+                    if (hooks.onAdjust) await hooks.onAdjust(delta);
+                    const k = `${shopId}:${offerId}`;
+                    const next = (stocks.get(k) ?? 0) + delta;
+                    if (next < 0) throw Object.assign(new Error("negative stock"), { code: "HMP_SHOP_STOCK" });
+                    stocks.set(k, next);
+                    return next;
+                },
+            },
+        } as never,
+        jobs: {
+            jobs: { get: (id: string) => id === "pippins" ? JOB : null },
+            permissions: { has: async (target: Player | number, permission: string, jobId: string) => permission === "shop.manage" && jobId === "pippins" && managers.has(typeof target === "number" ? target : (activeCharId ?? -1)) },
+            duty: { list: () => [], toggle: async () => null },
+        } as never,
+        lib: { player: { byId: () => manager }, position: { within: () => false } } as never,
+        events: { emit() {} },
+        logger: { info: () => true, warn: (m: string) => { logs.push(`warn ${m}`); return true; }, error: (m: string) => { logs.push(`error ${m}`); return true; } } as never,
+        migrations: [],
+        config: { businesses: [], prices: { floor: 1, ceiling: 100000, ceilings: {}, buybacks: { enabled: false, maxRatio: 0.5, referenceValues: {} } }, houseCut: { percent: 0, organizationId: "treasury", label: "Treasury", currency: "galleons" } },
+        now: () => clock,
+        today: () => "2026-09-05",
+    });
+
+    const init = async () => {
+        await service.start();
+        await service.businesses.create({ id: "pippins", jobId: "pippins", label: "J. Pippin's Potions" });
+        await service.shops.add("pippins", { id: "hogsmeade", label: "Hogsmeade counter", position: COUNTER });
+        await service.offers.set("pippins", "hogsmeade", { id: "tonic", item: "custom:tonic", buyPrice: 25, maxQuantity: 6, stock: 5 });
+        await service.offers.set("pippins", "hogsmeade", { id: "wiggenweld", item: "native:wiggenweld_potion", buyPrice: 25, maxQuantity: 6, stock: 5 });
+    };
+
+    return {
+        service, manager, audits, stocks, bags, logs, hooks, init,
+        setActive(id: number | null) { activeCharId = id; },
+        advance(ms: number) { clock += ms; },
+        count(characterId: number, item: string) { return bagOf(characterId).get(item) || 0; },
+    };
+}
+
+test("refuses character switch during stock movement and never delivers withdrawn stock to another character", async () => {
+    const state = multiCharacterStockSetup();
+    await state.init();
+
+    // Positive control: a normal withdraw by the authorized character updates stock, inventory, and audit.
+    assert.strictEqual(await state.service.stock.withdraw(state.manager, "pippins", "hogsmeade", "tonic", 1), 4);
+    assert.strictEqual(state.count(12, "custom:tonic"), 5);
+    assert.strictEqual(state.count(99, "custom:tonic"), 4);
+    assert.strictEqual(state.audits.filter((entry) => entry.action === "stock.withdraw").length, 1);
+
+    // Pause withdraw right after shelf stock is decremented.
+    let releaseAdjust!: () => void;
+    let atAdjust!: () => void;
+    const adjustReached = new Promise<void>((resolve) => { atAdjust = resolve; });
+    state.hooks.onAdjust = (delta) => {
+        if (delta < 0) {
+            atAdjust();
+            return new Promise<void>((resolve) => { releaseAdjust = resolve; });
+        }
+    };
+
+    const withdrawPromise = state.service.stock.withdraw(state.manager, "pippins", "hogsmeade", "tonic", 2);
+    await adjustReached;
+
+    // hmp:character:may-switch denies while a stock movement is active.
+    const denials: string[] = [];
+    assert.strictEqual(state.service.maySwitch({ player: state.manager, deny: (reason) => denials.push(String(reason || "")) }), false);
+    assert.strictEqual(denials.length, 1);
+
+    // Even if a character switch bypasses may-switch (direct select or older hmp-characters), withdraw aborts and compensates.
+    state.setActive(99);
+    releaseAdjust();
+    await assert.rejects(withdrawPromise, (error: { code?: string }) => error?.code === "HMP_BUSINESS_CHARACTER");
+    assert.strictEqual(state.count(99, "custom:tonic"), 4, "unauthorized character must not receive withdrawn items");
+    assert.strictEqual(state.count(12, "custom:tonic"), 5);
+    assert.strictEqual(state.stocks.get(`${key}:tonic`), 4, "shelf stock must be restored after aborted withdraw");
+    assert.strictEqual(state.audits.filter((entry) => entry.action === "stock.withdraw").length, 1, "aborted withdraw must not write a misleading audit");
+
+    // Switching back to the authorized character immediately recovers for normal stock operations.
+    state.hooks.onAdjust = undefined;
+    state.setActive(12);
+    assert.strictEqual(await state.service.stock.withdraw(state.manager, "pippins", "hogsmeade", "tonic", 1), 3);
+    assert.strictEqual(state.count(12, "custom:tonic"), 6);
+    assert.strictEqual(state.audits.filter((entry) => entry.action === "stock.withdraw").length, 2);
+});
+
+test("keeps restock and its compensation bound to the starting character", async () => {
+    const state = multiCharacterStockSetup();
+    await state.init();
+
+    // Switching before inventory removal aborts without taking items from the new character.
+    let releaseHas!: () => void;
+    let atHas!: () => void;
+    const hasReached = new Promise<void>((resolve) => { atHas = resolve; });
+    state.hooks.onHas = () => {
+        atHas();
+        return new Promise<void>((resolve) => { releaseHas = resolve; });
+    };
+    const earlySwitch = state.service.stock.restock(state.manager, "pippins", "hogsmeade", "tonic", 2);
+    await hasReached;
+    state.setActive(99);
+    releaseHas();
+    await assert.rejects(earlySwitch, (error: { code?: string }) => error?.code === "HMP_BUSINESS_CHARACTER");
+    assert.strictEqual(state.count(12, "custom:tonic"), 4);
+    assert.strictEqual(state.count(99, "custom:tonic"), 4);
+    assert.strictEqual(state.stocks.get(`${key}:tonic`), 5);
+
+    // Switching during shelf adjustment refunds a custom item back to the original character (12), never the new one (99).
+    state.hooks.onHas = undefined;
+    state.setActive(12);
+    let releaseAdjust!: () => void;
+    let atAdjust!: () => void;
+    const adjustReached = new Promise<void>((resolve) => { atAdjust = resolve; });
+    state.hooks.onAdjust = () => {
+        atAdjust();
+        return new Promise<void>((_resolve, reject) => { releaseAdjust = () => reject(new Error("shelf failed")); });
+    };
+    const customRefund = state.service.stock.restock(state.manager, "pippins", "hogsmeade", "tonic", 2);
+    await adjustReached;
+    state.setActive(99);
+    releaseAdjust();
+    await assert.rejects(customRefund, /shelf failed/);
+    assert.strictEqual(state.count(12, "custom:tonic"), 4, "custom item refund returns to the starting character");
+    assert.strictEqual(state.count(99, "custom:tonic"), 4, "switched character never receives the refund");
+
+    // For a native item, a switched character never receives the refund either (logged as a compensation error).
+    state.setActive(12);
+    const nativeAdjustReached = new Promise<void>((resolve) => { atAdjust = resolve; });
+    state.hooks.onAdjust = () => {
+        atAdjust();
+        return new Promise<void>((_resolve, reject) => { releaseAdjust = () => reject(new Error("native shelf failed")); });
+    };
+    const nativeRefund = state.service.stock.restock(state.manager, "pippins", "hogsmeade", "wiggenweld", 2);
+    await nativeAdjustReached;
+    state.setActive(99);
+    releaseAdjust();
+    await assert.rejects(nativeRefund, /native shelf failed/);
+    assert.strictEqual(state.count(99, "native:wiggenweld_potion"), 4, "switched character never receives a native restock refund");
+    assert.ok(state.logs.some((line) => line.includes("restock compensation failed")));
+});
+
+test("bounds switch hold to ten seconds, frees locks on disconnect for reused player ids, and recovers from sync/async dependency errors", async () => {
+    const state = multiCharacterStockSetup();
+    await state.init();
+
+    // Hanging stock movement holds may-switch for at most 10 seconds and releases on disconnect for the next player reusing the id.
+    let releaseStuck!: () => void;
+    let atStuck!: () => void;
+    const stuckReached = new Promise<void>((resolve) => { atStuck = resolve; });
+    state.hooks.onAdjust = (delta) => {
+        if (delta < 0) {
+            atStuck();
+            return new Promise<void>((resolve) => { releaseStuck = resolve; });
+        }
+    };
+    const stuck = state.service.stock.withdraw(state.manager, "pippins", "hogsmeade", "tonic", 1);
+    await stuckReached;
+
+    let denied = 0;
+    assert.strictEqual(state.service.maySwitch({ player: state.manager, deny: () => { denied++; } }), false);
+    assert.strictEqual(denied, 1);
+    state.advance(9_999);
+    assert.strictEqual(state.service.maySwitch({ player: state.manager, deny: () => { denied++; } }), false);
+    assert.strictEqual(denied, 2);
+    state.advance(1);
+    assert.strictEqual(state.service.maySwitch({ player: state.manager, deny: () => { denied++; } }), true);
+    assert.strictEqual(denied, 2);
+
+    // Disconnecting releases the player-id lock so the next player reusing id 7 is not locked out.
+    state.hooks.onAdjust = undefined;
+    state.service.disconnect(state.manager);
+    state.setActive(22);
+    assert.strictEqual(await state.service.stock.withdraw(state.manager, "pippins", "hogsmeade", "tonic", 1), 4);
+    assert.strictEqual(state.count(22, "custom:tonic"), 2);
+
+    // When the departed player's old call finally settles, it aborts cleanly and restores its own decrement without touching char 22.
+    releaseStuck();
+    await assert.rejects(stuck, (error: { code?: string }) => error?.code === "HMP_BUSINESS_CHARACTER");
+    assert.strictEqual(state.count(22, "custom:tonic"), 2);
+
+    // Transient synchronous throw from a dependency rejects via Promise (no sync escape), cleans up the lock, and recovers.
+    state.hooks.onGet = () => { throw new Error("sync stock read boom"); };
+    let caughtSync = "";
+    await state.service.stock.withdraw(state.manager, "pippins", "hogsmeade", "tonic", 1).catch((error: unknown) => {
+        caughtSync = error instanceof Error ? error.message : String(error);
+    });
+    assert.match(caughtSync, /sync stock read boom/);
+
+    // Transient async rejection cleans up and recovers on the very next call.
+    state.hooks.onGet = async () => { throw new Error("async stock read boom"); };
+    await assert.rejects(state.service.stock.withdraw(state.manager, "pippins", "hogsmeade", "tonic", 1), /async stock read boom/);
+
+    state.hooks.onGet = undefined;
+    assert.strictEqual(await state.service.stock.withdraw(state.manager, "pippins", "hogsmeade", "tonic", 1), 3);
+    assert.strictEqual(state.count(22, "custom:tonic"), 3);
+});

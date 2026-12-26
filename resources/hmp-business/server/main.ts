@@ -4,7 +4,7 @@ import repositoryModule = require("./repository");
 import schemaModule = require("./schema");
 import serviceModule = require("./service");
 import screenModule = require("./screen");
-import type { DutyEvent, Player, ShopTradeEvent } from "./internal";
+import type { DutyEvent, Player, ShopTradeEvent, SwitchRequest } from "./internal";
 
 const { registerCommands } = commandsModule;
 const { loadConfig } = configModule;
@@ -40,6 +40,7 @@ Events.on("hmp:shop:purchased", (event: ShopTradeEvent) => {
 });
 Events.on("hmp:shop:sold", (event: ShopTradeEvent) => { business.onSold(event); screen.refreshAll(); });
 Events.on("playerDisconnect", (player: Player) => { screen.disconnect(player); business.disconnect(player); });
+Events.on("hmp:character:may-switch", (request: SwitchRequest) => business.maySwitch(request));
 function sendError(player: Player, error: unknown): void {
     try { player.emit("hmp-business:error", JSON.stringify({ message: messageOf(error) })); } catch (_) { /* left */ }
 }

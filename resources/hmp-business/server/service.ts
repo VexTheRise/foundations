@@ -11,7 +11,7 @@ import type {
     HmpBusinessShopInput,
     HmpBusinessShopSales,
 } from "../types";
-import type { AuditDraft, BusinessDependencies, BusinessService, DutyEvent, Player, SeedBusiness, ShopTradeEvent } from "./internal";
+import type { AuditDraft, BusinessDependencies, BusinessService, DutyEvent, Player, SeedBusiness, ShopTradeEvent, SwitchRequest } from "./internal";
 
 const { clean, id: normalizeId, integer, positiveId, price, ratio, shopKey, normalizeBusiness, normalizeShop, normalizeOffer } = normalizeModule;
 
@@ -19,6 +19,8 @@ const RESOURCE = "hmp-business";
 const MANAGE = "shop.manage";
 /** hmp-shops takes this many offers per shop and drops the rest. */
 const MAX_LISTED_OFFERS = 24;
+// How long a running stock movement keeps the player on their character: a shelf or inventory call may never answer.
+const SWITCH_HOLD_MS = 10_000;
 
 interface LiveShop {
     disposeShop: () => boolean;
@@ -132,7 +134,7 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
     const startedAt = now();
     const records = new Map<string, BusinessRecord>();
     const openMenus = new Set<number>();
-    const activeStock = new Set<number>();
+    const activeStock = new Map<number, { token: symbol; since: number }>();
     const sales = new Map<string, SalesTally>();
     let state: "starting" | "ready" | "degraded" | "stopped" = "starting";
     let lastError = "";
@@ -148,6 +150,28 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
         const value = Number(player?.id);
         if (!Number.isSafeInteger(value) || value < 0 || typeof player?.emit !== "function") throw new TypeError("a connected player is required");
         return value;
+    }
+
+    function isNativeItem(name: string): boolean {
+        const item = inventory.items.get(name);
+        return Boolean(item?.native || item?.nativeId || name.startsWith("native:"));
+    }
+
+    // Asked by id: a player who left or switched meanwhile cannot be passed across resources.
+    function sameCharacter(owner: number, expectedCharacterId: number): boolean {
+        return core.characters.active(owner)?.id === expectedCharacterId;
+    }
+
+    function assertSameCharacter(owner: number, expectedCharacterId: number): void {
+        if (!sameCharacter(owner, expectedCharacterId)) {
+            throw businessError("HMP_BUSINESS_CHARACTER", "Your active character changed during the stock movement.");
+        }
+    }
+
+    function inventoryTarget(player: Player, owner: number, characterId: number, itemName: string): Player | number {
+        if (sameCharacter(owner, characterId)) return player;
+        if (!isNativeItem(itemName)) return characterId;
+        throw businessError("HMP_BUSINESS_CHARACTER", "Your active character changed during the stock movement.");
     }
 
     function recordOf(rawId: string): BusinessRecord {
@@ -740,11 +764,15 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
         return after;
     }
 
-    function withStockLock<T>(player: Player, work: () => Promise<T>): Promise<T> {
-        const owner = playerId(player);
+    async function withStockLock<T>(owner: number, work: () => Promise<T>): Promise<T> {
         if (activeStock.has(owner)) throw businessError("HMP_BUSINESS_BUSY", "A stock movement is already in progress.");
-        activeStock.add(owner);
-        return work().finally(() => activeStock.delete(owner));
+        const token = Symbol(`stock:${owner}`);
+        activeStock.set(owner, { token, since: now() });
+        try {
+            return await work();
+        } finally {
+            if (activeStock.get(owner)?.token === token) activeStock.delete(owner);
+        }
     }
 
     function quantityValue(raw: number): number {
@@ -755,22 +783,30 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
 
     async function restock(player: Player, rawBusinessId: string, rawShopId: string, rawOfferId: string, rawQuantity: number, options?: Options): Promise<number> {
         await start();
+        const owner = playerId(player);
         const { record, shop, offer, key } = stockTarget(rawBusinessId, rawShopId, rawOfferId);
+        const startingCharacter = core.characters.active(player);
+        if (!startingCharacter) throw businessError("HMP_BUSINESS_CHARACTER", "Choose a character before managing a business.");
         const { actorCharacterId: actor } = await authorize(record, { ...options, actor: options?.actor ?? player });
         finiteOffer(offer);
         const quantity = quantityValue(rawQuantity);
-        return withStockLock(player, async () => {
+        return withStockLock(owner, async () => {
+            assertSameCharacter(owner, startingCharacter.id);
             if (!await inventory.inventory.has(player, offer.item, quantity)) throw businessError("HMP_BUSINESS_ITEMS", `You do not carry ${quantity} × ${offer.label || offer.item}.`);
+            assertSameCharacter(owner, startingCharacter.id);
             const removed = await inventory.inventory.remove(player, offer.item, quantity);
             if (removed !== quantity) {
-                if (removed > 0) await inventory.inventory.add(player, offer.item, removed);
+                if (removed > 0) {
+                    try { await inventory.inventory.add(inventoryTarget(player, owner, startingCharacter.id, offer.item), offer.item, removed); }
+                    catch (compensationError) { logger.error(`[hmp-business] partial restock compensation failed for #${owner} on '${key}/${offer.id}'`, compensationError); }
+                }
                 throw businessError("HMP_BUSINESS_ITEMS", "Your inventory released only part of that quantity.");
             }
             let after: number;
             try { after = await shops.stock.adjust(key, offer.id, quantity); }
             catch (error) {
-                try { await inventory.inventory.add(player, offer.item, quantity); }
-                catch (compensationError) { logger.error(`[hmp-business] restock compensation failed for #${player.id} on '${key}/${offer.id}'`, compensationError); }
+                try { await inventory.inventory.add(inventoryTarget(player, owner, startingCharacter.id, offer.item), offer.item, quantity); }
+                catch (compensationError) { logger.error(`[hmp-business] restock compensation failed for #${owner} on '${key}/${offer.id}'`, compensationError); }
                 throw error;
             }
             await audit({ businessId: record.business.id, shopId: shop.id, offerId: offer.id, action: "stock.restock", actorCharacterId: actor, before: { stock: after - quantity }, after: { stock: after, quantity }, reason: options?.reason });
@@ -781,25 +817,32 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
 
     async function withdraw(player: Player, rawBusinessId: string, rawShopId: string, rawOfferId: string, rawQuantity: number, options?: Options): Promise<number> {
         await start();
+        const owner = playerId(player);
         const { record, shop, offer, key } = stockTarget(rawBusinessId, rawShopId, rawOfferId);
+        const startingCharacter = core.characters.active(player);
+        if (!startingCharacter) throw businessError("HMP_BUSINESS_CHARACTER", "Choose a character before managing a business.");
         const { actorCharacterId: actor } = await authorize(record, { ...options, actor: options?.actor ?? player });
         finiteOffer(offer);
         const requested = quantityValue(rawQuantity);
-        return withStockLock(player, async () => {
+        return withStockLock(owner, async () => {
+            assertSameCharacter(owner, startingCharacter.id);
             const current = await shops.stock.get(key, offer.id);
             if (!current || current < 1) throw businessError("HMP_BUSINESS_STOCK", `The shelf holds no ${offer.label || offer.item}.`);
             const quantity = Math.min(requested, current);
+            assertSameCharacter(owner, startingCharacter.id);
             const after = await shops.stock.adjust(key, offer.id, -quantity);
             let added = 0;
-            try { added = await inventory.inventory.add(player, offer.item, quantity); }
-            catch (error) {
+            try {
+                assertSameCharacter(owner, startingCharacter.id);
+                added = await inventory.inventory.add(player, offer.item, quantity);
+            } catch (error) {
                 try { await shops.stock.adjust(key, offer.id, quantity); }
-                catch (compensationError) { logger.error(`[hmp-business] withdraw compensation failed for #${player.id} on '${key}/${offer.id}'`, compensationError); }
+                catch (compensationError) { logger.error(`[hmp-business] withdraw compensation failed for #${owner} on '${key}/${offer.id}'`, compensationError); }
                 throw error;
             }
             if (added !== quantity) {
                 try { await shops.stock.adjust(key, offer.id, quantity - added); }
-                catch (compensationError) { logger.error(`[hmp-business] partial withdraw compensation failed for #${player.id} on '${key}/${offer.id}'`, compensationError); }
+                catch (compensationError) { logger.error(`[hmp-business] partial withdraw compensation failed for #${owner} on '${key}/${offer.id}'`, compensationError); }
                 throw businessError("HMP_BUSINESS_ITEMS", "Your inventory accepted only part of that quantity.");
             }
             await audit({ businessId: record.business.id, shopId: shop.id, offerId: offer.id, action: "stock.withdraw", actorCharacterId: actor, before: { stock: current }, after: { stock: after, quantity }, reason: options?.reason });
@@ -1215,9 +1258,22 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
         } finally { openMenus.delete(owner); }
     }
 
+    function maySwitch(request: SwitchRequest): boolean {
+        if (!request || typeof request !== "object" || !request.player) return true;
+        const owner = playerId(request.player);
+        const active = activeStock.get(owner);
+        if (active && now() - active.since < SWITCH_HOLD_MS) {
+            // The request is a copy, so only its function reaches hmp-characters.
+            request.deny?.("Wait for the stock movement to finish before changing character.");
+            return false;
+        }
+        return true;
+    }
+
     function disconnect(player: Player): boolean {
         const owner = playerId(player);
         openMenus.delete(owner);
+        // The next player can get this id. The old stock call still ends on its own, and its token leaves a newer lock alone.
         activeStock.delete(owner);
         return true;
     }
@@ -1288,6 +1344,7 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
         onPurchased,
         onSold,
         onResourceStart,
+        maySwitch,
         disconnect,
         stop,
     }) as BusinessService;
