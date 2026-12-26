@@ -53,7 +53,8 @@ export interface HmpProgressionApi<P = HmpProgressionPlayer> {
     set(target: P | number, points: number, options: HmpProgressionMutationOptions<P>): Promise<HmpProgressionRewardTransaction>;
     setLevel(target: P, level: number, options: HmpProgressionMutationOptions<P>): Promise<HmpProgressionRewardTransaction>;
     transaction(reference: string): Promise<HmpProgressionRewardTransaction | null>;
-    history(characterId: number, limit?: number): Promise<HmpProgressionRewardTransaction[]>;
+    /** Optionally keep only rows younger than ageSeconds on the database clock, within the requested page. */
+    history(characterId: number, limit?: number, ageSeconds?: number): Promise<HmpProgressionRewardTransaction[]>;
     pending(limit?: number): Promise<HmpProgressionRewardTransaction[]>;
     recover(reference: string): Promise<HmpProgressionRewardTransaction>;
     sync(player: P): Promise<HmpProgressionProfile>;

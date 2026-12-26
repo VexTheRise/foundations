@@ -47,7 +47,7 @@ const tick = async () => { for (let i = 0; i < 5; i++) await new Promise((resolv
 
 interface HistoryEntry { createdAt: string; resource: string; status: "completed" | "pending" | "failed" }
 
-function setup(overrides: Record<string, unknown> = {}, options: { worlds?: boolean; history?: (characterId: number) => Promise<HistoryEntry[]>; owners?: boolean } = {}) {
+function setup(overrides: Record<string, unknown> = {}, options: { worlds?: boolean; history?: (characterId: number, ageSeconds: number) => Promise<HistoryEntry[]>; owners?: boolean } = {}) {
     const time = clock();
     const makePlayer = (id: number): TestPlayer => ({
         id, nickname: `P${id}`, position: { x: 0, y: 0, z: 0 }, virtualWorld: 0, sent: [], said: [], holds: [],
@@ -126,9 +126,10 @@ function setup(overrides: Record<string, unknown> = {}, options: { worlds?: bool
         character: (player) => ({ id: player.id * 10, name: `C${player.id}` }),
         setWorld: (player, world) => { worldsSet.push([player.id, world]); if (options.worlds === false) return false; player.virtualWorld = world; return true; },
         reward: async (characterId, experience, reference) => { rewards.push([characterId, experience, reference]); rewardLog.push({ characterId, at: time.now() }); },
-        history: async (characterId) => [
-            ...(await (options.history?.(characterId) ?? [])),
-            ...rewardLog.filter((entry) => entry.characterId === characterId).map((entry) => ({ createdAt: new Date(entry.at).toISOString(), resource: "hmp-expeditions", status: "completed" as const })),
+        history: async (characterId, ageSeconds) => [
+            ...(await (options.history?.(characterId, ageSeconds) ?? [])),
+            ...rewardLog.filter((entry) => entry.characterId === characterId && (ageSeconds === undefined || time.now() - entry.at < ageSeconds * 1000))
+                .map((entry) => ({ createdAt: new Date(entry.at).toISOString(), resource: "hmp-expeditions", status: "completed" as const })),
         ],
         emit: (player, event, payload) => player.emit(event, payload),
         say: (player, message) => { if (sayFails) throw new Error("player gone"); (player as TestPlayer).said.push(message); },
@@ -529,6 +530,28 @@ test("a wipe when the last standing fighter leaves during the countdown says sta
     assert.strictEqual(finished[0].result, "wiped");
     assert.ok(p1.said.some((line) => /the party fell at stage 1/.test(line)), "no 'stage 0' during the countdown");
     assert.strictEqual(rewards.length, 0);
+    await service.stop();
+});
+
+test("pays again when the database says the cooldown has expired, even if its wall clock is ahead", async () => {
+    const old = { createdAt: "1970-01-01 04:30:00", resource: "hmp-expeditions", status: "completed" as const };
+    const windows: number[] = [];
+    const context = setup({ rewardCooldownSeconds: 1800 }, { history: async (_id, ageSeconds) => {
+        // This row is an hour old in the database. Only a bounded history query excludes it.
+        windows.push(ageSeconds);
+        return ageSeconds === undefined || ageSeconds > 3600 ? [old] : [];
+    } });
+    const { time, players: [p1], service, finished, rewards } = context;
+    await service.host(p1, "ruins");
+    await service.start(p1);
+    time.advance(3000);
+    for (const npc of [500, 501]) service.npcDied(npc);
+    time.advance(2000);
+    p1.position = { x: 2000, y: 0, z: 0 };
+    service.npcDied(502);
+    await tick();
+    assert.deepStrictEqual([finished[0].result, rewards.length, finished[0].participants[0].rewarded], ["cleared", 1, true]);
+    assert.deepStrictEqual(windows, [1800]);
     await service.stop();
 });
 
