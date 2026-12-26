@@ -1,7 +1,7 @@
 import repositoryModule = require("./repository");
 import schemaModule = require("./schema");
 import serviceModule = require("./service");
-import type { Player } from "./internal";
+import type { Player, SwitchRequest } from "./internal";
 
 const { createRepository } = repositoryModule;
 const { migrations } = schemaModule;
@@ -20,7 +20,7 @@ const banking = createBankingService({ repository, core, inventory, ui, events: 
 for (const name of ["accounts", "organizations", "currencies", "transactions", "cash", "providers", "ui", "status"] as const) Exports.register(name, banking[name]);
 
 Events.on("playerDisconnect", (player: Player) => banking.disconnect(player));
-Events.on("hmp:character:may-switch", (request: { player: Player; allow: boolean; reason?: string }) => banking.maySwitch(request));
+Events.on("hmp:character:may-switch", (request: SwitchRequest) => banking.maySwitch(request));
 Events.on("hmp:character:unloading", (payload: { session?: { player?: Player } }) => {
     if (payload?.session?.player) banking.disconnect(payload.session.player);
 });

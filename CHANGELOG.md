@@ -7,6 +7,9 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-banking` really refuses a character switch while the player's money moves. It set `allow = false` on its copy of
+  the request, which `hmp-characters` never saw. It now calls `request.deny`, and for at most 10 seconds, so a cash
+  movement the game never answers cannot keep the player on their character.
 - `hmp:character:may-switch` requests have a `deny(reason)` that refuses the switch. Setting `allow = false`, as the
   README said to, never worked from another resource: its listener gets a copy of the request, so every switch
   went through. **A policy resource has to call `request.deny(reason)` instead.**
