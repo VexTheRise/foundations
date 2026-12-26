@@ -5,19 +5,47 @@ const serverExports = new Map();
 const serverHandlers = new Map();
 const player = { id: 1, nickname: "Smoke", position: { x: 1, y: 2, z: 3 }, emit() {}, sendChat() {} };
 const warnings = [];
-const logger = { info() {}, warn(message) { warnings.push(message); }, error() {}, debug() {} };
+const errors = [];
+const logger = { info() {}, warn(message) { warnings.push(message); }, error(message) { errors.push(message); }, debug() {} };
 let configured = {};
+let commandSpec = null;
 let commandHandler = null;
-const router = { register(_name, _options, handler) { commandHandler = handler; }, handle() {} };
+const router = {
+    register(_name, spec, handler) { commandSpec = spec; commandHandler = handler; },
+    async handle(caller, message, command, args) {
+        const replies = [];
+        const context = {
+            player: caller,
+            message: String(message || ""),
+            command: "audio",
+            invokedAs: String(command || "audio").toLowerCase(),
+            args: Array.isArray(args) ? [...args] : [],
+            reply: (text) => { replies.push(String(text)); return true; },
+            usage: (commandSpec && commandSpec.usage) || "usage",
+        };
+        if (commandSpec && typeof commandSpec.guard === "function") {
+            const verdict = await commandSpec.guard(context);
+            if (verdict !== true) {
+                if (typeof verdict === "string" && verdict) context.reply(verdict);
+                return replies;
+            }
+        }
+        await commandHandler(context);
+        return replies;
+    },
+};
+const libApi = {
+    logger: { create: () => logger },
+    text: { clean: (value) => String(value).trim() },
+    config: { load: (_path, options) => ({ ...options.defaults, ...configured }), env: { boolean: (_value, fallback) => fallback } },
+    command: { createRouter: () => router },
+};
+let coreApi = null;
 global.Exports = { register: (name, value) => serverExports.set(name, value) };
 global.Imports = { get: (name) => {
-    if (name !== "hmp-lib") throw new Error(`Unexpected import ${name}`);
-    return {
-        logger: { create: () => logger },
-        text: { clean: (value) => String(value).trim() },
-        config: { load: (_path, options) => ({ ...options.defaults, ...configured }), env: { boolean: (_value, fallback) => fallback } },
-        command: { createRouter: () => router },
-    };
+    if (name === "hmp-lib") return libApi;
+    if (name === "hmp-core" && coreApi) return coreApi;
+    throw new Error(`Unexpected import ${name}`);
 } };
 global.PlayerManager = { getAll: () => [player] };
 global.Events = {
@@ -27,11 +55,12 @@ global.Events = {
 };
 let serverSoundId = 10;
 const positional = [];
+const privateSounds = [];
 const stoppedSounds = [];
 global.Audio = {
     playSoundAt: (event, _x, _y, _z, options) => { positional.push({ event, range: options && options.range }); return ++serverSoundId; },
     playSoundOnPlayer: () => ++serverSoundId,
-    playSoundForPlayer: () => ++serverSoundId,
+    playSoundForPlayer: (target, event) => { privateSounds.push({ playerId: target.id, event }); return ++serverSoundId; },
     playSoundForAll: () => ++serverSoundId,
     stopSound: (id) => { stoppedSounds.push(id); return true; },
     stopEventFor: () => "",
@@ -50,16 +79,111 @@ const serverHandle = serverExports.get("sounds").playAt({ resource: "smoke" }, "
 assert.ok(serverHandle);
 assert.strictEqual(serverExports.get("sounds").stop({ resource: "smoke" }, serverHandle), true);
 
-const play = (...args) => commandHandler({ player, args: ["play", ...args], invokedAs: "audio", reply() {}, usage: "usage" });
-stoppedSounds.length = 0;
-play("click", "10000000");
-assert.strictEqual(positional.at(-1).range, 10_000, "a range above the configured one is cut to it");
-play("click", "500");
-assert.strictEqual(positional.at(-1).range, 500, "a shorter range is kept");
-assert.deepStrictEqual(stoppedSounds, [serverSoundId - 1], "a new test sound stops the caller's last");
-for (let index = 0; index < 200; index += 1) play("click");
-assert.strictEqual(serverExports.get("sounds").list({ resource: "hmp-audio", id: `command-${player.id}` }).length, 1, "the caller holds one test sound at a time");
+async function checkCommands() {
+    const runCommand = (caller, ...args) => router.handle(caller, `/audio ${args.join(" ")}`, "audio", args);
+    const ordinary = { id: 9, nickname: "Guest", position: { x: 4, y: 5, z: 6 }, emit() {}, sendChat() {} };
 
+    // Without hmp-core, /audio fails closed.
+    positional.length = 0;
+    privateSounds.length = 0;
+    let replies = await runCommand(player, "play", "click");
+    assert.strictEqual(positional.length, 0, "without hmp-core, /audio play fails closed");
+    assert.match(replies[0] || "", /permission/i);
+    replies = await runCommand(player, "local", "click");
+    assert.strictEqual(privateSounds.length, 0, "without hmp-core, /audio local fails closed");
+    assert.match(replies[0] || "", /permission/i);
+
+    // With hmp-core, only configured staff may use /audio; ordinary players and failing checks are denied.
+    let staffCheck = async (target, rules) => {
+        assert.deepStrictEqual(rules, [{ key: "admin", minimumGrade: 1 }]);
+        return target.id === player.id;
+    };
+    coreApi = { groups: { staff: (target, rules) => staffCheck(target, rules) } };
+    for (const args of [["play", "click", "0"], ["play", "click"], ["local", "click"], ["stop", "hmpaud:1"], ["list"], ["status"]]) {
+        replies = await runCommand(ordinary, ...args);
+        assert.match(replies[0] || "", /permission/i, `ordinary player denied for /audio ${args.join(" ")}`);
+    }
+    assert.strictEqual(positional.length, 0);
+    assert.strictEqual(privateSounds.length, 0);
+
+    // Connecting player without a session is denied quietly; unexpected lookup failures warn and deny.
+    warnings.length = 0;
+    staffCheck = async () => { throw Object.assign(new Error("no session"), { code: "HMP_CORE_SESSION_MISSING" }); };
+    replies = await runCommand(player, "play", "click");
+    assert.match(replies[0] || "", /permission/i);
+    assert.strictEqual(warnings.length, 0, "missing session denies quietly");
+    staffCheck = async () => { throw new Error("db down"); };
+    replies = await runCommand(player, "play", "click");
+    assert.match(replies[0] || "", /permission/i);
+    assert.strictEqual(warnings.length, 1, "unexpected permission lookup failure logs a warning");
+    assert.strictEqual(positional.length, 0);
+
+    // Authorized staff: range is capped at defaultRange, shorter positive range is kept, and 0/negative/NaN are rejected.
+    staffCheck = async (target) => target.id === player.id;
+    stoppedSounds.length = 0;
+    errors.length = 0;
+    await runCommand(player, "play", "click", "10000000");
+    assert.strictEqual(positional.at(-1).range, 10_000, "a range above the configured one is cut to it");
+    await runCommand(player, "play", "click", "500");
+    assert.strictEqual(positional.at(-1).range, 500, "a shorter positive range is kept");
+    const activeId = serverSoundId;
+    assert.deepStrictEqual(stoppedSounds, [activeId - 1], "a new test sound stops the caller's last");
+
+    const countBeforeInvalid = positional.length;
+    for (const badRange of ["0", "-0", "-50", "abc", "Infinity"]) {
+        replies = await runCommand(player, "play", "click", badRange);
+        assert.strictEqual(positional.length, countBeforeInvalid, `invalid range '${badRange}' does not play`);
+        assert.match(replies[0] || "", /positive/i, `invalid range '${badRange}' reports why it was refused`);
+    }
+    assert.deepStrictEqual(stoppedSounds, [activeId - 1], "invalid range leaves the caller's current sound untouched");
+    assert.strictEqual(errors.length, 0, "invalid range does not raise an unhandled error");
+
+    // Malformed or overlong event names are rejected cleanly without stopping the caller's active sound.
+    replies = await runCommand(player, "play", "x".repeat(201), "200");
+    assert.strictEqual(positional.length, countBeforeInvalid);
+    assert.match(replies[0] || "", /200 characters/i);
+    assert.deepStrictEqual(stoppedSounds, [activeId - 1]);
+    replies = await runCommand(player, "local", "\u0000");
+    assert.strictEqual(privateSounds.length, 0);
+    assert.match(replies[0] || "", /200 characters/i);
+    assert.deepStrictEqual(stoppedSounds, [activeId - 1]);
+
+    // Raw Wwise event names still work for authorized staff within bounded range.
+    await runCommand(player, "play", "Custom_Raw_Wwise_Event", "250");
+    assert.deepStrictEqual(positional.at(-1), { event: "Custom_Raw_Wwise_Event", range: 250 });
+
+    const beforeRepeat = positional.length;
+    for (let index = 0; index < 6; index++) await runCommand(player, "play", "click");
+    assert.strictEqual(positional.length - beforeRepeat, 6, "staff can repeat the sound test");
+    assert.strictEqual(serverExports.get("sounds").list({ resource: "hmp-audio", id: `command-${player.id}` }).length, 1, "the caller holds one test sound at a time");
+    serverHandlers.get("playerDisconnect")(player);
+    assert.strictEqual(serverExports.get("sounds").list({ resource: "hmp-audio", id: `command-${player.id}` }).length, 0, "disconnect stops command sounds");
+    // /audio local also replaces the caller's last test sound instead of accumulating handles.
+    for (let index = 0; index < 6; index += 1) {
+        await runCommand(player, "local", "click");
+    }
+    assert.strictEqual(serverExports.get("sounds").list({ resource: "hmp-audio", id: `command-${player.id}` }).length, 1, "local playback replaces the caller's last test sound");
+    serverHandlers.get("resourceStop")("hmp-audio");
+
+    // When defaultRange is 0, positional /audio play is refused rather than broadcasting server-wide; /audio local still works.
+    configured = { defaultRange: 0 };
+    delete require.cache[serverBundle];
+    require(serverBundle);
+    const beforeZeroDefault = positional.length;
+    replies = await runCommand(player, "play", "click");
+    assert.strictEqual(positional.length, beforeZeroDefault, "defaultRange 0 refuses /audio play without range");
+    assert.match(replies[0] || "", /defaultRange/i);
+    replies = await runCommand(player, "play", "click", "500");
+    assert.strictEqual(positional.length, beforeZeroDefault, "defaultRange 0 refuses /audio play with explicit range");
+    const beforeLocalZero = privateSounds.length;
+    await runCommand(player, "local", "click");
+    assert.strictEqual(privateSounds.length, beforeLocalZero + 1, "/audio local still works when defaultRange is 0");
+    serverHandlers.get("resourceStop")("hmp-audio");
+    configured = {};
+    coreApi = null;
+}
+
+checkCommands().then(() => {
 // HogwartsMP 1.10 has no Audio.setDialoguePolicy: a configured dialogue is warned about and ignored.
 configured = { dialogue: { world: false } };
 delete require.cache[serverBundle];
@@ -235,3 +359,7 @@ assert.deepStrictEqual([...rows.keys()], ["num8", "num2"], "new defaults replace
 clientHandlers.get("resourceStop")("hmp-audio");
 delete global.Keybinds;
 console.log("hmp-audio bundle contract passed");
+}).catch((error) => {
+    console.error(error);
+    process.exit(1);
+});
