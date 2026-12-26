@@ -32,9 +32,9 @@ is matched through any of them, ranked by `identityOrder`. An identifier already
 account is never moved; the server logs a warning naming both account IDs instead. If a new
 higher-ranked identifier arrives with one that matches an account that already holds a different
 identifier of that kind, as with two Steam users on one machine, the player gets a separate account.
-Remove `hardwareId` from `identityOrder` to stop matching and linking hardware IDs. Keep `accountId`
-in a custom order to keep proven matching (its place in the order does not matter), and keep `epicId`
-last.
+Remove `hardwareId` from `identityOrder` to stop matching and linking hardware IDs, and keep `epicId`
+last. The host's proven `accountId` is always used whenever the host supplies it, even if a custom
+`identityOrder` omits `accountId`.
 
 ### Accounts made before the proven account ID
 

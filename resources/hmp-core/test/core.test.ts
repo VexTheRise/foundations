@@ -1328,7 +1328,63 @@ test("ignores a malformed Epic Games account ID and one left out of identityOrde
     await steamFirst.core.start();
     const session = await steamFirst.core.connect(player(1, "Poppy", { epicId: EPIC_ID, hardwareId: "300" }));
     assert.strictEqual(session?.principal.provider, "client-hardware");
-    assert.deepStrictEqual(steamFirst.warnings, []);
+    assert.strictEqual(steamFirst.warnings.length, 1, "only the startup warning");
+});
+
+test("warns at startup when identityOrder leaves out accountId", () => {
+    const warned = (identityOrder: string[]) => setup({ identityOrder }).warnings.filter((message) => message.includes("leaves out accountId")).length;
+    assert.strictEqual(warned(["steamId", "hardwareId"]), 1);
+    assert.strictEqual(warned(["steamId", "accountId"]), 0);
+});
+
+test("uses the host's proven account ID even when identityOrder omits it", async () => {
+    const { core, repository, warnings } = setup({ identityOrder: ["steamId", "discordId", "hardwareId", "epicId"] });
+    await core.start();
+
+    const victim = player(1, "Victim", { accountId: "victim-proof", steamId: "100", hardwareId: "300" });
+    const owned = await core.connect(victim);
+    assert.ok(owned);
+    assert.deepStrictEqual(owned.principal, { provider: "host-account", subject: "victim-proof", trust: "verified" });
+    const character = await core.characters.create(victim, { name: "Victim Character" });
+    await core.disconnect(victim);
+
+    const attacker = player(2, "Attacker", { accountId: "attacker-proof", steamId: "100", hardwareId: "300" });
+    assert.deepStrictEqual(await core.identity.resolve(attacker), { provider: "host-account", subject: "attacker-proof", trust: "verified" });
+    const session = await core.connect(attacker);
+    assert.ok(session);
+    assert.notStrictEqual(session.account.id, owned.account.id);
+    assert.deepStrictEqual(session.principal, { provider: "host-account", subject: "attacker-proof", trust: "verified" });
+    assert.deepStrictEqual(await core.characters.list(attacker), []);
+    await assert.rejects(() => core.characters.select(attacker, character.id), (error) => hasCode(error, "HMP_CORE_CHARACTER_NOT_FOUND"));
+    assert.deepStrictEqual((await repository.listIdentities(session.account.id)).map((identity) => identity.provider), ["host-account"]);
+    // The startup warning, and one for each shared client-reported ID.
+    assert.strictEqual(warnings.length, 3);
+    await core.disconnect(attacker);
+
+    const back = player(3, "Victim", { accountId: "victim-proof" });
+    assert.strictEqual((await core.connect(back))?.account.id, owned.account.id);
+    assert.deepStrictEqual((await core.characters.list(back)).map((item) => item.id), [character.id]);
+
+    // Client-reported IDs left out of identityOrder stay unlinked even when the host proves the account.
+    const noEpic = setup({ identityOrder: ["steamId", "hardwareId"] });
+    await noEpic.core.start();
+    const linked = await noEpic.core.connect(player(4, "Poppy", { accountId: "acct-no-epic", steamId: "400", epicId: EPIC_ID }));
+    assert.ok(linked);
+    assert.deepStrictEqual(linked.principal, { provider: "host-account", subject: "acct-no-epic", trust: "verified" });
+    assert.deepStrictEqual((await noEpic.repository.listIdentities(linked.account.id)).map((identity) => identity.provider).sort(), ["client-steam", "host-account"]);
+    assert.strictEqual(noEpic.warnings.length, 1, "only the startup warning");
+
+    // An older host without player.accountId still falls back to asserted client IDs in identityOrder.
+    const olderHost = await noEpic.core.connect(player(5, "Legacy", { steamId: "500" }));
+    assert.deepStrictEqual(olderHost?.principal, { provider: "client-steam", subject: "500", trust: "asserted" });
+
+    // Restricting identityOrder to accountId skips linking client IDs and rejects unverified joins.
+    const hostOnly = setup({ identityOrder: ["accountId"] });
+    await hostOnly.core.start();
+    const onlyHost = await hostOnly.core.connect(player(6, "Strict", { accountId: "strict-1", steamId: "600" }));
+    assert.ok(onlyHost);
+    assert.deepStrictEqual((await hostOnly.repository.listIdentities(onlyHost.account.id)).map((identity) => identity.provider), ["host-account"]);
+    await assert.rejects(() => hostOnly.core.connect(player(7, "NoProof", { steamId: "700" })), (error) => hasCode(error, "HMP_CORE_IDENTITY_MISSING"));
 });
 
 test("truncates and escapes a malformed Epic Games account ID in the warning", async () => {

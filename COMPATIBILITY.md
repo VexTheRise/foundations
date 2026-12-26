@@ -232,8 +232,9 @@ resource's `paks` folder.
 ## Identity compatibility
 
 A host that supplies `player.accountId` gives `hmp-core` a proven identity with `verified` trust, and
-that ID alone picks the player's account. Steam, Epic Games, Discord and hardware IDs are client-reported
-and stay `asserted`, linked identifiers only; on a host without `accountId` they are the only identity.
+that ID alone picks the player's account even if a custom `identityOrder` omits `accountId`. Steam, Epic
+Games, Discord and hardware IDs are client-reported and stay `asserted`, linked identifiers only; on a
+host without `accountId` they are the only identity.
 Do not treat them as proof of identity. The default admin policy requires verified identity for durable
 bans and keeps unsafe asserted-identity bans disabled. A later provider should change the trust source
 without changing Foundations account or character ownership APIs.
