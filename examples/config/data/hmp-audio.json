@@ -4,6 +4,12 @@
   "oneShotHandleMs": 60000,
   "enableCommands": true,
   "command": "audio",
+  "adminGroups": [
+    {
+      "key": "admin",
+      "minimumGrade": 1
+    }
+  ],
   "dialogue": {},
   "voiceVolume": {
     "enabled": true,

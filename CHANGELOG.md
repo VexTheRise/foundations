@@ -9,6 +9,15 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 - `hmp-shops` cancels a trade if a player opens the menu at a counter and leaves its range before
   the transaction starts. Commands, quests and NPCs can still open the same shop remotely.
+### Changed
+
+- `hmp-audio` removes access to `/audio` and `/sounds` for ordinary players. Both commands now
+  require a running `hmp-core` and a verified staff member in a configured `adminGroups` group.
+
+### Fixed
+
+- `hmp-audio` rejects zero, negative and non-finite ranges for `/audio play` and caps playback
+  at `defaultRange`. A new test sound replaces the caller's previous one.
 
 ## [0.17.0] - 2026-12-26
 
