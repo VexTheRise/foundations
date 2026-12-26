@@ -5,6 +5,12 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-doors` limits client ready requests to three per player every ten seconds and drops the
+  player's sync state on disconnect. `hmp-emotes` shares a six-request budget across ready, alias
+  and favourite requests in the same interval. Server-initiated updates remain independent.
+
 ## [0.17.0] - 2026-12-26
 
 **Update as soon as you can: this release closes several ways to abuse a server.** Thanks to VexTheRise for
