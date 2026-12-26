@@ -61,7 +61,8 @@ function createBeastService<P extends HmpBeastPlayer>(deps: BeastsDependencies<P
         const running = loads.get(characterId);
         if (running) return running;
         const loading = (async () => {
-            await writes.get(characterId)?.catch(() => undefined);
+            // A refused change saves its undo behind it, so one write can follow another.
+            while (writes.has(characterId)) await writes.get(characterId)!.catch(() => undefined);
             const row = await repository.load(characterId);
             return { found: row !== null, beasts: row ?? [] };
         })();
