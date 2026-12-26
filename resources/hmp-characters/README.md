@@ -148,11 +148,21 @@ empty before `1.16`.
 Before switching away from an active character, the resource emits `hmp:character:may-switch` with:
 
 ```js
-{ player, from, to, allow: true, reason: "" }
+{ player, from, to, allow: true, reason: "", deny(reason) {} }
 ```
 
-A custody, combat or other policy resource may set `allow = false` and provide a player-facing
-`reason`. Initial selection is not treated as a switch.
+A custody, combat or other policy resource calls `deny` with a player-facing reason:
+
+```js
+Events.on("hmp:character:may-switch", (request) => {
+    if (inCustody(request.player)) request.deny("You are in custody.");
+});
+```
+
+An async listener may call it any time before its promise settles. Setting `allow = false` does nothing from
+another resource, whose listener gets a copy of the request. Initial selection is not treated as a switch.
+A character made while another is active is switched to like any other, so the request comes once it is saved.
+Refused, it stays in its slot and the active character gets its own look back.
 
 After a successful selection it emits `hmp:character:selected` with `{ session, character }`.
 

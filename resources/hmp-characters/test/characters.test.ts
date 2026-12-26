@@ -4,6 +4,7 @@ import charactersModule = require("../server/characters");
 import transmogsModule = require("../server/transmogs");
 import type { HmpCoreCharacter, HmpCoreSession } from "../../hmp-core/types";
 import type { CharacterConfig, Core, Player } from "../server/internal";
+import type { HmpCharacterSwitchRequest } from "../types";
 
 const { createCharacterFlow } = charactersModule;
 const { TRANSMOG_IDS } = transmogsModule;
@@ -29,7 +30,7 @@ interface TestPlayer extends Player {
     applyOrder: string[];
 }
 
-interface TestConfig extends Partial<CharacterConfig> { denySwitch?: boolean }
+interface TestConfig extends Partial<CharacterConfig> { onSwitch?: (request: HmpCharacterSwitchRequest) => unknown }
 interface RecordedEvent { name: string; payload: unknown }
 interface ClientEvent { name: string; payload: Record<string, unknown> }
 
@@ -129,11 +130,8 @@ function setup(config: TestConfig = {}) {
     const events = {
         async emit(name: string, payload: unknown) {
             emitted.push({ name, payload });
-            if (name === "hmp:character:may-switch" && config.denySwitch && payload && typeof payload === "object") {
-                const objection = payload as { allow?: boolean; reason?: string };
-                objection.allow = false;
-                objection.reason = "Finish your current activity first.";
-            }
+            // As on the host, another resource's listener gets a copy: what it changes is lost, but functions still call back.
+            if (name === "hmp:character:may-switch") await config.onSwitch?.({ ...payload as HmpCharacterSwitchRequest });
         },
     };
     const flow = createCharacterFlow({
@@ -338,7 +336,7 @@ test("validates, applies, persists, and clears transmog for an active character"
 });
 
 test("honors switch objections and protects the active character from deletion", async () => {
-    const { flow, core, player, characters } = setup({ denySwitch: true });
+    const { flow, core, player, characters } = setup({ onSwitch: (request) => request.deny("Finish your current activity first.") });
     const first = await core.characters.create(player, { name: "First" });
     const second = await core.characters.create(player, { name: "Second" });
     await core.characters.select(player, first.id);
@@ -346,6 +344,105 @@ test("honors switch objections and protects the active character from deletion",
     await assert.rejects(() => flow.remove(player, first.id), /Switch characters/);
     assert.strictEqual(await flow.remove(player, second.id).then(() => true), true);
     assert.strictEqual(characters.find((entry) => entry.id === second.id)?.status, "deleted");
+});
+
+test("hears a switch objection that comes after an await, without a reason, or beside a failing listener", async () => {
+    const objections: Array<[(request: HmpCharacterSwitchRequest) => unknown, RegExp]> = [
+        [async (request) => { await new Promise((resolve) => setImmediate(resolve)); request.deny("In custody."); }, /In custody\./],
+        [(request) => { request.deny(); }, /You cannot change character right now\./],
+        [(request) => { request.deny("In custody."); throw new Error("listener failed"); }, /In custody\./],
+    ];
+    for (const [onSwitch, reason] of objections) {
+        const { flow, core, player } = setup({ onSwitch });
+        const first = await core.characters.create(player, { name: "First" });
+        const second = await core.characters.create(player, { name: "Second" });
+        await core.characters.select(player, first.id);
+        await assert.rejects(() => flow.select(player, second.id), (error) => reason.test(String(error)) && (error as { code?: string }).code === "HMP_CHARACTERS_SWITCH_DENIED");
+        assert.strictEqual(core.characters.active(player)?.id, first.id);
+    }
+});
+
+test("gives the active character its own look back when a new one does not take over", async () => {
+    const failures: Array<[string, TestConfig, (core: Core) => void, RegExp, number]> = [
+        ["the switch is refused", { onSwitch: (request) => request.deny("You are in custody.") }, () => {}, /You are in custody\./, 2],
+        ["it cannot be saved", {}, (core) => { core.characters.create = async () => { throw new Error("database went away"); }; }, /database went away/, 1],
+    ];
+    for (const [label, config, breakIt, reason, saved] of failures) {
+        const { flow, core, player, characters, metadata, clientEvents } = setup(config);
+        const first = await core.characters.create(player, { name: "First" });
+        metadata.set(`character:${first.id}:look`, makeLook("first"));
+        await core.characters.select(player, first.id);
+        breakIt(core);
+        await flow.beginCreate(player);
+        await flow.confirmCreate(player, { first: "Second", last: "Student" });
+        // The selector lets them pick another character, whose look would then be applied beside this one.
+        let openBefore: boolean | undefined;
+        const setLook = player.setLook!;
+        player.setLook = function (look, callback) { openBefore = clientEvents.some((event) => event.name === "hmp-characters:open"); return setLook.call(this, look, callback); };
+        await assert.rejects(() => flow.onAppearanceChanged(player, makeLook("second"), 3), reason, label);
+        assert.deepStrictEqual([player.appliedLook, openBefore], [makeLook("first"), false], label);
+        assert.strictEqual(core.characters.active(player)?.id, first.id, label);
+        assert.strictEqual(characters.length, saved, label);
+        assert.strictEqual(clientEvents.at(-1)?.name, "hmp-characters:look", "the selector opens afterwards");
+        // One that fails too is logged, and hides neither the selector nor the reason.
+        clientEvents.length = 0;
+        player.lookError = { code: "APPEARANCE_APPLY_FAILED", message: "reload failed" };
+        await flow.beginCreate(player);
+        await flow.confirmCreate(player, { first: "Third", last: "Student" });
+        await assert.rejects(() => flow.onAppearanceChanged(player, makeLook("third"), 4), reason, label);
+        assert.ok(clientEvents.some((event) => event.name === "hmp-characters:open"), label);
+    }
+});
+
+test("gives the active character its own look back when the new one's never arrives", async () => {
+    const { flow, core, player, characters, metadata, clientEvents } = setup({ appearanceTimeoutMs: 5 });
+    const first = await core.characters.create(player, { name: "First" });
+    metadata.set(`character:${first.id}:look`, makeLook("first"));
+    metadata.set(`character:${first.id}:transmog`, "EleazarFig");
+    await core.characters.select(player, first.id);
+    await flow.beginCreate(player);
+    await flow.confirmCreate(player, { first: "Second", last: "Student" });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.deepStrictEqual([player.appliedLook, player.appliedTransmog], [makeLook("first"), "EleazarFig"]);
+    assert.strictEqual(clientEvents.at(-1)?.payload.message, "Your look did not finish applying, so the character was not saved.");
+    assert.strictEqual(await flow.onAppearanceChanged(player, makeLook("second"), 3), null, "a look that comes too late makes no character");
+    assert.strictEqual(characters.length, 1);
+});
+
+test("leaves a player's look alone once the failed creation no longer concerns it", async () => {
+    // A first character has no look to go back to, and one that took over keeps its own.
+    const joining = setup();
+    joining.core.characters.create = async () => { throw new Error("database went away"); };
+    await joining.flow.beginCreate(joining.player);
+    await joining.flow.confirmCreate(joining.player, { first: "First", last: "Student" });
+    await assert.rejects(() => joining.flow.onAppearanceChanged(joining.player, makeLook("first"), 3), /database went away/);
+    assert.strictEqual(joining.player.appliedLook, undefined);
+
+    for (const during of ["read", "apply"] as const) for (const change of ["leaves", "switches"] as const) {
+        const { flow, core, player, metadata, clientEvents } = setup({ onSwitch: (request) => request.deny("You are in custody.") });
+        const first = await core.characters.create(player, { name: "First" });
+        const other = await core.characters.create(player, { name: "Other" });
+        metadata.set(`character:${first.id}:look`, makeLook("first"));
+        metadata.set(`character:${first.id}:transmog`, "EleazarFig");
+        await core.characters.select(player, first.id);
+        await flow.beginCreate(player);
+        await flow.confirmCreate(player, { first: "Second", last: "Student" });
+        const happen = () => {
+            if (change === "switches") { void core.characters.select(player, other.id); return; }
+            core.sessions.get = ((target: unknown) => { if (typeof target !== "number") throw new Error("Entity handle '7' is not valid!"); return null; }) as never;
+        };
+        const label = `${change} during the ${during}`;
+        if (during === "read") {
+            const read = core.metadata.getCharacter;
+            core.metadata.getCharacter = (async (id: number, key: string) => { const value = await read(id, key); if (id === first.id && key === "transmog") happen(); return value; }) as never;
+        } else {
+            const setLook = player.setLook!;
+            player.setLook = function (look, callback) { happen(); return setLook.call(this, look, callback); };
+        }
+        await assert.rejects(() => flow.onAppearanceChanged(player, makeLook("second"), 3), /You are in custody\./, label);
+        assert.deepStrictEqual([player.appliedLook, player.appliedTransmog], [during === "read" ? undefined : makeLook("first"), undefined], label);
+        assert.strictEqual(clientEvents.some((event) => event.name === "hmp-characters:open"), change === "switches", label);
+    }
 });
 
 test("cancelling mandatory creation returns to a non-closing selector without reopening it", async () => {
