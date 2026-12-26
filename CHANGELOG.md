@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-inventory` restores the selected character's native items even when the custom container
+  fails to load, so the previous character's items cannot overwrite them on the next save.
+
 ## [0.18.0] - 2026-12-27
 
 ### Changed
