@@ -598,9 +598,10 @@ test("drains active transactions on character unload and blocks cross-character 
     await Promise.resolve();
     assert.strictEqual(unloaded, false, "character unload must wait for in-flight shop transaction");
 
-    // Disconnecting while the transaction is still active must not allow a second concurrent transaction.
+    // The next player given this id is not locked out by the trade of the one who left.
+    await assert.rejects(state.service.transactions.buy(state.seller, "rare", "potion", 1, { reference: "locked" }), /already in progress/i);
     state.service.disconnect(state.seller);
-    await assert.rejects(state.service.transactions.sell(state.seller, "rare", "potion", 1, { reference: "overlap-after-dc" }), /already in progress/i);
+    await assert.rejects(state.service.transactions.buy(state.seller, "rare", "potion", 1, { reference: "after-dc" }), /out of stock/i);
 
     releaseSale();
     const completed = await salePromise;
@@ -624,4 +625,27 @@ test("drains active transactions on character unload and blocks cross-character 
     assert.strictEqual(state.bags.get(13)!.get("native:galleons"), 0, "character 13 must not receive character 12's Galleons refund");
     assert.strictEqual(state.stocks.get("rare:potion"), 1, "reserved stock is still returned when item was not granted");
     assert.strictEqual(state.transactions.get("galleons-refund-switch")?.status, "failed");
+});
+
+test("a trade that never ends holds up a character switch for ten seconds at most", async (context) => {
+    const state = multiCharacterSetup();
+    await state.service.start();
+    state.service.shops.register(state.finiteShop);
+    await Promise.resolve();
+    await Promise.resolve();
+    const atRemove = new Promise<void>((resolve) => {
+        state.hooks.onRemove = () => { resolve(); return new Promise<void>(() => undefined); };
+    });
+    void state.service.transactions.sell(state.seller, "rare", "potion", 1, { reference: "stuck-sale" });
+    await atRemove;
+
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    let unloaded = false;
+    void state.service.onCharacterUnloading(12).then(() => { unloaded = true; });
+    context.mock.timers.tick(9_999);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.strictEqual(unloaded, false);
+    context.mock.timers.tick(1);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.strictEqual(unloaded, true);
 });

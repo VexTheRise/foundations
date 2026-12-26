@@ -20,6 +20,9 @@ interface ShopRecord {
     ready: Promise<void>;
 }
 
+// How long a running trade holds up a character switch: a currency provider may never answer.
+const UNLOAD_WAIT_MS = 10_000;
+
 interface GateResult {
     ok: boolean;
     reason: string;
@@ -107,7 +110,16 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
 
     async function onCharacterUnloading(id: number): Promise<void> {
         const active = characterTransactions.get(id);
-        if (active?.size) await Promise.all([...active]);
+        if (!active?.size) return;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<void>((resolve) => {
+            timer = setTimeout(() => {
+                logger.warn(`[hmp-shops] character ${id} unloads with a shop transaction still running`);
+                resolve();
+            }, UNLOAD_WAIT_MS);
+        });
+        await Promise.race([Promise.all([...active]), late]);
+        clearTimeout(timer);
     }
 
     async function gate(requirements: HmpShopRequirements<Player> | undefined, context: HmpShopAccessContext<Player>): Promise<GateResult> {
@@ -591,6 +603,8 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
     function disconnect(player: Player): boolean {
         const owner = playerId(player);
         openPlayers.delete(owner);
+        // The next player can get this id. The old trade still ends on its own, and its token leaves a newer lock alone.
+        activeTransactions.delete(owner);
         return true;
     }
 
