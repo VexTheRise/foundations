@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-quidditch` clears a player's last position and Snitch hold when the position cannot be read
+  or a coordinate is not finite. Throwing the Quaffle resumes with the next valid position.
+
 ## [0.17.0] - 2026-12-26
 
 **Update as soon as you can: this release closes several ways to abuse a server.** Thanks to VexTheRise for
