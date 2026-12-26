@@ -7,6 +7,9 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-progression` checks level and available spell unlocks for built-in talent purchases and
+  keeps the eight non-tree rewards out of the purchase path. Mod talents still go to the game.
+  A sync failure after payment no longer rolls back the purchase on the client.
 - `hmp-doors` limits client ready requests to three per player every ten seconds and drops the
   player's sync state on disconnect. `hmp-emotes` shares a six-request budget across ready, alias
   and favourite requests in the same interval. Server-initiated updates remain independent.

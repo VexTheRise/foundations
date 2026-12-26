@@ -7,7 +7,7 @@ import schemaModule = require("./schema");
 import serviceModule = require("./service");
 import levelsModule = require("../shared/levels");
 import normalizeModule = require("../shared/normalize");
-import type { Player } from "./internal";
+import type { Player, SpellPolicyReader } from "./internal";
 
 const { loadConfig } = configModule;
 const { createFieldGuideSync } = fieldGuideModule;
@@ -26,7 +26,10 @@ const core = Imports.get("hmp-core");
 const logger = Hmp.logger.create("hmp-progression");
 const config = loadConfig(Hmp);
 const repository = createRepository(database);
-const service = createProgressionService({ repository, core, events: Events, logger, config, migrations });
+function optionalSpells(): SpellPolicyReader | null {
+    try { return Imports.get("hmp-spells") as SpellPolicyReader; } catch { return null; }
+}
+const service = createProgressionService({ repository, core, events: Events, logger, config, migrations, spells: optionalSpells });
 const flames = createFlooFlames({ repository, core, logger, enabled: config.flooFlames, ready: service.start });
 const fieldGuide = createFieldGuideSync({ repository, core, logger, enabled: config.fieldGuide, ready: service.start });
 const gameSave = createGameSave({ repository, core, logger, enabled: config.gameSave, limit: config.gameSaveLimit, ready: service.start });
