@@ -9,6 +9,7 @@
   ],
   "breakables": {
     "enabled": true,
+    "requireCharacter": true,
     "reportLimit": {
       "limit": 20,
       "windowMs": 10000

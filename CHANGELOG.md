@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Changed
+
+- `hmp-worldstate` requires a ready session and active character for client breakable reports.
+  Servers without character selection can set `requireCharacter: false` in `breakables`. The optional
+  `maxEntries` cap applies to new objects and logs a warning once when it blocks an addition.
 ### Fixed
 
 - `hmp-quidditch` clears a player's last position and Snitch hold when the position cannot be read
