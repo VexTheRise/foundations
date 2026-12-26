@@ -219,21 +219,30 @@ async function assignmentSaveContract() {
         [null, null, null, null], [null, null, null, null],
     ];
     const save = serverHandlers.get("client:hmp-spells:assignments");
-    save(player, JSON.stringify({ characterId: 1, assignments }));
+    save(player, JSON.stringify({ characterId: 1, assignments, revision: 1 }));
     // The network handler is fire-and-forget; let its in-memory persistence chain finish.
     await new Promise(setImmediate);
     assert.deepStrictEqual(metadata.get("1:hmp-spells:loadout-assignments").assignments, assignments);
     assert.deepStrictEqual(serverReplies.map((reply) => reply.name), ["hmp-spells:assignments-saved"],
         "native/API client saves must acknowledge without echoing a policy that rewrites the open menu");
     assert.deepStrictEqual(JSON.parse(serverReplies[0].payload), { characterId: 1, assignments });
-    save(player, JSON.stringify({ characterId: 1, assignments }));
+    // One more within the second waits, and is saved before the character unloads.
+    save(player, JSON.stringify({ characterId: 1, assignments, revision: 2 }));
+    await new Promise(setImmediate);
+    assert.strictEqual(serverReplies.length, 1);
+    serverHandlers.get("hmp:character:unloading")({ session: { player }, character: activeCharacter });
     await new Promise(setImmediate);
     assert.deepStrictEqual(serverReplies.map((reply) => reply.name), ["hmp-spells:assignments-saved", "hmp-spells:assignments-saved"]);
     save(player, JSON.stringify({ characterId: 2, assignments }));
     await new Promise(setImmediate);
     assert.strictEqual(serverReplies.length, 2, "stale-character submissions remain rejected");
     assert.strictEqual(metadata.has("2:hmp-spells:loadout-assignments"), false);
+    // Another resource's slot comes after the ones the client sent before it, and its policy names the last of those.
+    const filled = [["native:Expulso", null, null, "native:Lumos"], ...assignments.slice(1)];
+    save(player, JSON.stringify({ characterId: 1, assignments: filled, revision: 3 }));
     await serverExports.get("loadouts").setSlot(player, 0, 1, "native:Accio");
+    assert.deepStrictEqual(metadata.get("1:hmp-spells:loadout-assignments").assignments[0], ["native:Expulso", "native:Accio", null, "native:Lumos"]);
+    assert.strictEqual(JSON.parse(serverReplies.at(-1).payload).assignmentsRevision, 3);
     assert.strictEqual(serverReplies.at(-1).name, "hmp-spells:policy", "server API mutations still update the client");
     assert.strictEqual(JSON.parse(serverReplies.at(-1).payload).bonusLoadouts, 0);
     await serverExports.get("loadouts").set(player, 3);
