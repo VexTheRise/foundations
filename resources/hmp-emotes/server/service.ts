@@ -208,7 +208,8 @@ function createEmoteService<P extends HmpEmotePlayer>(dependencies: EmoteDepende
     }
 
     function refreshWheel(player: P): void {
-        if (wheelClients.has(player.id)) void pushWheel(player).catch((error: unknown) => dependencies.warn?.(`Could not fill #${player.id}'s emote wheel: ${error instanceof Error ? error.message : String(error)}`));
+        const id = player.id;
+        if (wheelClients.has(id)) void pushWheel(player).catch((error: unknown) => dependencies.warn?.(`Could not fill #${id}'s emote wheel: ${error instanceof Error ? error.message : String(error)}`));
     }
 
     /**

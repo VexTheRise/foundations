@@ -49,7 +49,8 @@ function resolveSession(query: string, player: HmpActivityPlayer, joining = fals
 }
 
 Events.on("playerDisconnect", (player: HmpActivityPlayer) => {
-    activities.disconnect(player).catch((error) => logger.warn(`Disconnect cleanup failed for #${player.id}: ${error instanceof Error ? error.message : String(error)}`));
+    const id = player.id;
+    activities.disconnect(player).catch((error) => logger.warn(`Disconnect cleanup failed for #${id}: ${error instanceof Error ? error.message : String(error)}`));
 });
 
 // Not unref'd: each resource runs its own event loop, and libuv skips the timers of a loop with nothing referenced.
@@ -67,7 +68,7 @@ Events.on("resourceStop", (name?: string) => {
 if (config.enableCommands) Events.on("chatCommand", (player: HmpActivityPlayer, _message: unknown, rawCommand: unknown, rawArgs: unknown) => {
     if (String(rawCommand || "").toLowerCase() !== config.command) return;
     const args = Array.isArray(rawArgs) ? rawArgs.map(String) : [];
-    const reply = (message: string) => player.sendChat?.(`[activities] ${message}`);
+    const reply = (message: string) => { try { player.sendChat?.(`[activities] ${message}`); } catch (_) { /* left */ } };
     void (async () => {
         const action = (args.shift() || "list").toLowerCase();
         if (action === "definitions") {

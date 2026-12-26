@@ -409,6 +409,11 @@ const chat = (player, ...args) => handlers.get("chatCommand")(player, `/quidditc
     await flush();
     assert.strictEqual(mayStart("called"), true);
 
+    // A rejection nothing handles stops the resource on the host, and ends this test.
+    handlers.get("client:quidditch:manageStart")(admin, JSON.stringify({ mode: { toString: null } }));
+    handlers.get("client:quidditch:snitchCmd")(admin, "null");
+    await flush();
+
     handlers.get("resourceStop")("hmp-quidditch");
     global.setInterval = realSetInterval;
     global.setTimeout = realSetTimeout;

@@ -46,6 +46,7 @@ function createFieldGuideSync(dependencies: FieldGuideDependencies): FieldGuideS
         const connection = connectionFor(player);
         if (connection.unsupported) return;
         const first = connection.loads++ === 0;
+        const id = Number(player.id);
         const load: Load = { characterId: character.id, token: ++sequence, phase: "loading", message: "" };
         connection.current = load;
         try {
@@ -53,7 +54,7 @@ function createFieldGuideSync(dependencies: FieldGuideDependencies): FieldGuideS
             // A reload can beat the write. An empty restore would make the client save a reset over the accepted guide.
             const stored = pending.get(character.id)
                 ?? (writing?.characterId === character.id ? writing.json : await repository.fieldGuide(character.id));
-            if (connection.current !== load || connections.get(Number(player.id)) !== connection || !selected(player, load)) return;
+            if (connection.current !== load || connections.get(id) !== connection || !selected(player, load)) return;
             const snapshot = stored === null ? null : normalizeSnapshot(JSON.parse(stored));
             // With nothing saved, the first character adopts what the game holds; a later one would inherit the previous character's.
             const restore = stored !== null || !first;
@@ -62,7 +63,7 @@ function createFieldGuideSync(dependencies: FieldGuideDependencies): FieldGuideS
             player.emit!("hmp-progression:field-guide", load.message);
         } catch (error) {
             if (connection.current === load) load.phase = "failed";
-            logger.warn(`Could not load #${player.id}'s Field Guide: ${messageOf(error)}`);
+            logger.warn(`Could not load #${id}'s Field Guide: ${messageOf(error)}`);
         }
     }
 

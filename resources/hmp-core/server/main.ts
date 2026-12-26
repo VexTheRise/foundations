@@ -44,16 +44,18 @@ Events.on("playerConnecting", (connection) => tickets.connecting(connection));
 Events.on("playerConnect", (player: unknown) => {
     const currentPlayer = player as Player;
     tickets.attach(currentPlayer);
+    const who = Hmp.player.format(currentPlayer);
     core.connect(currentPlayer).catch((error: unknown) => {
-        logger.error(`Could not initialize ${Hmp.player.format(currentPlayer)}: ${messageOf(error)}`);
-        if (typeof currentPlayer.kick === "function") currentPlayer.kick("Server services are temporarily unavailable. Please try again later.");
+        logger.error(`Could not initialize ${who}: ${messageOf(error)}`);
+        try { currentPlayer.kick?.("Server services are temporarily unavailable. Please try again later."); } catch (_) { /* left */ }
     });
 });
 
 Events.on("playerDisconnect", (player: unknown) => {
     const currentPlayer = player as Player;
     tickets.detach(currentPlayer);
-    core.disconnect(currentPlayer).catch((error: unknown) => logger.error(`Could not close ${Hmp.player.format(currentPlayer)}: ${messageOf(error)}`));
+    const who = Hmp.player.format(currentPlayer);
+    core.disconnect(currentPlayer).catch((error: unknown) => logger.error(`Could not close ${who}: ${messageOf(error)}`));
 });
 
 Events.on("resourceStop", (name: unknown) => {

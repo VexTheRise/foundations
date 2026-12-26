@@ -435,10 +435,11 @@ function createHousesService(dependencies: HousesDependencies): HousesService {
     }
 
     async function characterLoaded(player: Player): Promise<void> {
+        const id = player.id;
         try { await sync(player); }
-        catch (error) { logger.warn(`[hmp-houses] could not synchronize #${player.id}: ${messageOf(error)}`); }
+        catch (error) { logger.warn(`[hmp-houses] could not synchronize #${id}: ${messageOf(error)}`); }
         try { await syncCommonRooms(player); }
-        catch (error) { logger.warn(`[hmp-houses] could not apply common rooms for #${player.id}: ${messageOf(error)}`); }
+        catch (error) { logger.warn(`[hmp-houses] could not apply common rooms for #${id}: ${messageOf(error)}`); }
     }
 
     function disconnect(player: Player): boolean {

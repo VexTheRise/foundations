@@ -38,6 +38,7 @@ function createFlooFlames(dependencies: FlooFlameDependencies): FlooFlames {
 
     async function characterLoaded(player: Player): Promise<void> {
         if (!enabled || !supported(player)) return;
+        const id = player.id;
         const character = core.characters.active(player);
         if (!character) return;
         try {
@@ -52,11 +53,11 @@ function createFlooFlames(dependencies: FlooFlameDependencies): FlooFlames {
                 dim.push(flame.id);
                 flames.delete(name);
             }
-            for (const id of stored) flames.set(key(id), { id, characterId: character.id });
+            for (const flame of stored) flames.set(key(flame), { id: flame, characterId: character.id });
             apply(player, dim, false);
             apply(player, stored, true);
         } catch (error) {
-            logger.warn(`Could not restore #${player.id}'s Floo flames: ${messageOf(error)}`);
+            logger.warn(`Could not restore #${id}'s Floo flames: ${messageOf(error)}`);
         }
     }
 

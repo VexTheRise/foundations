@@ -227,7 +227,7 @@ async function promptChallenge(target: HmpDuelPlayer, challenger: HmpDuelPlayer)
 if (loaded.enableCommands !== false) Events.on("chatCommand", (player: HmpDuelPlayer, _message: unknown, rawCommand: unknown, rawArgs: unknown) => {
     if (String(rawCommand || "").toLowerCase() !== command) return;
     const args = Array.isArray(rawArgs) ? rawArgs.map(String) : [];
-    const reply = (message: string) => player.sendChat?.(`[duels] ${message}`);
+    const reply = (message: string) => { try { player.sendChat?.(`[duels] ${message}`); } catch (_) { /* left */ } };
     void (async () => {
         const action = String(args[0] || "").toLowerCase();
         if (action === "accept") { ui.close(player, "challenge answered"); reply(await duels.accept(player) ? "challenge accepted" : "no pending challenge"); return; }
@@ -267,7 +267,7 @@ async function promptClash(target: HmpDuelPlayer, challenger: HmpDuelPlayer): Pr
 if (loaded.enableCommands !== false && clashSettings.enabled) Events.on("chatCommand", (player: HmpDuelPlayer, _message: unknown, rawCommand: unknown, rawArgs: unknown) => {
     if (String(rawCommand || "").toLowerCase() !== clashSettings.command) return;
     const args = Array.isArray(rawArgs) ? rawArgs.map(String) : [];
-    const reply = (message: string) => player.sendChat?.(`[clash] ${message}`);
+    const reply = (message: string) => { try { player.sendChat?.(`[clash] ${message}`); } catch (_) { /* left */ } };
     void (async () => {
         const action = String(args[0] || "").toLowerCase();
         if (action === "accept" || action === "decline") {

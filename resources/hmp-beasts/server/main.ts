@@ -84,7 +84,8 @@ Events.on("hmp:character:loaded", (payload: unknown) => {
     const player = sessionPlayer(payload);
     const id = characterId(payload);
     if (!player || id === null) return;
-    service.attach(player, id).catch((error) => logger.warn(`Could not load #${player.id}'s beast bag: ${messageOf(error)}`));
+    const playerId = player.id;
+    service.attach(player, id).catch((error) => logger.warn(`Could not load #${playerId}'s beast bag: ${messageOf(error)}`));
 });
 Events.on("hmp:character:unloading", (payload: unknown) => {
     const player = sessionPlayer(payload);
@@ -95,10 +96,12 @@ Events.on("hmp:session:ended", (session: unknown) => {
     if (player) service.disconnect(player);
 });
 Events.on("beastCaptured", (player: HmpBeastPlayer, captured: NativeCapturedBeast) => {
-    service.captured(player, captured).catch((error) => logger.warn(`Could not keep #${player.id}'s catch: ${messageOf(error)}`));
+    const id = player.id;
+    service.captured(player, captured).catch((error) => logger.warn(`Could not keep #${id}'s catch: ${messageOf(error)}`));
 });
 Events.on("beastReleased", (player: HmpBeastPlayer, released: NativeCapturedBeast, at: HmpBeastPosition) => {
-    service.released(player, released, at).catch((error) => logger.warn(`Could not handle #${player.id}'s release: ${messageOf(error)}`));
+    const id = player.id;
+    service.released(player, released, at).catch((error) => logger.warn(`Could not handle #${id}'s release: ${messageOf(error)}`));
 });
 Events.on("resourceStop", (name?: string) => { if (!name || name === "hmp-beasts") service.stop(); });
 Events.on("resourceStart", (name?: string) => {

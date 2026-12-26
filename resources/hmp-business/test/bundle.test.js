@@ -53,20 +53,24 @@ assert.ok(handlers.has("chatCommand"));
 assert.ok(clientHandlers.has("hmp-business:action"));
 assert.strictEqual(exportsSeen.get("status")().state, "starting");
 const manager = { id: 5, sent: [], emit(name, payload) { this.sent.push({ name, payload }); } };
-const unhandled = [];
-const onUnhandled = (error) => unhandled.push(error);
-process.on("unhandledRejection", onUnhandled);
+// A rejection nothing handles stops the resource on the host, and fails this test: Node ends the process with an error.
 const screenAction = commands.get("business")({ player: manager, args: [], reply() {} }).then(async () => {
     manager.sent.length = 0;
     clientHandlers.get("hmp-business:action")(manager, JSON.stringify({ action: { toString: null } }));
     await new Promise((resolve) => setImmediate(resolve));
-    assert.strictEqual(unhandled.length, 0, "malformed hmp-business:action must not trigger unhandledRejection");
     assert.strictEqual(manager.sent.at(-1)?.name, "hmp-business:error");
+    // The host throws on any use of a player who has left, which may be while an action or a refresh waits.
+    for (const [name, payload] of [["hmp-business:action", { action: "refresh" }], ["hmp-business:refresh", undefined]]) {
+        let left = false;
+        const gone = () => { if (left) throw new Error("Entity handle '5' is not valid!"); };
+        const leaver = { get id() { gone(); return 5; }, get nickname() { gone(); return "Left"; }, emit() { gone(); } };
+        clientHandlers.get(name)(leaver, payload);
+        left = true;
+        await new Promise((resolve) => setImmediate(resolve));
+    }
     manager.sent.length = 0;
     clientHandlers.get("hmp-business:action")(manager, { action: "refresh" });
     await new Promise((resolve) => setImmediate(resolve));
-    process.off("unhandledRejection", onUnhandled);
-    assert.deepStrictEqual(unhandled, []);
     return manager.sent;
 });
 

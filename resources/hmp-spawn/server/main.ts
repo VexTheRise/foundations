@@ -9,7 +9,8 @@ const { loadConfig } = configModule;
 const { createSpawnFlow, clientNotified } = spawnModule;
 const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error);
 const reportFailure = (player: Player, error: unknown): void => {
-    if (!clientNotified(error)) player.emit("hmp-spawn:failed", JSON.stringify({ status: -1, message: messageOf(error) }));
+    if (clientNotified(error)) return;
+    try { player.emit("hmp-spawn:failed", JSON.stringify({ status: -1, message: messageOf(error) })); } catch (_) { /* left */ }
 };
 
 const Hmp = Imports.get("hmp-lib");
@@ -49,8 +50,9 @@ Events.on("loadingFinished", (player: unknown) => flow.onLoadingFinished(player 
 Events.onClient("hmp-spawn:select", (player, payload) => {
     if (!actions.allow(player.id)) return player.emit("hmp-spawn:failed", JSON.stringify({ status: -1, message: "Please slow down." }));
     const key = payload && typeof payload === "object" && "key" in payload ? payload.key : undefined;
+    const id = player.id;
     flow.select(player, key).catch((error: unknown) => {
-        logger.warn(`Spawn selection for #${player.id} failed: ${messageOf(error)}`);
+        logger.warn(`Spawn selection for #${id} failed: ${messageOf(error)}`);
         reportFailure(player, error);
     });
 });

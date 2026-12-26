@@ -71,7 +71,7 @@ if (config.enableCommands) Events.on("chatCommand", (player: Player, _message: u
     const command = String(rawCommand || "").toLowerCase();
     if (command !== config.houseCommand && command !== config.pointsCommand) return;
     const args = Array.isArray(rawArgs) ? rawArgs.map(String) : [];
-    const reply = (message: string) => player.sendChat?.(`[houses] ${message}`);
+    const reply = (message: string) => { try { player.sendChat?.(`[houses] ${message}`); } catch (_) { /* left */ } };
     void (async () => {
         if (command === config.houseCommand) {
             const target = Hmp.player.find(args[0] || "me", player);

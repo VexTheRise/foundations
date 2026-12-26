@@ -167,6 +167,12 @@ async function playerAndCommandContract() {
     await router.handle(players[0], "/fail", "fail", []);
     assert.match(String(errors[0]), /expected command failure/);
     assert.deepStrictEqual(chats.pop(), [1, "[test] The command could not be completed."]);
+
+    // The host throws on any use of a player who left while the command waited.
+    router.register("slow", async ({ reply }) => { await Promise.resolve(); reply("done"); });
+    const leaver = { ...players[0], sendChat() { throw new Error("Entity handle '1' is not valid!"); } };
+    assert.strictEqual(await router.handle(leaver, "/slow", "slow", []), true);
+    assert.strictEqual(await router.handle(leaver, "/fail", "fail", []), true);
 }
 
 function inputContract() {

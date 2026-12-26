@@ -135,7 +135,8 @@ function createBusinessScreen(dependencies: ScreenDependencies) {
     }
 
     async function perform(player: Player, raw: unknown): Promise<boolean> {
-        if (!open.has(player.id)) return false;
+        const id = player.id;
+        if (!open.has(id)) return false;
         let action = "";
         try {
             const payload = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Payload : {};
@@ -244,7 +245,7 @@ function createBusinessScreen(dependencies: ScreenDependencies) {
             await push(player);
             return true;
         } catch (error) {
-            logger.warn(`[hmp-business] screen action '${action}' failed for #${player.id}: ${messageOf(error)}`);
+            logger.warn(`[hmp-business] screen action '${action}' failed for #${id}: ${messageOf(error)}`);
             try { player.emit("hmp-business:error", JSON.stringify({ message: messageOf(error) })); } catch (_) { /* disconnected */ }
             return false;
         }

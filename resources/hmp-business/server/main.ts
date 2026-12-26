@@ -40,19 +40,20 @@ Events.on("hmp:shop:purchased", (event: ShopTradeEvent) => {
 });
 Events.on("hmp:shop:sold", (event: ShopTradeEvent) => { business.onSold(event); screen.refreshAll(); });
 Events.on("playerDisconnect", (player: Player) => { screen.disconnect(player); business.disconnect(player); });
+function sendError(player: Player, error: unknown): void {
+    try { player.emit("hmp-business:error", JSON.stringify({ message: messageOf(error) })); } catch (_) { /* left */ }
+}
 Events.onClient("hmp-business:ready", () => undefined);
 Events.onClient("hmp-business:close", (player: Player) => screen.hide(player));
-Events.onClient("hmp-business:refresh", (player: Player) => { if (screenActions.allow(player.id)) screen.refresh(player).catch((error) => player.emit("hmp-business:error", JSON.stringify({ message: messageOf(error) }))); });
+Events.onClient("hmp-business:refresh", (player: Player) => { if (screenActions.allow(player.id)) screen.refresh(player).catch((error) => sendError(player, error)); });
 Events.onClient("hmp-business:action", (player: Player, raw: unknown) => {
     if (!screenActions.allow(player.id)) { player.emit("hmp-business:error", JSON.stringify({ message: "Please slow down." })); return; }
     let payload: unknown = raw;
     if (typeof raw === "string") { try { payload = JSON.parse(raw) as unknown; } catch (_) { payload = {}; } }
-    void Promise.resolve()
-        .then(() => screen.perform(player, payload))
-        .catch((error) => {
-            logger.warn(`Screen action failed for #${player.id}: ${messageOf(error)}`);
-            try { player.emit("hmp-business:error", JSON.stringify({ message: messageOf(error) })); } catch (_) { /* disconnected */ }
-        });
+    void screen.perform(player, payload).catch((error) => {
+        logger.warn(`Screen action failed: ${messageOf(error)}`);
+        sendError(player, error);
+    });
 });
 Events.on("resourceStop", (name?: string) => {
     if (!name || name === "hmp-business") business.stop().catch((error) => logger.error(`Shutdown failed: ${messageOf(error)}`));

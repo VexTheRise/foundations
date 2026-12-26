@@ -49,6 +49,14 @@ void (async () => {
     handlers.get("playerConnect")({ id: 7, nickname: "Not Ready", hardwareId: "123", kick: (reason) => { kickReason = reason; } });
     await new Promise((resolve) => setImmediate(resolve));
     assert.match(kickReason, /temporarily unavailable/i);
+    // The player may be gone by the time the setup fails, and the host throws on any use of them. A rejection nothing
+    // handles ends this test, as it stops the resource on the host.
+    let left = false;
+    const gone = () => { if (left) throw new Error("Entity handle '6' is not valid!"); };
+    const leaver = { get id() { gone(); return 6; }, get nickname() { gone(); return "Left"; }, hardwareId: "66", kick() { gone(); } };
+    handlers.get("playerConnect")(leaver);
+    left = true;
+    await new Promise((resolve) => setImmediate(resolve));
 
     // A ticket a redeemer accepts reaches the player who takes the slot; nothing is turned away by default.
     const tickets = exportsSeen.get("tickets");

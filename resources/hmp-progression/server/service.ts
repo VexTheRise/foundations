@@ -301,7 +301,8 @@ function createProgressionService(dependencies: ProgressionDependencies): Progre
     }
 
     async function characterLoaded(player: Player): Promise<void> {
-        try { await sync(player); } catch (error) { logger.warn(`Could not synchronize #${player.id}: ${messageOf(error)}`); }
+        const id = player.id;
+        try { await sync(player); } catch (error) { logger.warn(`Could not synchronize #${id}: ${messageOf(error)}`); }
     }
     async function worldReady(player: Player): Promise<void> { await characterLoaded(player); }
     function disconnect(player: Player): boolean {

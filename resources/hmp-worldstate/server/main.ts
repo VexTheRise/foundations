@@ -69,9 +69,10 @@ Events.onClient("hmp-worldstate:breakable", (player: HmpWorldStatePlayer, raw: u
     const report = breakablesModule.parseReport(raw);
     if (!report) { logger.warn(`Dropped malformed breakable report from #${player.id}`); return; }
     if (!reports.allow(Number(player.id))) return;
+    const id = player.id, name = player.nickname || `#${id}`;
     breakables.set(report.uid, report.state, { actor: player })
-        .then((changed) => { if (changed) logger.info(`${player.nickname || `#${player.id}`} ${report.state} object ${report.uid}${report.cls ? ` [${report.cls}]` : ""}`); })
-        .catch((error) => logger.warn(`Breakable report from #${player.id} rejected: ${messageOf(error)}`));
+        .then((changed) => { if (changed) logger.info(`${name} ${report.state} object ${report.uid}${report.cls ? ` [${report.cls}]` : ""}`); })
+        .catch((error) => logger.warn(`Breakable report from #${id} rejected: ${messageOf(error)}`));
 });
 Events.on("resourceStop", async (name?: string) => {
     if (name && name !== "hmp-worldstate") return;

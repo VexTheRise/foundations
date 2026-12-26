@@ -118,6 +118,7 @@ function createGameSave(dependencies: GameSaveDependencies): GameSave {
 
     async function characterLoaded(player: Player): Promise<void> {
         if (!enabled) return;
+        const id = player.id;
         const support = supported(player);
         if (!support.rows && !support.beacons) return;
         const character = core.characters.active(player);
@@ -161,7 +162,7 @@ function createGameSave(dependencies: GameSaveDependencies): GameSave {
             }
             if (failed) logger.warn(`Could not give back ${failed} of #${player.id}'s game save rows and beacons`);
         } catch (error) {
-            logger.warn(`Could not restore #${player.id}'s game save data: ${messageOf(error)}`);
+            logger.warn(`Could not restore #${id}'s game save data: ${messageOf(error)}`);
         } finally {
             if (tracked.restoring === character.id) tracked.restoring = null;
         }

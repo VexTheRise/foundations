@@ -64,7 +64,7 @@ Events.on("worldReady", (player: Player) => {
 Events.on("playerDisconnect", (player: Player) => { service.disconnect(player); flames.disconnect(player); fieldGuide.disconnect(player); gameSave.disconnect(player); });
 Events.onClient("hmp-progression:field-guide-result", (player: Player, payload: unknown) => { fieldGuide.result(player, payload); });
 Events.onClient("hmp-progression:field-guide-save", (player: Player, payload: unknown) => { fieldGuide.save(player, payload); });
-Events.on("playerFastTravelUnlocked", (player: Player, unlock: unknown) => { void flames.unlocked(player, unlock).catch((error) => logger.warn(`Could not save #${player.id}'s Floo flame: ${messageOf(error)}`)); });
+Events.on("playerFastTravelUnlocked", (player: Player, unlock: unknown) => { const id = player.id; void flames.unlocked(player, unlock).catch((error) => logger.warn(`Could not save #${id}'s Floo flame: ${messageOf(error)}`)); });
 // ArcaneMP 1.18 or newer; an older host never raises them.
 Events.on("playerSaveDataWritten", (player: Player, owner: unknown, name: unknown, value: unknown) => { gameSave.saveDataWritten(player, owner, name, value); });
 Events.on("playerBeaconCompleted", (player: Player, name: unknown) => { gameSave.beaconCompleted(player, name); });
@@ -86,7 +86,7 @@ const commandReference = (suffix: string) => `progression:command:${suffix}:${Da
 if (config.enableCommands) Events.on("chatCommand", (player: Player, _message: string, rawCommand: string, rawArgs: string[]) => {
     if (String(rawCommand || "").toLowerCase() !== config.command) return;
     const args = Array.isArray(rawArgs) ? rawArgs.map(String) : [];
-    const reply = (message: string) => player.sendChat?.(`[progression] ${message}`);
+    const reply = (message: string) => { try { player.sendChat?.(`[progression] ${message}`); } catch (_) { /* left */ } };
     let xpReference: string | undefined;
     void (async () => {
         const subcommand = String(args.shift() || "status").toLowerCase();

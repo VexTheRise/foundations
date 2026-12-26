@@ -124,7 +124,7 @@ if (configured.enableCommands !== false) {
             if (invoked !== command && invoked !== "pvpstatus") return;
 
             const args = Array.isArray(rawArgs) ? rawArgs.map(String) : [];
-            const reply = (message: string) => player.sendChat?.(`[pvp] ${message}`);
+            const reply = (message: string) => { try { player.sendChat?.(`[pvp] ${message}`); } catch (_) { /* left */ } };
 
             void (async () => {
                 const action = invoked === "pvpstatus"

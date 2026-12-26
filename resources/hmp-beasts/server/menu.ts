@@ -46,7 +46,7 @@ function createBeastMenu<P extends HmpBeastPlayer>(deps: {
     const { bag, ui, config } = deps;
     const open = new Set<number>();
     const context = (player: P, reason: string) => ({ resource: "hmp-beasts", actor: player, reason });
-    const fail = (player: P, error: unknown) => { ui.notify(player, { title: "Beasts", description: messageOf(error), tone: "error" }); };
+    const fail = (player: P, error: unknown) => { try { ui.notify(player, { title: "Beasts", description: messageOf(error), tone: "error" }); } catch (_) { /* left */ } };
 
     async function pickBeast(player: P, beasts: HmpStoredBeast[], page: number): Promise<string | null> {
         const pages = Math.max(1, Math.ceil(beasts.length / PAGE_SIZE));
@@ -133,8 +133,9 @@ function createBeastMenu<P extends HmpBeastPlayer>(deps: {
 
     return Object.freeze({
         async open(player: P) {
-            if (open.has(player.id)) return;
-            open.add(player.id);
+            const id = player.id;
+            if (open.has(id)) return;
+            open.add(id);
             try {
                 let page = 0;
                 for (;;) {
@@ -151,7 +152,7 @@ function createBeastMenu<P extends HmpBeastPlayer>(deps: {
             } catch (error) {
                 fail(player, error);
             } finally {
-                open.delete(player.id);
+                open.delete(id);
             }
         },
     });

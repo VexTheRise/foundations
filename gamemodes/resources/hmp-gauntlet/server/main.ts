@@ -424,7 +424,9 @@ function abandonRun(state: RunState): void {
 }
 
 function hostName(state: RunState): string | null {
-    return (state.deserted ? state.members[0]?.nickname : state.host?.nickname) ?? null;
+    // A host who has just left cannot be read any more; hmp-activities still has the names.
+    try { if (!state.deserted && state.host) return state.host.nickname; } catch { /* left */ }
+    return state.members[0]?.nickname ?? null;
 }
 
 // Announces a finished run to other resources as hmp-gauntlet:complete (types.d.ts).
@@ -645,7 +647,7 @@ function openMenu(player: GauntletPlayer): void {
 
 Events.onClient(`${RESOURCE}:start`, (player: HogwartsMpPlayer, data: unknown) => {
     void startRun(player as GauntletPlayer, data).catch((error) => {
-        (player as GauntletPlayer).sendChat(`[GAUNTLET] ${errorMessage(error)}`);
+        try { (player as GauntletPlayer).sendChat(`[GAUNTLET] ${errorMessage(error)}`); } catch { /* left */ }
     });
 });
 

@@ -48,6 +48,23 @@ void (async () => {
     assert.deepStrictEqual([...serverExports.keys()], ["policy", "grants", "status"]);
     assert.ok(serverHandlers.has("client:hmp-doors:ready"));
     assert.ok(serverHandlers.has("hmp:groups:changed"));
+    // The host throws on any use of a player who left while their policy was read. A rejection nothing handles ends
+    // this test, as it stops the resource on the host.
+    const known = warnings.length;
+    const staff = core.groups.staff;
+    core.groups.staff = async () => { throw new Error("the player left"); };
+    let left = false;
+    const gone = () => { if (left) throw new Error("Entity handle '4' is not valid!"); };
+    const leaver = { get id() { gone(); return 4; }, get nickname() { gone(); return "Left"; }, emit() { gone(); }, sendChat() { gone(); } };
+    const effective = core.groups.effective;
+    core.groups.effective = async () => { throw new Error("the player left"); };
+    serverHandlers.get("client:hmp-doors:ready")(leaver);
+    serverHandlers.get("chatCommand")(leaver, "", "doors", []);
+    left = true;
+    await new Promise((resolve) => setImmediate(resolve));
+    core.groups.staff = staff;
+    core.groups.effective = effective;
+    assert.strictEqual(warnings.splice(known).length, 2, "both failures are logged");
     const synced = [];
     const owner = { id: 2, nickname: "Owner", emit: (name) => { if (name === "hmp-doors:policy") synced.push(2); } };
     const other = { id: 3, nickname: "Other", emit: (name) => { if (name === "hmp-doors:policy") synced.push(3); } };

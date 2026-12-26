@@ -71,11 +71,13 @@ function playerFromCharacterPayload(payload: unknown): HmpSpellPlayer | null {
 }
 
 function safeSync(player: HmpSpellPlayer): void {
-    spells.policy.sync(player).catch((error) => logger.warn(`Could not sync spell policy for #${player.id}: ${messageOf(error)}`));
+    const id = player.id;
+    spells.policy.sync(player).catch((error) => logger.warn(`Could not sync spell policy for #${id}: ${messageOf(error)}`));
 }
 
 function syncCooldowns(player: HmpSpellPlayer): void {
-    spells.syncCooldowns(player).catch((error) => logger.warn(`Could not sync spell cooldowns for #${player.id}: ${messageOf(error)}`));
+    const id = player.id;
+    spells.syncCooldowns(player).catch((error) => logger.warn(`Could not sync spell cooldowns for #${id}: ${messageOf(error)}`));
 }
 
 // A restarted hmp-spells reads the stored cooldowns of whoever is already here.
@@ -212,7 +214,8 @@ const loadoutSaves = createLoadoutSaves<HmpSpellPlayer, HmpCoreCharacter>({
 Events.on("hmp:character:unloading", (payload: unknown) => { const player = playerFromCharacterPayload(payload); if (player) loadoutSaves.flush(Number(player.id)); });
 
 Events.onClient("hmp-spells:lesson-finished", (player: HmpSpellPlayer, raw: unknown) => {
-    void spells.acceptLessonResult(player, parsePayload(raw)).catch((error) => logger.warn(`Could not settle a spell lesson for #${player.id}: ${messageOf(error)}`));
+    const id = player.id;
+    void spells.acceptLessonResult(player, parsePayload(raw)).catch((error) => logger.warn(`Could not settle a spell lesson for #${id}: ${messageOf(error)}`));
 });
 
 // Each kind of target the host can report, found by network id; null where this host has no such manager.
@@ -351,6 +354,7 @@ Events.onClient("hmp-spells:incantation", (player: HmpSpellPlayer, raw: unknown)
     const spell = spells.catalog.list().find((entry) => entry.name.toLowerCase() === id.toLowerCase());
     if (!spell) return;
     // The server tells the client to cast here, so the policy is read afresh rather than taken as last resolved.
+    const playerId = player.id;
     void spells.policy.resolve(player).then((resolution) => {
         if (!resolution.character || !resolution.policy.unlockSpells.includes(spell.lockId)) {
             logger.debug(`Ignored incantation ${id} from #${player.id}: not unlocked`);
@@ -363,7 +367,7 @@ Events.onClient("hmp-spells:incantation", (player: HmpSpellPlayer, raw: unknown)
         emitEvent("hmp:spells:incantation", report);
         // A player under a casting lock is never told to cast; Spells.cast on their client need not honour the hold.
         if (config.speech.cast && !spells.casting.isLocked(player)) player.emit("hmp-spells:speech-cast", JSON.stringify({ id }));
-    }).catch((error) => logger.debug(`Ignored incantation from #${player.id}: ${messageOf(error)}`));
+    }).catch((error) => logger.debug(`Ignored incantation from #${playerId}: ${messageOf(error)}`));
 });
 
 async function isAdmin(player: HmpSpellPlayer): Promise<boolean> {
@@ -373,7 +377,7 @@ async function isAdmin(player: HmpSpellPlayer): Promise<boolean> {
 if (config.enableCommands) Events.on("chatCommand", (player: HmpSpellPlayer, _message: unknown, rawCommand: unknown, rawArgs: unknown) => {
     if (String(rawCommand || "").toLowerCase() !== config.command) return;
     const args = Array.isArray(rawArgs) ? rawArgs.map(String) : [];
-    const reply = (message: string) => player.sendChat?.(`[spells] ${message}`);
+    const reply = (message: string) => { try { player.sendChat?.(`[spells] ${message}`); } catch (_) { /* left */ } };
     void (async () => {
         const action = (args.shift() || "status").toLowerCase();
         if (action === "status") {

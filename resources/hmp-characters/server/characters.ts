@@ -95,8 +95,12 @@ function createCharacterFlow(options: CharacterFlowOptions) {
 
     function notifyError(player: Player, error: unknown): void {
         const message = error instanceof Error ? error.message : String(error);
-        send(player, "hmp-characters:error", { message });
-        if (logger && typeof logger.warn === "function") logger.warn(`Character action for #${playerId(player)} failed: ${message}`);
+        let who = "a player who left";
+        try {
+            who = `#${playerId(player)}`;
+            send(player, "hmp-characters:error", { message });
+        } catch (_) { /* left */ }
+        if (logger && typeof logger.warn === "function") logger.warn(`Character action for ${who} failed: ${message}`);
     }
 
     function clearPending(player: Player): PendingCreation | null {

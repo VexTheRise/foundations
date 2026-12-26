@@ -29,9 +29,10 @@ const actions = Hmp.rateLimit.create<number>({ limit: 10, windowMs: 2000 });
 for (const name of ["emotes", "aliases", "favorites", "ui", "activities", "status"] as const) Exports.register(name, service[name]);
 
 function run(player: HmpEmotePlayer, work: () => Promise<unknown> | unknown): void {
+    const id = player.id;
     Promise.resolve().then(work).catch((error) => {
-        logger.warn(`Request from #${player.id} failed: ${messageOf(error)}`);
-        player.sendChat?.(`[emotes] ${messageOf(error)}`);
+        logger.warn(`Request from #${id} failed: ${messageOf(error)}`);
+        try { player.sendChat?.(`[emotes] ${messageOf(error)}`); } catch (_) { /* left */ }
     });
 }
 

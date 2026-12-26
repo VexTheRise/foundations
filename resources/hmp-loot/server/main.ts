@@ -61,7 +61,8 @@ function safeSync(player: HmpLootPlayer | null): void {
 }
 
 Events.on("lootableTaken", (player: HmpLootPlayer, lootableId: number, items: HmpLootItem[]) => {
-    service.taken(player, lootableId, items).catch((error) => logger.warn(`Could not record a take of lootable ${lootableId} by #${player.id}: ${messageOf(error)}`));
+    const id = player.id;
+    service.taken(player, lootableId, items).catch((error) => logger.warn(`Could not record a take of lootable ${lootableId} by #${id}: ${messageOf(error)}`));
 });
 Events.on("lootSpotTaken", (player: HmpLootPlayer, spotId: string, items: HmpLootItem[]) => {
     try { service.spotTaken(player, spotId, items); }

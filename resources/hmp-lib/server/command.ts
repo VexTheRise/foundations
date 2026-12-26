@@ -44,9 +44,12 @@ function createCommandApi<P extends HmpPlayerLike>(options: {
         const prefix = routerOptions.prefix ? String(routerOptions.prefix) : "";
 
         function replyTo(player: P, message: unknown): boolean {
-            if (!player || typeof player.sendChat !== "function") return false;
-            player.sendChat(prefix ? `${prefix} ${message}` : String(message));
-            return true;
+            // A command that waited on the database may answer a player who has left, whose handle throws.
+            try {
+                if (!player || typeof player.sendChat !== "function") return false;
+                player.sendChat(prefix ? `${prefix} ${message}` : String(message));
+                return true;
+            } catch (_) { return false; }
         }
 
         function register(name: string, handler: CommandHandler<P>): () => boolean;

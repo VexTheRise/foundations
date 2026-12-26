@@ -67,11 +67,14 @@ Events.on("hmp:inventory:changed", (payload: unknown) => {
     if (player && resource.ui.isOpen(player)) resource.ui.refresh(player).catch((error: unknown) => logger.warn(`Could not refresh inventory: ${messageOf(error)}`));
 });
 
-Events.onClient("hmp-inventory:ready", (player) => resource.onClientReady(player));
+function sendError(player: Player, error: unknown): void {
+    try { player.emit("hmp-inventory:error", JSON.stringify({ message: messageOf(error) })); } catch (_) { /* left */ }
+}
+Events.onClient("hmp-inventory:ready", (player) => { resource.onClientReady(player).catch((error: unknown) => sendError(player, error)); });
 Events.onClient("hmp-inventory:close", (player) => resource.ui.close(player));
 Events.onClient("hmp-inventory:refresh", (player) => {
     if (!actions.allow(player.id)) return;
-    resource.ui.refresh(player).catch((error: unknown) => player.emit("hmp-inventory:error", JSON.stringify({ message: messageOf(error) })));
+    resource.ui.refresh(player).catch((error: unknown) => sendError(player, error));
 });
 Events.onClient("hmp-inventory:use", (player, raw) => {
     if (!actions.allow(player.id)) return;
@@ -83,15 +86,16 @@ Events.onClient("hmp-inventory:use", (player, raw) => {
         : Number(value.slot);
     resource.inventory.use(player, target)
         .then(() => resource.ui.refresh(player))
-        .catch((error: unknown) => player.emit("hmp-inventory:error", JSON.stringify({ message: messageOf(error) })));
+        .catch((error: unknown) => sendError(player, error));
 });
 
 if (config.allowInventoryCommand) Events.on("chatCommand", (player: unknown, _message: unknown, command: unknown) => {
     const currentPlayer = player as Player;
     if (!["inventory", "hmpinv"].includes(String(command || "").toLowerCase())) return;
+    const id = currentPlayer.id;
     resource.ui.open(currentPlayer).catch((error: unknown) => {
-        logger.warn(`Could not open inventory for #${currentPlayer.id}: ${messageOf(error)}`);
-        if (typeof currentPlayer.sendChat === "function") currentPlayer.sendChat(`[inventory] ${messageOf(error)}`);
+        logger.warn(`Could not open inventory for #${id}: ${messageOf(error)}`);
+        try { currentPlayer.sendChat?.(`[inventory] ${messageOf(error)}`); } catch (_) { /* left */ }
     });
 });
 

@@ -40,7 +40,8 @@ function playerFromCharacterPayload(payload: unknown): HmpDoorPlayer | null {
 }
 
 function safeSync(player: HmpDoorPlayer): void {
-    doors.policy.sync(player).catch((error) => logger.warn(`Could not sync door policy for #${player.id}: ${messageOf(error)}`));
+    const id = player.id;
+    doors.policy.sync(player).catch((error) => logger.warn(`Could not sync door policy for #${id}: ${messageOf(error)}`));
 }
 
 Events.onClient("hmp-doors:ready", safeSync);
@@ -68,7 +69,8 @@ Events.on("hmp:groups:changed", (change: unknown) => {
         .catch((error) => logger.warn(`Could not refresh door policies: ${messageOf(error)}`));
 });
 Events.on("doorUnlockRequest", (player: HmpDoorPlayer, door: DoorUnlockRequest) => {
-    doors.unlockRequested(player, door).catch((error) => logger.warn(`Could not answer #${player.id}'s unlock request: ${messageOf(error)}`));
+    const id = player.id;
+    doors.unlockRequested(player, door).catch((error) => logger.warn(`Could not answer #${id}'s unlock request: ${messageOf(error)}`));
 });
 // ArcaneMP 1.17 raises it as a player's own game solves an Arithmancy door; an older host never does.
 Events.on("gateSolved", (player: HmpDoorPlayer, gate: GateSolve) => { doors.gateSolved(player, gate); });
@@ -81,7 +83,7 @@ async function isAdmin(player: HmpDoorPlayer): Promise<boolean> {
 if (config.enableCommands) Events.on("chatCommand", (player: HmpDoorPlayer, _message: unknown, rawCommand: unknown, rawArgs: unknown) => {
     if (String(rawCommand || "").toLowerCase() !== config.command) return;
     const args = Array.isArray(rawArgs) ? rawArgs.map(String) : [];
-    const reply = (message: string) => player.sendChat?.(`[doors] ${message}`);
+    const reply = (message: string) => { try { player.sendChat?.(`[doors] ${message}`); } catch (_) { /* left */ } };
     void (async () => {
         if (!await isAdmin(player)) { reply("You do not have permission to manage doors."); return; }
         const action = (args.shift() || "status").toLowerCase();

@@ -80,7 +80,7 @@ Events.on("playerDisconnect", (player: unknown) => {
     props.forget(player as Player);
 });
 
-Events.on("loadingFinished", (player: unknown) => flow.onLoadingFinished(player as Player));
+Events.on("loadingFinished", (player: unknown) => flow.onLoadingFinished(player as Player).catch((error: unknown) => flow.notifyError(player as Player, error)));
 Events.onClient("hmp-characters:select", action((player, payload) => flow.select(player, payload?.characterId)));
 Events.onClient("hmp-characters:create", action((player) => flow.beginCreate(player)));
 Events.onClient("hmp-characters:confirmed", action((player, payload) => flow.confirmCreate(player, payload as CharacterConfirmInput)));
