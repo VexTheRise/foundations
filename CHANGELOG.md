@@ -7,6 +7,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `/activities start` no longer starts the activity of a called Quidditch match, which closed it to players without
+  starting the match. It points to `/quidditch start`.
+- `hmp-quidditch` tells the players of a match with short sides so. The message went out before anyone was seated and
+  reached nobody.
+- `hmp-quidditch` no longer joins a player to the match's activity who left while it was being created.
 - `hmp-banking` really refuses a character switch while the player's money moves. It set `allow = false` on its copy of
   the request, which `hmp-characters` never saw. It now calls `request.deny`, and for at most 10 seconds, so a cash
   movement the game never answers cannot keep the player on their character.
