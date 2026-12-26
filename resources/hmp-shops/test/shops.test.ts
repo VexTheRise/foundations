@@ -296,3 +296,356 @@ test("a shop registered during a failed start can sell after recovery", async ()
     assert.strictEqual(transaction.status, "completed");
     assert.strictEqual(await state.service.stock.get("potions", "potion"), 3);
 });
+
+function multiCharacterSetup() {
+    let clock = 1000;
+    let nextTransactionId = 1;
+    const seller = { id: 7, nickname: "Seller", position: { x: 0, y: 0, z: 0 }, emit() {}, teleport: () => 0 } as Player;
+    const buyer = { id: 8, nickname: "Buyer", position: { x: 0, y: 0, z: 0 }, emit() {}, teleport: () => 0 } as Player;
+    const activeByPlayer = new Map<number, { id: number } | null>([[7, { id: 12 }], [8, { id: 20 }]]);
+    const bags = new Map<number, Map<string, number>>([
+        [12, new Map([["native:galleons", 0], ["potion", 1]])],
+        [13, new Map([["native:galleons", 0], ["potion", 0]])],
+        [20, new Map([["native:galleons", 100], ["potion", 0]])],
+    ]);
+    const stocks = new Map<string, number>();
+    const transactions = new Map<string, HmpShopTransaction>();
+    const notifications: unknown[] = [];
+    const contextChoices: Array<string | null> = [];
+    const inputChoices: Array<Record<string, string | number | boolean> | null> = [];
+    const alertChoices: Array<"confirm" | "cancel" | null> = [];
+    const hooks: {
+        onAdjustStock?: (delta: number) => Promise<void> | void;
+        onRemove?: (target: Player | number, name: string) => Promise<void> | void;
+        onAdd?: (target: Player | number, name: string) => Promise<void> | void;
+        onFinish?: (reference: string, status: HmpShopTransaction["status"]) => Promise<void> | void;
+        onAlert?: () => "confirm";
+    } = {};
+
+    const bagOf = (target: Player | number): Map<string, number> => {
+        const charId = typeof target === "number" ? target : activeByPlayer.get(target.id)?.id;
+        if (!charId || !bags.has(charId)) throw Object.assign(new Error("No character is active"), { code: "HMP_INVENTORY_NO_CHARACTER" });
+        return bags.get(charId)!;
+    };
+
+    const repository: ShopsRepository = {
+        async migrate() {},
+        async ensureStock(shopId, offerId, quantity) {
+            const key = `${shopId}:${offerId}`;
+            if (!stocks.has(key)) stocks.set(key, quantity);
+            return stocks.get(key)!;
+        },
+        async getStock(shopId, offerId) { return stocks.get(`${shopId}:${offerId}`) ?? null; },
+        async reserveStock(shopId, offerId, quantity) {
+            const key = `${shopId}:${offerId}`;
+            const current = stocks.get(key);
+            if (current === undefined || current < quantity) return false;
+            stocks.set(key, current - quantity);
+            return true;
+        },
+        async adjustStock(shopId, offerId, delta) {
+            const key = `${shopId}:${offerId}`;
+            const next = (stocks.get(key) ?? 0) + delta;
+            if (next < 0) throw Object.assign(new Error("shop stock is unavailable or would become negative"), { code: "HMP_SHOP_STOCK" });
+            stocks.set(key, next);
+            await hooks.onAdjustStock?.(delta);
+            return next;
+        },
+        async setStock(shopId, offerId, quantity) { stocks.set(`${shopId}:${offerId}`, quantity); return quantity; },
+        async begin(draft: TransactionDraft) {
+            const existing = transactions.get(draft.reference);
+            if (existing) return { created: false, transaction: existing };
+            const transaction: HmpShopTransaction = {
+                id: nextTransactionId++, reference: draft.reference, characterId: draft.characterId, shopId: draft.shopId,
+                offerId: draft.offerId, item: draft.item, direction: draft.direction, quantity: draft.quantity,
+                unitPrice: draft.unitPrice, totalPrice: draft.totalPrice, currency: draft.currency, status: "pending",
+                error: "", createdAt: new Date(0), completedAt: null,
+            };
+            transactions.set(draft.reference, transaction);
+            return { created: true, transaction };
+        },
+        async finish(reference, status, error = "") {
+            await hooks.onFinish?.(reference, status);
+            const transaction = transactions.get(reference)!;
+            transaction.status = status;
+            transaction.error = error;
+            transaction.completedAt = new Date(1);
+            return { ...transaction };
+        },
+        async history(characterId, limit) { return [...transactions.values()].filter((entry) => entry.characterId === characterId).slice(-limit).reverse(); },
+    };
+
+    const inventory = {
+        items: {
+            get(name: string) {
+                if (name === "native:galleons") return { name, label: "Galleons", native: true, nativeId: "Knuts", resource: "hmp-inventory" };
+                if (name === "potion") return { name, label: "Potion", native: false, resource: "hmp-potions" };
+                return null;
+            },
+        },
+        inventory: {
+            async count(target: Player | number, name: string) { return bagOf(target).get(name) || 0; },
+            async has(target: Player | number, name: string, amount = 1) { return (bagOf(target).get(name) || 0) >= amount; },
+            async add(target: Player | number, name: string, amount = 1) {
+                await hooks.onAdd?.(target, name);
+                const bag = bagOf(target);
+                bag.set(name, (bag.get(name) || 0) + amount);
+                return amount;
+            },
+            async remove(target: Player | number, name: string, amount = 1) {
+                await hooks.onRemove?.(target, name);
+                const bag = bagOf(target);
+                const current = bag.get(name) || 0;
+                if (current < amount) throw new Error(`not enough ${name}`);
+                bag.set(name, current - amount);
+                return amount;
+            },
+        },
+    };
+
+    const service = createShopsService({
+        repository,
+        core: {
+            characters: { active: (target: Player | number) => activeByPlayer.get(typeof target === "number" ? target : target.id) ?? null },
+            groups: { has: async () => true },
+        } as never,
+        inventory: inventory as never,
+        interact: { register: () => () => true } as never,
+        ui: {
+            notify(_player: Player, value: unknown) { notifications.push(value); return true; },
+            async context() { return contextChoices.shift() ?? null; },
+            async input() { return inputChoices.shift() ?? null; },
+            async alert() { return hooks.onAlert?.() ?? alertChoices.shift() ?? null; },
+        } as never,
+        events: { emit() {} },
+        logger: { info: () => true, warn: () => true, error: () => true },
+        migrations: [],
+        now: () => clock,
+    });
+
+    const finiteShop = {
+        id: "rare",
+        resource: "hmp-potions",
+        label: "Rare Potions",
+        offers: [{ id: "potion", item: "potion", buyPrice: 10, sellPrice: 4, stock: 0, maxQuantity: 5 }],
+    } as const;
+
+    const totalPotions = () => (bags.get(12)!.get("potion") || 0) + (bags.get(13)!.get("potion") || 0) + (bags.get(20)!.get("potion") || 0) + (stocks.get("rare:potion") || 0);
+
+    return { service, seller, buyer, activeByPlayer, bags, stocks, transactions, notifications, contextChoices, inputChoices, alertChoices, hooks, finiteShop, totalPotions };
+}
+
+test("does not duplicate finite-stock items when a seller switches characters during a sale", async () => {
+    const state = multiCharacterSetup();
+    await state.service.start();
+    state.service.shops.register(state.finiteShop);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    let buyerError: unknown = null;
+    let buyerRan = false;
+    const runConcurrentBuy = async () => {
+        if (buyerRan) return;
+        buyerRan = true;
+        state.activeByPlayer.set(7, { id: 13 });
+        try { await state.service.transactions.buy(state.buyer, "rare", "potion", 1, { reference: "buyer-race" }); }
+        catch (error) { buyerError = error; }
+    };
+    state.hooks.onAdjustStock = async (delta) => { if (delta > 0) await runConcurrentBuy(); };
+    state.hooks.onRemove = async (_target, name) => { if (name === "potion") await runConcurrentBuy(); };
+
+    await assert.rejects(state.service.transactions.sell(state.seller, "rare", "potion", 1, { reference: "seller-race" }));
+    assert.strictEqual(buyerRan, true, "concurrent buyer attempt should have run");
+    assert.match(String(buyerError), /out of stock/i, "buyer must not buy unremoved stock");
+    assert.strictEqual(state.bags.get(12)!.get("potion"), 1, "original seller character keeps the item");
+    assert.strictEqual(state.bags.get(13)!.get("potion"), 0, "switched character receives nothing");
+    assert.strictEqual(state.bags.get(20)!.get("potion"), 0, "colluding buyer receives no duplicate");
+    assert.strictEqual(state.bags.get(20)!.get("native:galleons"), 100, "buyer keeps Galleons");
+    assert.strictEqual(state.stocks.get("rare:potion"), 0, "finite stock stays at 0");
+    assert.strictEqual(state.totalPotions(), 1, "total item count is conserved");
+});
+
+test("does not expose stock before payout succeeds and returns custom items to the original seller", async () => {
+    const state = multiCharacterSetup();
+    await state.service.start();
+    state.service.shops.register(state.finiteShop);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    let buyerError: unknown = null;
+    let buyerRan = false;
+    state.hooks.onAdd = async (_target, name) => {
+        if (name === "native:galleons" && !buyerRan) {
+            buyerRan = true;
+            // Seller switches to character 13 before payout settles; buyer tries to buy any credited stock.
+            state.activeByPlayer.set(7, { id: 13 });
+            try { await state.service.transactions.buy(state.buyer, "rare", "potion", 1, { reference: "buyer-during-pay" }); }
+            catch (error) { buyerError = error; }
+            throw new Error("payment refused");
+        }
+    };
+
+    await assert.rejects(state.service.transactions.sell(state.seller, "rare", "potion", 1, { reference: "sell-pay-fail" }));
+    assert.strictEqual(buyerRan, true);
+    assert.match(String(buyerError), /out of stock/i, "buyer must not buy stock before payout succeeds");
+    assert.strictEqual(state.bags.get(12)!.get("potion"), 1, "custom item restored to original character 12");
+    assert.strictEqual(state.bags.get(13)!.get("potion"), 0, "switched character 13 did not get the item");
+    assert.strictEqual(state.bags.get(20)!.get("potion"), 0, "buyer did not get a duplicate");
+    assert.strictEqual(state.stocks.get("rare:potion"), 0);
+    assert.strictEqual(state.transactions.get("sell-pay-fail")?.status, "compensated");
+    assert.strictEqual(state.totalPotions(), 1);
+});
+
+test("does not duplicate items if finishing a sale fails after a buyer consumes the raised stock", async () => {
+    const state = multiCharacterSetup();
+    await state.service.start();
+    state.service.shops.register(state.finiteShop);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    state.hooks.onFinish = async (reference, status) => {
+        if (reference === "sell-finish-fail" && status === "completed") {
+            const bought = await state.service.transactions.buy(state.buyer, "rare", "potion", 1, { reference: "buyer-legit" });
+            assert.strictEqual(bought.status, "completed");
+            throw new Error("ledger write lost");
+        }
+    };
+
+    await assert.rejects(state.service.transactions.sell(state.seller, "rare", "potion", 1, { reference: "sell-finish-fail" }), /ledger write lost/);
+    assert.strictEqual(state.bags.get(12)!.get("potion"), 0, "seller does not get the sold item back after buyer took it");
+    assert.strictEqual(state.bags.get(12)!.get("native:galleons"), 4, "seller keeps the sale payout");
+    assert.strictEqual(state.bags.get(20)!.get("potion"), 1, "buyer holds the single sold item");
+    assert.strictEqual(state.stocks.get("rare:potion"), 0);
+    assert.strictEqual(state.totalPotions(), 1, "total item count is conserved");
+});
+
+test("keeps purchases and open shop menus bound to the character that started them", async () => {
+    const state = multiCharacterSetup();
+    await state.service.start();
+    const bankBalances = new Map<number, number>([[12, 50], [13, 0]]);
+    state.service.currencies.register({
+        id: "bank",
+        resource: "hmp-test",
+        label: "Bank",
+        balance: (player) => bankBalances.get(state.activeByPlayer.get(player.id)!.id) || 0,
+        debit: async (_player, amount, context) => {
+            const bal = bankBalances.get(context.characterId) || 0;
+            if (bal < amount) return false;
+            bankBalances.set(context.characterId, bal - amount);
+            // Player switches to character 13 right as debit completes.
+            state.activeByPlayer.set(7, { id: 13 });
+            return true;
+        },
+        credit: async (_player, amount, context) => {
+            bankBalances.set(context.characterId, (bankBalances.get(context.characterId) || 0) + amount);
+            return true;
+        },
+    });
+    state.service.shops.register({
+        id: "bank-shop",
+        resource: "hmp-potions",
+        label: "Bank Shop",
+        currency: "bank",
+        offers: [{ id: "potion", item: "potion", buyPrice: 10, stock: 2 }],
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    await assert.rejects(state.service.transactions.buy(state.seller, "bank-shop", "potion", 1, { reference: "buy-switch" }), /character changed/i);
+    assert.strictEqual(bankBalances.get(12), 50, "original character refunded");
+    assert.strictEqual(state.bags.get(13)!.get("potion"), 0, "switched character did not receive the item");
+    assert.strictEqual(state.stocks.get("bank-shop:potion"), 2, "reserved stock returned");
+    assert.strictEqual(state.transactions.get("buy-switch")?.status, "compensated");
+
+    // Switching characters while the confirmation dialog is open cancels the menu trade.
+    state.activeByPlayer.set(7, { id: 12 });
+    state.contextChoices.push("potion", "buy");
+    state.inputChoices.push({ quantity: 1 });
+    state.hooks.onAlert = () => {
+        state.activeByPlayer.set(7, { id: 13 });
+        return "confirm";
+    };
+    assert.strictEqual(await state.service.shops.open(state.seller, "bank-shop"), null);
+    assert.strictEqual(bankBalances.get(12), 50);
+    assert.strictEqual(state.bags.get(13)!.get("potion"), 0);
+    assert.strictEqual(state.stocks.get("bank-shop:potion"), 2);
+});
+
+test("drains active transactions on character unload and blocks cross-character Galleons refunds", async () => {
+    const state = multiCharacterSetup();
+    await state.service.start();
+    state.service.shops.register(state.finiteShop);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    let releaseSale!: () => void;
+    let enteredRemove!: () => void;
+    const atRemove = new Promise<void>((resolve) => { enteredRemove = resolve; });
+    state.hooks.onRemove = async (_target, name) => {
+        if (name === "potion") {
+            enteredRemove();
+            await new Promise<void>((resolve) => { releaseSale = resolve; });
+        }
+    };
+
+    const salePromise = state.service.transactions.sell(state.seller, "rare", "potion", 1, { reference: "drain-sale" });
+    await atRemove;
+
+    // Unloading an unrelated character returns immediately; unloading character 12 waits for the active sale.
+    await state.service.onCharacterUnloading(99);
+    let unloaded = false;
+    const unloading = state.service.onCharacterUnloading(12).then(() => { unloaded = true; });
+    await Promise.resolve();
+    assert.strictEqual(unloaded, false, "character unload must wait for in-flight shop transaction");
+
+    // The next player given this id is not locked out by the trade of the one who left.
+    await assert.rejects(state.service.transactions.buy(state.seller, "rare", "potion", 1, { reference: "locked" }), /already in progress/i);
+    state.service.disconnect(state.seller);
+    await assert.rejects(state.service.transactions.buy(state.seller, "rare", "potion", 1, { reference: "after-dc" }), /out of stock/i);
+
+    releaseSale();
+    const completed = await salePromise;
+    await unloading;
+    assert.strictEqual(unloaded, true);
+    assert.strictEqual(completed.status, "completed");
+    assert.strictEqual(state.bags.get(12)!.get("native:galleons"), 4);
+    assert.strictEqual(state.stocks.get("rare:potion"), 1);
+
+    // Built-in Galleons provider must not refund character 12's purchase to character 13 after a switch.
+    state.hooks.onRemove = undefined;
+    state.bags.get(12)!.set("native:galleons", 20);
+    state.bags.get(13)!.set("native:galleons", 0);
+    state.hooks.onAdd = (_target, name) => {
+        if (name === "potion") {
+            state.activeByPlayer.set(7, { id: 13 });
+            throw new Error("inventory full");
+        }
+    };
+    await assert.rejects(state.service.transactions.buy(state.seller, "rare", "potion", 1, { reference: "galleons-refund-switch" }), /inventory full/);
+    assert.strictEqual(state.bags.get(13)!.get("native:galleons"), 0, "character 13 must not receive character 12's Galleons refund");
+    assert.strictEqual(state.stocks.get("rare:potion"), 1, "reserved stock is still returned when item was not granted");
+    assert.strictEqual(state.transactions.get("galleons-refund-switch")?.status, "failed");
+});
+
+test("a trade that never ends holds up a character switch for ten seconds at most", async (context) => {
+    const state = multiCharacterSetup();
+    await state.service.start();
+    state.service.shops.register(state.finiteShop);
+    await Promise.resolve();
+    await Promise.resolve();
+    const atRemove = new Promise<void>((resolve) => {
+        state.hooks.onRemove = () => { resolve(); return new Promise<void>(() => undefined); };
+    });
+    void state.service.transactions.sell(state.seller, "rare", "potion", 1, { reference: "stuck-sale" });
+    await atRemove;
+
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    let unloaded = false;
+    void state.service.onCharacterUnloading(12).then(() => { unloaded = true; });
+    context.mock.timers.tick(9_999);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.strictEqual(unloaded, false);
+    context.mock.timers.tick(1);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.strictEqual(unloaded, true);
+});

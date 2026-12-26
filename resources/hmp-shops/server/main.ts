@@ -22,6 +22,11 @@ const shops = createShopsService({ repository, core, inventory, interact, ui, ev
 
 for (const name of ["shops", "currencies", "transactions", "stock", "status"] as const) Exports.register(name, shops[name]);
 
+Events.on("hmp:character:unloading", (payload: unknown) => {
+    const characterId = Number((payload as { character?: { id?: unknown } } | null)?.character?.id);
+    if (Number.isSafeInteger(characterId) && characterId > 0) return shops.onCharacterUnloading(characterId);
+    return undefined;
+});
 Events.on("playerDisconnect", (player: Player) => shops.disconnect(player));
 Events.on("resourceStop", (name?: string) => {
     if (!name || name === "hmp-shops") {

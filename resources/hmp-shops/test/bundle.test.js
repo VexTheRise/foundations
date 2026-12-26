@@ -32,6 +32,7 @@ global.Events = { on: (name, handler) => handlers.set(name, handler), emit() {} 
 
 require(path.resolve(__dirname, "..", "dist", "server.js"));
 assert.deepStrictEqual([...exportsSeen.keys()], ["shops", "currencies", "transactions", "stock", "status"]);
+assert.ok(handlers.has("hmp:character:unloading"));
 assert.ok(handlers.has("playerDisconnect"));
 assert.ok(handlers.has("resourceStop"));
 assert.strictEqual(exportsSeen.get("currencies").get("galleons").label, "Galleons");

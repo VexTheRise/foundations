@@ -5,6 +5,13 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-shops` now raises finite shop stock on a sale only after removing the item and paying the seller,
+  keeps buys, sells, compensations, built-in Galleons and shop menus bound to the character that started
+  them, and waits up to 10 seconds for a running trade on `hmp:character:unloading`. Previously, a sale
+  whose payment was refused, or whose seller switched characters, could expose credited stock to a
+  concurrent buyer before it failed, duplicating the item.
 ### Changed
 
 - `hmp-core` now always uses the host's proven `player.accountId` whenever the host supplies it,

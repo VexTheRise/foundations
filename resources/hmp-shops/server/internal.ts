@@ -63,6 +63,7 @@ export interface ShopsDependencies {
 export interface ShopsService extends HmpShops<Player> {
     start(): Promise<void>;
     removeForResource(resource: string): number;
+    onCharacterUnloading(characterId: number): Promise<void>;
     disconnect(player: Player): boolean;
     stop(): Promise<void>;
 }
