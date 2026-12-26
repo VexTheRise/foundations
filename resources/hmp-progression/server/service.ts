@@ -185,11 +185,10 @@ function createProgressionService(dependencies: ProgressionDependencies): Progre
 
     async function nativeResult(player: Player, rawPayload: unknown): Promise<void> {
         const payload = payloadObject(rawPayload);
-        if (!payload) return;
-        const requestId = String(payload.requestId || "");
-        const pending = pendingNative.get(requestId);
-        if (!pending || pending.playerId !== playerId(player) || pending.operation !== String(payload.operation || "")) return;
-        pendingNative.delete(requestId);
+        if (!payload || typeof payload.requestId !== "string" || typeof payload.operation !== "string") return;
+        const pending = pendingNative.get(payload.requestId);
+        if (!pending || pending.playerId !== playerId(player) || pending.operation !== payload.operation) return;
+        pendingNative.delete(payload.requestId);
         clearTimer(pending.timer);
         pending.resolve(payload);
     }
@@ -242,7 +241,10 @@ function createProgressionService(dependencies: ProgressionDependencies): Progre
         const current = await repository.profile(mutation.characterId);
         if (current.talentPoints < 1) throw new Error("No Foundations talent points are available");
         const native = await requestNative(player, "purchase", { talentId: mutation.talentId });
-        if (native.ok !== true) throw new Error(String(native.detail || "The game refused the talent purchase"));
+        if (native.ok !== true) {
+            const detail = typeof native.detail === "string" && native.detail.trim() ? native.detail.trim() : "The game refused the talent purchase";
+            throw new Error(detail);
+        }
         try {
             const result = await repository.purchaseTalent(mutation);
             await sync(player);

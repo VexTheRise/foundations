@@ -69,7 +69,11 @@ Events.on("playerFastTravelUnlocked", (player: Player, unlock: unknown) => { voi
 Events.on("playerSaveDataWritten", (player: Player, owner: unknown, name: unknown, value: unknown) => { gameSave.saveDataWritten(player, owner, name, value); });
 Events.on("playerBeaconCompleted", (player: Player, name: unknown) => { gameSave.beaconCompleted(player, name); });
 Events.onClient("hmp-progression:native-report", (player: Player, payload: unknown) => { void service.nativeReport(player, payload).catch((error) => logger.warn(`Native report rejected: ${messageOf(error)}`)); });
-Events.onClient("hmp-progression:native-result", (player: Player, payload: unknown) => { void service.nativeResult(player, payload); });
+Events.onClient("hmp-progression:native-result", (player: Player, payload: unknown) => {
+    void Promise.resolve()
+        .then(() => service.nativeResult(player, payload))
+        .catch((error) => logger.warn(`Native result rejected: ${messageOf(error)}`));
+});
 Events.on("resourceStop", (name?: string) => { if (!name || name === "hmp-progression") void service.stop().catch((error) => logger.error(`Shutdown failed: ${messageOf(error)}`)); });
 
 async function isAdmin(player: Player): Promise<boolean> {

@@ -116,6 +116,41 @@ async function commandFailures() {
     await new Promise((resolve) => setImmediate(resolve));
     assert.strictEqual(references.length, 0);
     assert.deepStrictEqual(replies, ["[progression] You do not have permission to administer progression."]);
+
+    // Malformed native-result payloads from a characterless client must never trigger an unhandledRejection.
+    const unhandled = [];
+    const onUnhandled = (error) => unhandled.push(error);
+    process.on("unhandledRejection", onUnhandled);
+    core.characters.active = () => null;
+    const guest = { id: 9, emit() {} };
+    clientHandlers.get("hmp-progression:native-result")(guest, { requestId: "missing", operation: "purchase" });
+    clientHandlers.get("hmp-progression:native-result")(guest, JSON.stringify({ requestId: { toString: null }, operation: "none" }));
+    clientHandlers.get("hmp-progression:native-result")(guest, JSON.stringify({ requestId: "missing", operation: { toString: null } }));
+    // Even if player.id throws on a disconnected handle matching a real pending request, onClient catches the rejection cleanly.
+    const warnings = [];
+    const realWarn = logger.warn;
+    logger.warn = (message) => warnings.push(message);
+    core.characters.active = () => ({ id: 42 });
+    const capturedRequests = [];
+    const requester = { id: 12, nickname: "Req", emit(name, raw) { if (name === "hmp-progression:request") capturedRequests.push(JSON.parse(raw)); } };
+    database.update = async () => 1;
+    database.single = async (sql) => sql.includes("hmp_progression_profiles")
+        ? { character_id: 42, experience_points: 0, level: 1, talent_points: 1, revision: 1, applied_revision: 1, last_synced_at: null, updated_at: null }
+        : null;
+    const pendingPurchase = exportsMap.get("talents").purchase(requester, "Talent_Spell_Accio", { resource: "test" });
+    for (let i = 0; i < 6; i++) await new Promise((resolve) => setImmediate(resolve));
+    const req = capturedRequests.pop();
+    assert.ok(req && req.operation === "purchase");
+    const brokenHandle = { get id() { throw new Error("Entity handle gone"); }, emit() {} };
+    clientHandlers.get("hmp-progression:native-result")(brokenHandle, JSON.stringify({ requestId: req.requestId, operation: "purchase", ok: true }));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(warnings.some((message) => message.includes("Native result rejected") && message.includes("Entity handle gone")));
+    // Resolve the pending purchase cleanly so no timer remains open.
+    clientHandlers.get("hmp-progression:native-result")(requester, JSON.stringify({ requestId: req.requestId, operation: "purchase", ok: false, detail: "cancelled" }));
+    await assert.rejects(pendingPurchase, /cancelled/);
+    logger.warn = realWarn;
+    process.off("unhandledRejection", onUnhandled);
+    assert.deepStrictEqual(unhandled, [], "malformed hmp-progression:native-result must not cause unhandledRejection");
 }
 
 commandFailures().then(() => console.log("hmp-progression bundle contract passed")).catch((error) => {

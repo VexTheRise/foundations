@@ -314,6 +314,54 @@ async function run(): Promise<void> {
     await flaky.start();
     assert.equal(flaky.status().state, "ready", "the second start succeeds once the database is there");
     await flaky.stop();
+
+    // Malformed native-result payloads (including non-primitive JSON objects) must be ignored without rejecting,
+    // while valid pending requests and subsequent healthy purchases continue to work.
+    const nativeRequests: Array<{ requestId: string; operation: string; talentId?: string }> = [];
+    const malformedPlayer = {
+        id: 11,
+        nickname: "Probe",
+        emit: (name: string, payload: string) => {
+            if (name === "hmp-progression:request") nativeRequests.push(JSON.parse(payload));
+        },
+    } as unknown as Player;
+    const nativeService = createProgressionService({
+        repository,
+        core: { characters: { active: () => ({ id: 42 }) }, sessions: { all: () => [{ player: malformedPlayer, character: { id: 42 } }] } } as never,
+        events: { emit: () => undefined },
+        logger: { info() {}, warn() {}, error() {} } as never,
+        config: { enableCommands: true, command: "progression", adminGroups: [], maximumExperience: 1000, maximumTalentPoints: 10, nativeRequestTimeoutMs: 1000, flooFlames: true, fieldGuide: true, gameSave: false, gameSaveLimit: 2000 },
+        migrations: [],
+    });
+    await nativeService.start();
+    await nativeService.talents.setPoints(42, 2, { resource: "test" });
+
+    // Unpaired normal and malformed payloads before any pending request.
+    await nativeService.nativeResult(malformedPlayer, { requestId: "missing", operation: "purchase" });
+    await nativeService.nativeResult(malformedPlayer, JSON.stringify({ requestId: { toString: null }, operation: "purchase" }));
+    await nativeService.nativeResult(malformedPlayer, JSON.stringify({ requestId: "missing", operation: { toString: null } }));
+    await nativeService.nativeResult(malformedPlayer, "{bad json");
+
+    // Malformed operation or non-string detail on a real pending request must not crash or lose the pending entry.
+    const pendingPurchase = nativeService.talents.purchase(malformedPlayer, "Talent_Spell_Diffindo", { resource: "test" });
+    await new Promise((resolve) => setImmediate(resolve));
+    const req = nativeRequests.pop()!;
+    assert.ok(req && req.operation === "purchase");
+    await nativeService.nativeResult(malformedPlayer, JSON.stringify({ requestId: req.requestId, operation: { toString: null }, ok: true }));
+    assert.equal(nativeService.status().pendingNativeRequests, 1, "malformed operation must not resolve or consume a real pending request");
+    await nativeService.nativeResult(malformedPlayer, JSON.stringify({ requestId: req.requestId, operation: "purchase", ok: false, detail: { toString: null } }));
+    await assert.rejects(pendingPurchase, /The game refused the talent purchase/);
+    assert.equal(nativeService.status().pendingNativeRequests, 0);
+
+    // A subsequent healthy purchase still succeeds cleanly.
+    const healthyPurchase = nativeService.talents.purchase(malformedPlayer, "Talent_Spell_Diffindo", { resource: "test" });
+    await new Promise((resolve) => setImmediate(resolve));
+    const req2 = nativeRequests.pop()!;
+    await nativeService.nativeResult(malformedPlayer, JSON.stringify({ requestId: req2.requestId, operation: "purchase", ok: true }));
+    const owned = await healthyPurchase;
+    assert.equal(owned.talentId, "Talent_Spell_Diffindo");
+    assert.equal(owned.status, "owned");
+    await nativeService.stop();
     console.log("hmp-progression service tests passed");
 }
 
