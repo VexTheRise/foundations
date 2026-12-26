@@ -132,8 +132,12 @@ created test transaction after its state has been inspected.
 
 ### Audio
 
-- Run `/audio list menu`, then `/audio local click`; confirm only the caller hears the UI sound.
-- Run `/audio play thunder 20000` with another player inside and outside 200 m; confirm delivery is
+- As an ordinary player, confirm `/audio status` and `/sounds` are denied. Check that the commands
+  are also unavailable without `hmp-core`.
+- With `hmp-core` running, sign in as a verified member of a group in `adminGroups`. Run `/sounds`,
+  `/audio list menu` and `/audio local click`. Confirm only the caller hears the UI sound.
+- Check that `/audio play thunder 0` is refused. With the default range settings, run
+  `/audio play thunder 20000` with another player inside and outside the 100 m default cap. Confirm delivery is
   range-scoped while volume still follows the event's authored attenuation.
 - Start `accio` without a duration, stop the returned handle, and confirm its sustain ends cleanly.
 - Start `accio` with a short duration and confirm it posts its authored release without another command.
