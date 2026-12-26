@@ -192,8 +192,26 @@ async function runServer() {
     await gauntlet({ player: guest, args: ["top"] });
     assert.ok(guest.messages.some((line) => line.includes("7 pts (wave 2) by Player 1")));
 
+    // Reject a selection larger than the current menu before creating a lobby. A retry can use every enemy.
+    const start = serverHandlers.get("client:hmp-gauntlet:start");
+    const roster = menu.enemies.map((entry) => entry.id);
+    const beforeStart = lifecycle.length;
+    start(host, JSON.stringify({ pool: [...roster, "Wolf"] }));
+    await tick();
+    assert.strictEqual(lifecycle.length, beforeStart, "an overfull selection must not open a lobby");
+    assert.match(host.messages.at(-1), /gauntlet menu/);
+    for (const [pool, ranked] of [[roster.slice().reverse(), true], [[], true], [[roster[0], roster[0]], false]]) {
+        start(host, { pool });
+        await tick();
+        assert.strictEqual(lifecycle.at(-1).type, "create");
+        await gauntlet({ player: host, args: ["stop"] });
+        await tick();
+        assert.strictEqual(lifecycle.at(-1).type, "cancel");
+        assert.strictEqual(emitted.at(-1).payload.ranked, ranked, "only a full roster counts for ranking");
+    }
+
     // A menu run with a trimmed pool is custom: never ranked, and a stop cancels the activity.
-    serverHandlers.get("client:hmp-gauntlet:start")(host, JSON.stringify({ preset: "easy", pool: ["Goblin_Melee"] }));
+    start(host, JSON.stringify({ preset: "easy", pool: ["Goblin_Melee"] }));
     await tick();
     const bystander = makePlayer(3);
     const cancels = lifecycle.filter((entry) => entry.type === "cancel").length;

@@ -106,6 +106,17 @@ export function presetOf(config: GauntletConfig, name: unknown): DifficultyPrese
     return typeof name === "string" && Object.hasOwn(config.presets, name) ? config.presets[name] : undefined;
 }
 
+/** The menu has one checkbox per available enemy. An empty selection uses the full roster. */
+export function enemyPool(value: unknown, available: ReadonlySet<string>): string[] {
+    if (!Array.isArray(value) || !value.length) return [...available];
+    if (value.length > available.size) throw new RangeError("Too many enemies selected. Reopen /gauntlet menu and try again.");
+    const selected = new Set<string>();
+    for (const id of value) {
+        if (typeof id === "string" && available.has(id)) selected.add(id);
+    }
+    return selected.size ? [...selected] : [...available];
+}
+
 /** Normalize an optional data/hmp-gauntlet.json override without trusting its runtime shape. */
 export function normalizeConfig(value: unknown): GauntletConfig {
     const source = record(value) || {};
