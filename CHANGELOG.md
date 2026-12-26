@@ -10,6 +10,27 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 - `hmp-worldstate` requires a ready session and active character for client breakable reports.
   Servers without character selection can set `requireCharacter: false` in `breakables`. The optional
   `maxEntries` cap applies to new objects and logs a warning once when it blocks an addition.
+### Fixed
+
+- `hmp-quidditch` clears a player's last position and Snitch hold when the position cannot be read
+  or a coordinate is not finite. Throwing the Quaffle resumes with the next valid position.
+- `hmp-progression` checks level and available spell unlocks for built-in talent purchases and
+  keeps the eight non-tree rewards out of the purchase path. Mod talents still go to the game.
+  A sync failure after payment no longer rolls back the purchase on the client.
+- `hmp-doors` limits client ready requests to three per player every ten seconds and drops the
+  player's sync state on disconnect. `hmp-emotes` shares a six-request budget across ready, alias
+  and favourite requests in the same interval. Server-initiated updates remain independent.
+- `hmp-shops` cancels a trade if a player opens the menu at a counter and leaves its range before
+  the transaction starts. Commands, quests and NPCs can still open the same shop remotely.
+### Changed
+
+- `hmp-audio` removes access to `/audio` and `/sounds` for ordinary players. Both commands now
+  require a running `hmp-core` and a verified staff member in a configured `adminGroups` group.
+
+### Fixed
+
+- `hmp-audio` rejects zero, negative and non-finite ranges for `/audio play` and caps playback
+  at `defaultRange`. A new test sound replaces the caller's previous one.
 
 ## [0.17.0] - 2026-12-26
 

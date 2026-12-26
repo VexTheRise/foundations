@@ -15,6 +15,12 @@ function finite(value: unknown, label: string, minimum: number, maximum: number)
     return result;
 }
 
+function cleanId(value: unknown, label: string, maximum = 64): string {
+    const result = String(value || "").trim();
+    if (!result || result.length > maximum) throw new TypeError(`${label} must be a non-empty string up to ${maximum} characters`);
+    return result;
+}
+
 // Key names as Key.bind takes them: letters, digits, f1-f12, numpad, arrows and the named keys.
 const KEY_NAME = /^(?:[a-z0-9]|f(?:[1-9]|1[0-2])|num(?:pad)?[0-9]|up|down|left|right|space|enter|return|escape|esc|tab|backspace|capslock|insert|delete|home|end|pageup|pagedown|mouse[1-5])$/;
 
@@ -43,6 +49,7 @@ function loadConfig(Hmp: HmpLibServer<HmpAudioPlayer>, options: { env?: NodeJS.P
         oneShotHandleMs: 60_000,
         enableCommands: true,
         command: "audio",
+        adminGroups: [{ key: "admin", minimumGrade: 1 }],
         dialogue: {},
         voiceVolume: { enabled: true, upKey: "pageup", downKey: "pagedown", step: 10, label: "Voices" },
     };
@@ -52,6 +59,17 @@ function loadConfig(Hmp: HmpLibServer<HmpAudioPlayer>, options: { env?: NodeJS.P
     });
     const command = Hmp.text.clean(env.HMP_AUDIO_COMMAND || loaded.command || "audio", 32).toLowerCase();
     if (!/^[a-z0-9_-]+$/.test(command)) throw new TypeError("hmp-audio command contains unsupported characters");
+    if (!Array.isArray(loaded.adminGroups)) throw new TypeError("hmp-audio adminGroups must be an array");
+    const adminGroups = loaded.adminGroups.map((entry, index) => {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+            throw new TypeError(`hmp-audio adminGroups[${index}] must be an object`);
+        }
+        const raw = entry as { key?: unknown; minimumGrade?: unknown };
+        return {
+            key: cleanId(raw.key, `hmp-audio admin group ${index} key`).toLowerCase(),
+            minimumGrade: Number.isSafeInteger(Number(raw.minimumGrade)) ? Number(raw.minimumGrade) : 0,
+        };
+    });
     return {
         aliases: normalizeAliases(loaded.aliases),
         defaultRange: finite(env.HMP_AUDIO_RANGE ?? loaded.defaultRange, "hmp-audio defaultRange", 0, 10_000_000),
@@ -59,6 +77,7 @@ function loadConfig(Hmp: HmpLibServer<HmpAudioPlayer>, options: { env?: NodeJS.P
         oneShotHandleMs: Math.trunc(finite(env.HMP_AUDIO_HANDLE_MS ?? loaded.oneShotHandleMs, "hmp-audio oneShotHandleMs", 1_000, 3_600_000)),
         enableCommands: env.HMP_AUDIO_COMMANDS === undefined ? loaded.enableCommands !== false : Hmp.config.env.boolean(env.HMP_AUDIO_COMMANDS, true),
         command,
+        adminGroups,
         dialogue: normalizeDialogue(loaded.dialogue ?? {}, "hmp-audio dialogue"),
         voiceVolume: normalizeVoiceVolume(loaded.voiceVolume),
     };
