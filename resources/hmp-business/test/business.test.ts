@@ -151,13 +151,15 @@ function setup(overrides: { houseCutPercent?: number; jobRegistered?: boolean; b
     };
 
     const counts = new Map<string, number>([["native:wiggenweld_potion", 3], ["native:edurus_potion", 0]]);
+    const customItems = new Set<string>();
+    const logs: string[] = [];
     const failAdds = new Map<string, number>();
     const inventory = {
         items: { get: (name: string) => ({
             "native:wiggenweld_potion": { name, label: "Wiggenweld Potion" },
             "native:edurus_potion": { name, label: "Edurus Potion", referenceValue: 30 },
             "native:horklump_juice": { name, label: "Horklump Juice" },
-        } as Record<string, unknown>)[name] || null },
+        } as Record<string, unknown>)[name] || (customItems.has(name) ? { name, label: name } : null) },
         inventory: {
             async count(_player: Player, name: string) { return counts.get(name) || 0; },
             async has(_player: Player, name: string, amount = 1) { return (counts.get(name) || 0) >= amount; },
@@ -213,7 +215,7 @@ function setup(overrides: { houseCutPercent?: number; jobRegistered?: boolean; b
             } },
         } as never,
         events: { emit(name, payload) { emitted.push({ name, payload }); } },
-        logger: { info: () => true, warn: () => true, error: () => true },
+        logger: { info: () => true, warn: (message: string) => { logs.push(`warn ${message}`); return true; }, error: (message: string) => { logs.push(`error ${message}`); return true; } } as never,
         migrations: [],
         config: { businesses: overrides.businesses ?? [], prices: { floor: 1, ceiling: 100000, ceilings: {}, buybacks: { enabled: overrides.buybacks === true, maxRatio: 0.5, referenceValues: { "native:wiggenweld_potion": 20 } } }, houseCut: { percent: overrides.houseCutPercent ?? 0, organizationId: "treasury", label: "Treasury", currency: "galleons" } },
         now: () => clock,
@@ -222,7 +224,7 @@ function setup(overrides: { houseCutPercent?: number; jobRegistered?: boolean; b
 
     return {
         service, repository, josh, clerk, customer, audits, registrations, currencies, stocks, balances, transfers, counts, interactions, notifications, menus, inputs, alerts, emitted,
-        contextChoices, inputChoices, alertChoices, duties,
+        contextChoices, inputChoices, alertChoices, duties, customItems, logs,
         failAdd(name: string, times = 1) { failAdds.set(name, times); },
         failAdjustOnce() { failAdjust = 1; },
         registerJob(value: boolean) { jobRegistered = value; },
@@ -237,6 +239,19 @@ async function pippins(state: ReturnType<typeof setup>, staffing: "always" | "st
     await state.service.businesses.create({ id: "pippins", jobId: "pippins", label: "J. Pippin's Potions" });
     await state.service.shops.add("pippins", { id: "hogsmeade", label: "Hogsmeade counter", position: COUNTER, areaId: "Overland", radius: 300, staffRadius: 500, vendor: { characterId: "PercivalPippin", yaw: 30 }, staffing, dutyPoint: { x: 1100, y: 2000, z: 300 } });
     await state.service.offers.set("pippins", "hogsmeade", { id: "wiggenweld", item: "native:wiggenweld_potion", buyPrice: 25, buybackRatio: 0.4, maxQuantity: 6, stock: 5 });
+}
+
+function consoleFor(state: ReturnType<typeof setup>) {
+    return createBusinessScreen({
+        service: state.service,
+        core: { characters: { active: () => ({ id: 12 }) }, groups: { staff: async () => false } } as never,
+        inventory: { items: { list: () => [] } } as never,
+        banking: { currencies: { get: () => null, list: () => [] } } as never,
+        jobs: { jobs: { get: () => null, list: () => [] }, employment: { employees: async () => [] }, duty: { list: () => [] } } as never,
+        prices: { floor: 1, ceiling: 100000, ceilings: {}, buybacks: { enabled: false, maxRatio: 0.5, referenceValues: {} } },
+        adminGroups: [],
+        logger: { info() {}, warn() {}, error() {} } as never,
+    });
 }
 
 const key = shopKey("pippins", "hogsmeade");
@@ -388,16 +403,7 @@ test("keeps an administrator's unlimited offer unlimited when a manager edits it
 
     const errors: string[] = [];
     const manager = { ...state.josh, emit: (name: string, payload: string) => { if (name === "hmp-business:error") errors.push(JSON.parse(payload).message); } } as Player;
-    const screen = createBusinessScreen({
-        service: state.service,
-        core: { characters: { active: () => ({ id: 12 }) }, groups: { staff: async () => false } } as never,
-        inventory: { items: { list: () => [] } } as never,
-        banking: { currencies: { get: () => null, list: () => [] } } as never,
-        jobs: { jobs: { get: () => null, list: () => [] }, employment: { employees: async () => [] }, duty: { list: () => [] } } as never,
-        prices: { floor: 1, ceiling: 100000, ceilings: {}, buybacks: { enabled: false, maxRatio: 0.5, referenceValues: {} } },
-        adminGroups: [],
-        logger: { info() {}, warn() {}, error() {} } as never,
-    });
+    const screen = consoleFor(state);
     assert.strictEqual(await screen.show(manager), true);
     assert.strictEqual(await screen.perform(manager, { action: "set-offer", shopId: "hogsmeade", offerId: "edurus", buyPrice: 50, buybackRatio: null, maxQuantity: 10 }), true, errors.join("; "));
     assert.strictEqual(state.service.offers.get("pippins", "hogsmeade", "edurus")!.unlimited, true);
@@ -406,6 +412,30 @@ test("keeps an administrator's unlimited offer unlimited when a manager edits it
     assert.strictEqual(await screen.perform(manager, { action: "set-offer", shopId: "hogsmeade", offerId: "wiggenweld", buyPrice: 26, buybackRatio: 0.4, maxQuantity: 6, unlimited: true }), true, errors.join("; "));
     assert.strictEqual(state.service.offers.get("pippins", "hogsmeade", "wiggenweld")!.unlimited, false);
     await assert.rejects(state.service.offers.set("pippins", "hogsmeade", { id: "wiggenweld", item: "native:wiggenweld_potion", buyPrice: 25, unlimited: true }, { actor: state.josh }), /unlimited/);
+});
+
+test("the console keeps what its forms do not send", async () => {
+    const state = setup();
+    await pippins(state);
+    await state.service.shops.update("pippins", "hogsmeade", { description: "Potions on the high street." });
+    await state.service.offers.set("pippins", "hogsmeade", { id: "wiggenweld", item: "native:wiggenweld_potion", label: "House Special", buyPrice: 25, buybackRatio: 0.4, maxQuantity: 6 });
+    const errors: string[] = [];
+    const manager = { ...state.josh, emit: (name: string, payload: string) => { if (name === "hmp-business:error") errors.push(JSON.parse(payload).message); } } as Player;
+    const screen = consoleFor(state);
+    assert.strictEqual(await screen.show(manager), true);
+    const shop = () => state.service.shops.get("pippins", "hogsmeade")!;
+    const offer = () => state.service.offers.get("pippins", "hogsmeade", "wiggenweld")!;
+    // What client/index.html sends for a counter, and for an offer while buybacks are off.
+    const counter = { action: "update-shop", shopId: "hogsmeade", label: "Hogsmeade counter", staffing: "kiosk", vendorCharacterId: "PercivalPippin", vendorLabel: "", vendorYaw: "30", staffRadius: "500", enabled: true };
+    const priced = { action: "set-offer", shopId: "hogsmeade", offerId: "wiggenweld", item: "native:wiggenweld_potion", buyPrice: "26", maxQuantity: "6", enabled: true };
+    assert.strictEqual(await screen.perform(manager, counter), true, errors.join("; "));
+    assert.deepStrictEqual([shop().staffing, shop().description], ["kiosk", "Potions on the high street."]);
+    assert.strictEqual(await screen.perform(manager, priced), true, errors.join("; "));
+    assert.deepStrictEqual([offer().buyPrice, offer().label, offer().buybackRatio], [26, "House Special", 0.4]);
+    // A field that is sent empty is cleared.
+    assert.strictEqual(await screen.perform(manager, { ...counter, description: "" }), true, errors.join("; "));
+    assert.strictEqual(await screen.perform(manager, { ...priced, label: "", buybackRatio: "" }), true, errors.join("; "));
+    assert.deepStrictEqual([shop().description, offer().label, offer().buybackRatio], [undefined, undefined, null]);
 });
 
 test("restocks from inventory and compensates a failed shelf write", async () => {
@@ -565,6 +595,56 @@ test("seeds configured businesses once and tears everything down on stop", async
     assert.strictEqual(state.currencies.size, 0);
     assert.strictEqual(state.interactions.size, 0);
     assert.strictEqual(state.service.status().state, "stopped");
+});
+
+test("a configured business waits for its items and is then created whole, once", async () => {
+    const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve)); };
+    const offer = (id: string, item: string) => ({ id, item, buyPrice: 25, stock: 1 });
+    const seed = [
+        { id: "pippins", jobId: "pippins", label: "J. Pippin's Potions", shops: [{ id: "bar", position: COUNTER, offers: [offer("pie", "native:wiggenweld_potion"), offer("beer", "butterbeer")] }, { id: "terrace", position: COUNTER, offers: [offer("pie", "native:wiggenweld_potion")] }] },
+        { id: "honeydukes", jobId: "honeydukes", label: "Honeydukes", shops: [{ id: "till", position: COUNTER, offers: [offer("sweets", "native:edurus_potion")] }] },
+    ];
+    const state = setup({ businesses: seed });
+    await state.service.start();
+    await settle();
+    assert.deepStrictEqual(state.service.businesses.list().map((business) => business.id), ["honeydukes"], "nothing is made of a business that would lack an offer");
+    state.service.onResourceStart("hmp-doors");
+    await settle();
+    assert.deepStrictEqual(state.logs.filter((line) => line.includes("butterbeer")), ["warn [hmp-business] configured business 'pippins' waits for items no resource has registered: butterbeer"], "said once");
+
+    state.customItems.add("butterbeer");
+    state.service.onResourceStart("my-drinks");
+    state.service.onResourceStart("my-other-drinks");
+    await settle();
+    assert.deepStrictEqual(state.service.shops.list("pippins").map((shop) => shop.id), ["bar", "terrace"]);
+    assert.deepStrictEqual(state.service.offers.list("pippins").map((entry) => `${entry.shopId}/${entry.id}`), ["bar/pie", "bar/beer", "terrace/pie"]);
+    assert.strictEqual(state.audits.filter((entry) => entry.action === "business.create").length, 2);
+    assert.deepStrictEqual(state.logs.filter((line) => line.startsWith("error")), []);
+});
+
+test("a configured business that fails halfway is taken back, and nobody else's is", async () => {
+    const seed = [{ id: "pippins", jobId: "pippins", label: "J. Pippin's Potions", shops: [{ id: "bar", position: COUNTER, offers: [{ id: "pie", item: "native:wiggenweld_potion", buyPrice: 25, stock: 1 }, { id: "free", item: "native:edurus_potion", buyPrice: 0 }] }] }];
+    const state = setup();
+    assert.strictEqual(await state.service.seed(seed), 0);
+    assert.deepStrictEqual([state.service.businesses.list(), state.registrations.size], [[], 0]);
+    seed[0].shops[0].offers[1].buyPrice = 30;
+    assert.strictEqual(await state.service.seed(seed), 1, "the corrected file is not ignored");
+    assert.strictEqual(state.service.offers.list("pippins").length, 2);
+
+    // An administrator creates it at the same moment: theirs stays.
+    const other = setup();
+    await other.service.start();
+    const create = other.repository.createBusiness;
+    other.repository.createBusiness = async (values) => { other.repository.createBusiness = create; await other.service.businesses.create({ id: "pippins", jobId: "pippins", label: "By hand" }); return create(values); };
+    assert.strictEqual(await other.service.seed(seed), 0);
+    assert.strictEqual(other.service.businesses.get("pippins")?.label, "By hand");
+
+    // The database goes away for good: the half that is left is named.
+    const down = setup();
+    const gone = async () => { throw new Error("database went away"); };
+    down.repository.saveOffer = gone; down.repository.deleteBusiness = gone;
+    assert.strictEqual(await down.service.seed(seed), 0);
+    assert.match(down.logs.at(-1)!, /'pippins' stays half made, remove it .*database went away/);
 });
 
 test("keeps counters buy-only while buybacks are disabled", async () => {

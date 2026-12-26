@@ -169,9 +169,10 @@ function createBusinessScreen(dependencies: ScreenDependencies) {
                     const current = service.shops.get(business.id, shopId);
                     if (!current) throw new Error("That counter no longer exists.");
                     const characterId = clean(payload.vendorCharacterId, 64);
+                    // A field the page did not send is kept: its forms leave some out, and a manager's lacks the administrator's.
                     await service.shops.update(business.id, shopId, {
                         label: clean(payload.label, 80) || current.label,
-                        description: clean(payload.description, 191) || undefined,
+                        description: payload.description === undefined ? current.description : clean(payload.description, 191) || undefined,
                         staffing: clean(payload.staffing) as HmpBusinessShopInput["staffing"],
                         enabled: boolean(payload.enabled),
                         staffRadius: number(payload.staffRadius, current.staffRadius),
@@ -199,9 +200,9 @@ function createBusinessScreen(dependencies: ScreenDependencies) {
                     const item = clean(payload.item || current?.item, 64);
                     const input: HmpBusinessOfferInput = {
                         ...(current || {}), id: offerId || clean(payload.id || item, 64), item,
-                        label: clean(payload.label, 80) || undefined,
+                        label: payload.label === undefined ? current?.label : clean(payload.label, 80) || undefined,
                         buyPrice: payload.buyPrice === "" || payload.buyPrice === null ? null : number(payload.buyPrice),
-                        buybackRatio: payload.buybackRatio === "" || payload.buybackRatio === null ? null : number(payload.buybackRatio),
+                        buybackRatio: payload.buybackRatio === undefined ? current?.buybackRatio ?? null : payload.buybackRatio === "" || payload.buybackRatio === null ? null : number(payload.buybackRatio),
                         maxQuantity: number(payload.maxQuantity, current?.maxQuantity || 10),
                         unlimited: access.admin ? boolean(payload.unlimited) : Boolean(current?.unlimited), enabled: payload.enabled === undefined ? true : boolean(payload.enabled),
                         ...(!current && access.admin && payload.stock !== undefined ? { stock: number(payload.stock) } : {}),

@@ -7,6 +7,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- The `/business` console keeps what its forms do not show. Saving a counter erased its description, and changing an
+  offer's price erased its label and, with buybacks off, its buyback share.
+- `hmp-business` creates a business from `data/hmp-business.json` whole or not at all. One item with a typo, or from a
+  resource that starts later, left it without the counters and offers after that item, for good: a business that
+  exists is never created again, even once the file is right. It now waits for its items as other resources start.
 - An item's `use` handler and `hmp:inventory:using` listeners can cancel a use again: the context has `cancel()` and
   `setConsume(consume)`. Setting `context.cancelled`, as the README showed, never worked from another resource, which
   gets a copy of the context, so a refused tonic was still used up. **An item handler has to call
