@@ -8,11 +8,12 @@ const emitted = [];
 const spawned = [];
 const rewards = [];
 const historyLimits = [];
+const chat = [];
 
 const makePlayer = (id, nickname) => ({
     id, nickname, position: { x: 100, y: 200, z: 300 }, virtualWorld: 0, sent: [],
     emit(event, payload) { this.sent.push({ event, payload: JSON.parse(payload) }); },
-    sendChat() {}, location: () => ({ areaId: "Overland", regionId: "Feldcroft" }),
+    sendChat(message) { chat.push(message); }, location: () => ({ areaId: "Overland", regionId: "Feldcroft" }),
     teleport: () => 1, hold: () => true, release: () => true,
 });
 const leader = makePlayer(1, "Leader");
@@ -107,6 +108,18 @@ async function runServer() {
     assert.deepStrictEqual(rewards, [[10, 500, "hmp-expeditions:exp-1:10"]]);
     assert.deepStrictEqual(historyLimits, [200], "the cooldown reads as much reward history as hmp-progression returns");
     assert.match((await run("list"))[0], /camp — Poacher Camp.*record 0:0\d by C1/);
+    assert.match(chat.at(-1), /cleared in .*\+500 XP/);
+
+    // Still in the party, but outside the reward radius for the second clear.
+    await run("host", "camp");
+    await run("start");
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    leader.position.x = 9000;
+    for (const npc of spawned.slice(2)) serverHandlers.get("npcDied")(npc.id);
+    await settle();
+    assert.strictEqual(rewards.length, 1);
+    assert.strictEqual(chat.filter((line) => line.includes("cleared in")).length, 2);
+    assert.doesNotMatch(chat.at(-1), /\+500 XP/);
     serverHandlers.get("resourceStop")("hmp-expeditions");
 }
 

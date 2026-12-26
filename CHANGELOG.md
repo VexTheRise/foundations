@@ -7,6 +7,7 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-expeditions` shows the XP bonus in the clear message only to party members who received it.
 - `hmp-business` refuses character switches for up to ten seconds while a stock restock or withdrawal is
   in progress, keeps stock inventory writes and refunds bound to the character that started the movement,
   and releases the per-player lock on disconnect so a reused player ID is never blocked.

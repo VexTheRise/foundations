@@ -263,6 +263,9 @@ test("pays a character only once per reward cooldown", async () => {
     await tick();
     assert.deepStrictEqual(finished[1].participants.map((member) => [member.characterId, member.rewarded]), [[10, false], [20, true]]);
     assert.deepStrictEqual(rewards.at(-1), [20, 300, `hmp-expeditions:${finished[1].activitySessionId}:20`]);
+    const clears = (player: TestPlayer) => player.said.filter((line) => line.includes("cleared in"));
+    assert.deepStrictEqual(clears(p1).map((line) => line.includes("+300 XP")), [true, false]);
+    assert.deepStrictEqual(clears(p2).map((line) => line.includes("+300 XP")), [true]);
     await service.stop();
 });
 
@@ -565,6 +568,9 @@ test("pays only fighters still near the final fight", async () => {
     assert.strictEqual(finished[0].result, "cleared");
     assert.deepStrictEqual(finished[0].participants.map((member) => member.rewarded), [true, false]);
     assert.deepStrictEqual(rewards.map(([characterId]) => characterId), [10]);
+    assert.match(p1.said.at(-1)!, /cleared in .*\+300 XP/);
+    assert.match(p2.said.at(-1)!, /cleared in /);
+    assert.doesNotMatch(p2.said.at(-1)!, /\+300 XP/);
     await service.stop();
 });
 

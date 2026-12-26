@@ -120,8 +120,11 @@ export function createExpeditionService(dependencies: ExpeditionDependencies) {
         return ids.filter((id) => byPlayer.get(id) === party.sessionId);
     }
 
-    function everyone(party: Party, message: string): void {
-        for (const id of inRun(party)) { const player = dependencies.player(id); if (player) dependencies.say(player, message); }
+    function everyone(party: Party, message: string | ((playerId: number) => string)): void {
+        for (const id of inRun(party)) {
+            const player = dependencies.player(id);
+            if (player) dependencies.say(player, typeof message === "string" ? message : message(id));
+        }
     }
 
     function hud(party: Party): HudState {
@@ -554,14 +557,15 @@ export function createExpeditionService(dependencies: ExpeditionDependencies) {
             }
         }
         const messages: Record<Result, string> = {
-            cleared: `${party.expedition.label} cleared in ${formatTime(durationMs)}${record ? " — a new record!" : run.cut ? " (a stage was cut short for room, so no record)" : ""}${party.expedition.experience ? ` (+${party.expedition.experience} XP)` : ""}`,
+            cleared: `${party.expedition.label} cleared in ${formatTime(durationMs)}${record ? " — a new record!" : run.cut ? " (a stage was cut short for room, so no record)" : ""}`,
             wiped: `${party.expedition.label} failed: the party fell at stage ${stageNumber(party)}`,
             timeout: `${party.expedition.label} failed: time ran out at stage ${stageNumber(party)}`,
             abandoned: `${party.expedition.label} was abandoned`,
             stopped: `${party.expedition.label} was stopped`,
             failed: `${party.expedition.label} failed at stage ${stageNumber(party)}${reason ? `: ${reason}` : ""}`,
         };
-        everyone(party, messages[result]);
+        everyone(party, (id) => participants.some((member) => member.playerId === id && member.rewarded)
+            ? `${messages[result]} (+${party.expedition.experience} XP)` : messages[result]);
         const event: HmpExpeditionFinished = {
             activitySessionId: party.sessionId, expedition: party.expedition.id, label: party.expedition.label, result,
             cleared: run.cleared, stages: party.expedition.stages.length, defeated: run.defeated, durationMs, record, participants, finishedAt: at,
