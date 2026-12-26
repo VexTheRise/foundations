@@ -37,6 +37,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-worldstate` counts malformed breakable reports towards the same per-player
+  `reportLimit` as valid reports, limiting how many warnings they can produce.
 - `hmp-audio` rejects zero, negative and non-finite ranges for `/audio play` and caps playback
   at `defaultRange`. A new test sound replaces the caller's previous one.
 

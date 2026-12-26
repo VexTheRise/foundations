@@ -118,6 +118,40 @@ async function checkReportLimits() {
     for (const uid of [7, 8, 9]) await serverExports.get("state").delete("breakables", String(uid));
     await objects.set(42, "broken");
     session = { account: { id: 40 }, character: { id: 400 } };
+
+    // Valid and malformed reports share one per-player budget.
+    const malformedWarnings = () => warnings.filter((message) => message.includes("Dropped malformed breakable report"));
+    const reporter = { ...player, id: 3 };
+    assert.strictEqual(malformedWarnings().length, 0);
+    report(reporter, "not json");
+    await flush();
+    assert.strictEqual(malformedWarnings().length, 1, "the first malformed report logs a warning");
+    report(reporter, { uid: 11, state: "broken" });
+    await flush();
+    assert.strictEqual(objects.get(11), "broken", "a valid report within the same budget is stored");
+    for (let i = 0; i < 25; i++) report(reporter, { uid: -1, state: "broken" });
+    await flush();
+    assert.strictEqual(malformedWarnings().length, 19, "malformed reports must stop logging once the 20-report budget is spent");
+    report(reporter, { uid: 12, state: "broken" });
+    await flush();
+    assert.strictEqual(objects.get(12), null, "reports past the budget stay dropped");
+    serverHandlers.get("playerDisconnect")(reporter);
+    report({ ...player, id: 3 }, { uid: 12, state: "broken" });
+    await flush();
+    assert.strictEqual(objects.get(12), "broken", "disconnect resets the limiter for a reused player id");
+
+    // Reports before login are silent and leave the budget intact.
+    for (const uid of [11, 12]) await serverExports.get("state").delete("breakables", String(uid));
+    const joining = { ...player, id: 4 };
+    session = null;
+    for (let i = 0; i < 25; i++) report(joining, "not json");
+    await flush();
+    assert.strictEqual(malformedWarnings().length, 19, "pre-session malformed reports must not log warnings");
+    session = { account: { id: 40 }, character: { id: 400 } };
+    report(joining, { uid: 11, state: "broken" });
+    await flush();
+    assert.strictEqual(objects.get(11), "broken", "pre-session drops must not consume the post-login report budget");
+    await serverExports.get("state").delete("breakables", "11");
 }
 
 (async () => {
