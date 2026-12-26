@@ -457,7 +457,7 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
                 lastError = "";
                 ensureTreasury();
                 publishAll();
-                void seedConfigured();
+                seedConfigured();
             })
             .catch((error) => {
                 state = "degraded";
@@ -468,14 +468,33 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
         return startPromise;
     }
 
-    /** Runs after whichever start succeeds, so a first one that failed does not leave them out until a restart. */
-    async function seedConfigured(): Promise<void> {
+    /** Configured businesses that sell an item no resource has registered yet. */
+    const unseeded = new Set<string>();
+    let seeding: Promise<void> = Promise.resolve();
+
+    /**
+     * Runs after whichever start succeeds, so a first one that failed does not leave them out until a restart, and again
+     * as other resources start, for those that waited for an item. One run at a time: two would create the same business.
+     */
+    function seedConfigured(waitingOnly = false): void {
         if (!config.businesses.length) return;
-        try {
-            const created = await seed(config.businesses);
-            if (created) logger.info(`[hmp-business] created ${created}/${config.businesses.length} configured business(es)`);
-        } catch (error) {
-            logger.error(`[hmp-business] could not create the configured businesses: ${messageOf(error)}`);
+        seeding = seeding.then(async () => {
+            const entries = config.businesses.filter((entry) => !waitingOnly || unseeded.has(entry.id));
+            try {
+                const created = await seed(entries);
+                if (created) logger.info(`[hmp-business] created ${created}/${config.businesses.length} configured business(es)`);
+            } catch (error) {
+                logger.error(`[hmp-business] could not create the configured businesses: ${messageOf(error)}`);
+            }
+        });
+    }
+
+    /** Created whole or not at all: a business that exists is never seeded again, so a missing half would stay missing. */
+    async function undoSeed(businessId: string, cause: unknown): Promise<void> {
+        if (errorCode(cause) === "HMP_BUSINESS_EXISTS" || !records.has(businessId)) return;
+        try { await removeBusiness(businessId, { reason: "Could not be created whole" }); }
+        catch (error) {
+            logger.error(`[hmp-business] configured business '${businessId}' stays half made, remove it to have the next start create it again: ${messageOf(error)}`);
         }
     }
 
@@ -484,6 +503,13 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
         let created = 0;
         for (const entry of entries) {
             if (records.has(entry.id)) continue;
+            const missing = [...new Set(entry.shops.flatMap((shop) => shop.offers.map((offer) => String(offer.item).trim())))].filter((item) => !inventory.items.get(item));
+            if (missing.length) {
+                if (!unseeded.has(entry.id)) logger.warn(`[hmp-business] configured business '${entry.id}' waits for items no resource has registered: ${missing.join(", ")}`);
+                unseeded.add(entry.id);
+                continue;
+            }
+            unseeded.delete(entry.id);
             try {
                 await createBusiness({ id: entry.id, jobId: entry.jobId, label: entry.label, currency: entry.currency, enabled: entry.enabled }, { reason: "Declared in data/hmp-business.json" });
                 for (const shop of entry.shops) {
@@ -499,6 +525,7 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
                 created++;
             } catch (error) {
                 logger.error(`[hmp-business] configured business '${entry.id}' not created: ${messageOf(error)}`);
+                await undoSeed(entry.id, error);
             }
         }
         return created;
@@ -892,6 +919,7 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
 
     function onResourceStart(name?: string): void {
         if (state !== "ready" || !name || name === RESOURCE) return;
+        if (unseeded.size) seedConfigured(true);
         for (const record of records.values()) if (record.waiting || record.live.size < [...record.shops.values()].filter((shop) => shop.enabled).length) publishBusiness(record);
     }
 

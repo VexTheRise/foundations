@@ -50,6 +50,7 @@ function setup(
     dropAfterStart?: number,
 ) {
     const time = clock();
+    let readAt = (at: string | Date): string | Date => at;
     const makePlayer = (id: number): TestPlayer => ({
         id, nickname: `P${id}`, position: { x: 0, y: 0, z: 0 }, virtualWorld: 0, sent: [], said: [], holds: [], holdZ: [], teleports: [],
         emit(event: string, payload?: unknown) { this.sent.push({ event, payload: JSON.parse(String(payload)) }); },
@@ -104,7 +105,7 @@ function setup(
             ledger.push({ id: ledger.length + 1, reference, house, amount, balanceAfter: null, actorCharacterId: null, resource: RESOURCE, reason, metadata: metadata || {}, status: "completed", error: "", createdAt: new Date(time.now()), completedAt: new Date(time.now()) });
         },
         // Like hmp-houses: the newest 200 rows of every resource.
-        history: async (since) => ledger.filter((row) => row.resource === RESOURCE && new Date(row.createdAt).getTime() >= since).slice(-200).reverse().map((row) => ({ ...row })),
+        history: async (since) => ledger.filter((row) => row.resource === RESOURCE && new Date(row.createdAt).getTime() >= since).slice(-200).reverse().map((row) => ({ ...row, createdAt: readAt(row.createdAt) })),
         total: async (house, since) => ledger.filter((row) => row.house === house && row.resource === RESOURCE && row.status !== "failed" && new Date(row.createdAt).getTime() >= since)
             .reduce((sum, row) => sum + row.amount, 0),
         emit: (player, event, payload) => player.emit(event, payload),
@@ -114,7 +115,7 @@ function setup(
         now: time.now, setTimer: time.setTimer, clearTimer: time.clearTimer,
     });
     const hit = (casterId: number, victimId: number) => pvp.policy.evaluate({ casterId, victimId, spellId: 1, spell: "Stupefy", damage: 20, duration: 0 });
-    return { time, players, activities, pvp, service, pairs, recovery, kneels, awards, ledger, warnings, finished, hit, characterIds, setRoom: (value: boolean) => { room = value; }, policy: () => policy };
+    return { time, players, activities, pvp, service, pairs, recovery, kneels, awards, ledger, warnings, finished, hit, characterIds, setRoom: (value: boolean) => { room = value; }, readCreatedAt: (read: typeof readAt) => { readAt = read; }, policy: () => policy };
 }
 
 async function lobby(context: ReturnType<typeof setup>, ids = [1, 2, 3, 4]) {
@@ -355,6 +356,32 @@ test("reads a character-scoped cooldown from the ledger, not a per-house memory 
     await quickMatch();
     assert.strictEqual(awards.length, 6, "the cooldown expires");
     await service.stop();
+});
+
+test("holds the cooldown when the database keeps another time zone than the server", async () => {
+    // hmp-mysql hands a TIMESTAMP over as text in the database session's time zone.
+    for (const hours of [-9, 0, 7]) {
+        const context = setup({ housePointsCooldownSeconds: 60, rounds: 1, minPayoutKillers: 1 });
+        const { time, service, awards } = context;
+        context.readCreatedAt((at) => {
+            const written = new Date(at);
+            return new Date(written.getTime() + hours * 3_600_000 - written.getTimezoneOffset() * 60_000).toISOString().slice(0, 19).replace("T", " ");
+        });
+        const quickMatch = async () => {
+            await lobby(context, [1, 3]);
+            await service.start(context.players[0]);
+            time.advance(3000);
+            service.defeated(3, 1);
+            await tick();
+        };
+        await quickMatch();
+        await quickMatch();
+        assert.strictEqual(awards.length, 2, `paid again inside the cooldown, the database ${hours} h from the server`);
+        time.advance(60_000);
+        await quickMatch();
+        assert.strictEqual(awards.length, 4, `not paid after the cooldown, the database ${hours} h from the server`);
+        await service.stop();
+    }
 });
 
 test("a fighter who left a paid battle is still in its cooldown", async () => {

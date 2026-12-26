@@ -495,3 +495,24 @@ test("retries a start and an organization account that failed once", async () =>
     await state.service.start();
     assert.strictEqual((await state.service.accounts.organization("ministry"))?.organizationId, "ministry");
 });
+
+test("refuses a character switch through the request while money moves, but not for ever", async () => {
+    const state = setup();
+    await state.service.start();
+    const account = await state.service.accounts.personal(state.player);
+    const objections: Array<string | undefined> = [];
+    // As on the host, the listener gets a copy of the request; only its functions reach the sender.
+    const ask = () => {
+        state.service.maySwitch({ player: state.player, deny: (reason) => { objections.push(reason); } });
+        return objections.splice(0);
+    };
+    assert.deepStrictEqual(ask(), []);
+    state.repository.apply = () => new Promise(() => {});
+    void state.service.cash.deposit(state.player, account, 10, { reference: "stuck" });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepStrictEqual(ask(), ["Wait for the banking operation to finish before changing character."]);
+    state.advance(9_999);
+    assert.strictEqual(ask().length, 1);
+    state.advance(1);
+    assert.deepStrictEqual(ask(), [], "a cash movement the game never answered kept the player on their character");
+});

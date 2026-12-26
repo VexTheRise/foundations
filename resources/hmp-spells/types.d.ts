@@ -204,6 +204,7 @@ export interface HmpSpellLesson {
 /** The `hmp:spells:lesson` payload: how an offered lesson ended. */
 export interface HmpSpellLessonOutcome<P = HmpSpellPlayer> {
     player: P;
+    /** The character the lesson was offered to, whoever the player is on now. */
     character: HmpCoreCharacter | null;
     lesson: string;
     spell: string;

@@ -111,6 +111,10 @@ const unregisterActivity = Activities.definitions.register({
     defaultVisibility: "public",
     scope: "areaAndVirtualWorld",
     lobbyTtlSeconds: (CONFIG.lobby && CONFIG.lobby.joinSeconds) || 120,
+    // Starting the activity alone would close the lobby without starting the match.
+    canStart: ({ session, resource }) => !session || resource === RESOURCE
+        || ![LOBBY, S].some((match) => match && match.activitySessionId === session.id)
+        || "Use /quidditch start to start this match",
 });
 
 /**
@@ -1636,14 +1640,15 @@ async function startFromLobby(starter) {
     const mode = LOBBY.mode;
     const thin = lobbyTeams().some((tm) =>
         roster.filter((r) => r.team === tm).length < ((CONFIG.lobby && CONFIG.lobby.wantPerTeam) || 2));
-    // A warning, never a refusal: a four-a-side scratch match is still a match.
-    if (thin) announce("Short sides — playing anyway.");
     // Capture the fixture BEFORE closing: the ends belong to the two houses that were called, not
     // to whichever of them happened to fill a slot.
     const fixture = LOBBY.teams.slice();
     const activitySessionId = LOBBY.activitySessionId;
     closeLobby(null, true);
     startSession(mode, null, true, roster, fixture, activitySessionId);
+    // A warning, never a refusal: a four-a-side scratch match is still a match. Said once the players are seated,
+    // as announce() reaches nobody else.
+    if (thin) announce("Short sides — playing anyway.");
 }
 
 /**
@@ -1883,8 +1888,8 @@ function startSession(mode, starter, solo, roster, fixture, activitySessionId) {
     // A lobby roster already carries team and role; without one, fall back to seating whoever is
     // connected, which is what solo testing needs.
     const seating = lineupRoster
-        ? lineupRoster.map((r) => ({ player: r.player, team: r.team, role: r.role }))
-        : connected.map((player) => ({ player, team: null, role: null }));
+        ? lineupRoster.map((r) => ({ id: r.player.id, player: r.player, team: r.team, role: r.role }))
+        : connected.map((player) => ({ id: player.id, player, team: null, role: null }));
     seating.forEach((entry, i) => {
         const player = entry.player;
         const seat = {
@@ -1915,10 +1920,10 @@ function startSession(mode, starter, solo, roster, fixture, activitySessionId) {
         const current = Activities.sessions.get(id);
         const joined = new Set((current && current.participants || []).map((p) => p.playerId));
         for (const entry of seating) {
-            if (!joined.has(entry.player.id)) {
-                try { await Activities.sessions.join(entry.player, id); } catch (error) { logger.warn(`Activity join failed for ${entry.player.id}: ${error}`); }
-                if (S !== match) return;
-            }
+            // By id: whoever left while the activity was created gave up their seat, and cannot be read any more.
+            if (joined.has(entry.id) || !match.players.has(entry.id)) continue;
+            try { await Activities.sessions.join(entry.player, id); } catch (error) { logger.warn(`Activity join failed for ${entry.id}: ${error}`); }
+            if (S !== match) return;
         }
         await Activities.sessions.start(id, { resource: RESOURCE, actor: starter || undefined, reason: "match started" });
     })().catch((error) => logger.warn(`Could not start hmp-activities session: ${error}`));

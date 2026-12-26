@@ -73,10 +73,10 @@ Events.onClient("hmp-worldstate:breakable", (player: HmpWorldStatePlayer, raw: u
         .then((changed) => { if (changed) logger.info(`${player.nickname || `#${player.id}`} ${report.state} object ${report.uid}${report.cls ? ` [${report.cls}]` : ""}`); })
         .catch((error) => logger.warn(`Breakable report from #${player.id} rejected: ${messageOf(error)}`));
 });
-Events.on("resourceStop", (name?: string) => {
+Events.on("resourceStop", async (name?: string) => {
     if (name && name !== "hmp-worldstate") return;
+    await service.stop();
     commonRooms.release();
-    service.stop();
 });
 Events.on("resourceStart", (name?: string) => {
     if (name && name !== "hmp-worldstate") return;

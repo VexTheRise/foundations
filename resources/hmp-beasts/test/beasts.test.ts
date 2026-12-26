@@ -504,6 +504,36 @@ async function run(): Promise<void> {
         assert.strictEqual((await settledBag()).length, 3);
     }
 
+    // A relog while a refused save still runs waits for the undo behind it too: the database may hold the refused beast.
+    {
+        const kira: FakePlayer = { id: 11, nickname: "Kira", characterId: 75 };
+        const { service, native, repo } = setup({ players: [kira], seed: { 75: [beast("k1", "Niffler")] } });
+        await service.ready();
+        const save = repo.repository.save;
+        let answer!: () => void;
+        let undo!: () => void;
+        const answered = new Promise<void>((resolve) => { answer = resolve; });
+        const undone = new Promise<void>((resolve) => { undo = resolve; });
+        let saves = 0;
+        repo.repository.save = async (characterId, beasts) => {
+            if (++saves > 1) await undone;
+            await save(characterId, beasts);
+            // The row was written, but the answer is lost.
+            if (saves === 1) { await answered; throw new Error("connection lost"); }
+        };
+        const refused = assert.rejects(service.bag.give(kira, { species: "Hippogriff" }), /connection lost/);
+        await new Promise((resolve) => setImmediate(resolve));
+        service.detach(kira);
+        const attaching = service.attach(kira, 75);
+        answer();
+        await refused;
+        await new Promise((resolve) => setImmediate(resolve));
+        undo();
+        await attaching;
+        assert.deepStrictEqual(native.native.bagOf(kira).map((entry) => entry.species), ["Niffler"], "the bag loaded with a refused beast");
+        assert.deepStrictEqual(repo.stored(75).map((entry) => entry.uid), ["k1"]);
+    }
+
     // A catch with no character loaded is not kept anywhere.
     {
         const finn: FakePlayer = { id: 6, nickname: "Finn", characterId: null };

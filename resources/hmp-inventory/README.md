@@ -143,13 +143,13 @@ hmpInventory.items.register({
     consumable: true,
     resource: "my-resource",
     async use(context) {
-        if (context.player.health >= 100) context.cancelled = true;
+        if (context.player.health >= 100) context.cancel();
         else context.player.health = Math.min(100, context.player.health + 20);
     },
 });
 ```
 
-The handler runs on the server. A consumable is removed only after the handler and `hmp:inventory:using` listeners accept the use.
+The handler runs on the server. `hmp:inventory:using` listeners are asked first, so a use they refuse never reaches the handler. They have 5 seconds, and the item has to be there still when they have answered. A consumable is removed only after both accept the use. Either calls `context.cancel()` to refuse it, or `context.setConsume(false)` to accept it and leave the item. Setting `context.cancelled` or `context.consume` does nothing from another resource, which gets a copy of the context.
 A character uses one item at a time: `use()` rejects with `HMP_INVENTORY_BUSY` while an earlier use is still running. The hold ends when that use settles, after 5 seconds, or when the character unloads or the player leaves, whichever comes first, so a use that never settles does not block the character.
 
 ## Native items
@@ -266,7 +266,7 @@ Framework-native items are intentionally rejected by this database transfer prim
 ## Events
 
 - `hmp:inventory:changed` — authoritative add/remove/move completed
-- `hmp:inventory:using` — cancellable live context before custom use consumption
+- `hmp:inventory:using` — before an item's handler runs; `context.cancel()` refuses the use, a native item's included
 - `hmp:inventory:used` — accepted custom item use completed
 - `hmp:inventory:transferred` — an atomic custom container transfer committed
 

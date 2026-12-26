@@ -88,6 +88,9 @@ function createSpellClient(dependencies: ClientDependencies) {
     let providers: HmpSpellProviderInfo[] = [];
     let revokedLocks = new Set<string>();
     let assignmentsDirty = false;
+    // The number of the last assignments sent, and the one this character's slots still wait for the server to handle.
+    let sentRevision = 0;
+    let awaitedRevision = 0;
     let internalProjectionDepth = 0;
     let lesson: { token: number; id: string; requestId: number } | null = null;
     let ready = false;
@@ -147,7 +150,8 @@ function createSpellClient(dependencies: ClientDependencies) {
     function emitAssignments(): void {
         if (characterId === null) return;
         assignmentsDirty = true;
-        dependencies.events.emitServer("hmp-spells:assignments", JSON.stringify({ characterId, assignments }));
+        awaitedRevision = ++sentRevision;
+        dependencies.events.emitServer("hmp-spells:assignments", JSON.stringify({ characterId, assignments, revision: sentRevision }));
     }
 
     function apply(raw: unknown): HmpResolvedSpellPolicy {
@@ -161,12 +165,14 @@ function createSpellClient(dependencies: ClientDependencies) {
         characterId = Number.isSafeInteger(rawCharacterId) && rawCharacterId > 0 ? rawCharacterId : null;
         providers = normalizeProviderList(payload.providers);
         const previousAssignments = assignments;
-        const wasReady = ready;
-        assignments = normalizeLoadoutAssignments(payload.assignments) || EMPTY_ASSIGNMENTS();
-        assignmentsDirty = false;
-        const projected = characterId === null ? 0 : projectAll(
-            wasReady && characterId === previousCharacterId ? previousAssignments : undefined,
-        );
+        const sameCharacter = ready && characterId === previousCharacterId;
+        // A policy read before the server handled the slots sent last still has the old ones: the player's own stand.
+        if (!sameCharacter || !(Number(payload.assignmentsRevision) < awaitedRevision)) {
+            assignments = normalizeLoadoutAssignments(payload.assignments) || EMPTY_ASSIGNMENTS();
+            assignmentsDirty = false;
+            awaitedRevision = 0;
+        }
+        const projected = characterId === null ? 0 : projectAll(sameCharacter ? previousAssignments : undefined);
         if (characterId !== null && projected < 16) {
             dependencies.log?.(`[hmp-spells] could not restore ${16 - projected} native slot(s) for character ${characterId}`);
         }

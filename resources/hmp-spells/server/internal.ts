@@ -1,5 +1,5 @@
-import type { HmpCore, HmpCoreGroup } from "../../hmp-core/types";
-import type { HmpDefinedSpell, HmpSpellLesson, HmpSpellPlayer, HmpSpellRule, HmpSpellsServer } from "../types";
+import type { HmpCore, HmpCoreCharacter, HmpCoreGroup } from "../../hmp-core/types";
+import type { HmpDefinedSpell, HmpSpellLesson, HmpSpellLoadoutAssignments, HmpSpellPlayer, HmpSpellRule, HmpSpellsServer } from "../types";
 
 export interface SpellConfig {
     command: string;
@@ -49,14 +49,18 @@ export interface SpellDependencies<P extends HmpSpellPlayer> {
     warn?(message: string): void;
     /** The player kneels near death; no Nox is cast for a lock then. */
     downed?(player: P): boolean;
+    /** Saves the loadouts of a player's client that still wait for their turn. */
+    flushClientLoadouts?(playerId: number): void;
     /** True when the host is known to take the ArcaneMP 1.18 definition fields; a refusal then is never retried without them. */
     newerDefinitionFields?(): boolean;
     now?: () => number;
 }
 
 export interface SpellService<P extends HmpSpellPlayer> extends HmpSpellsServer<P> {
-    // Client-originated slots are already applied locally; persist without replaying policy.
-    acceptClientAssignments: HmpSpellsServer<P>["loadouts"]["setAssignments"];
+    // Client-originated slots are already applied locally; persist without replaying policy. For the character they were
+    // sent for: the player may have left it by the time they are saved. `revision` is the client's number for them; every
+    // policy names the last one handled when it was read, so the client keeps the slots it filled since.
+    acceptClientAssignments(player: P, character: HmpCoreCharacter, assignments: HmpSpellLoadoutAssignments, context?: Parameters<HmpSpellsServer<P>["loadouts"]["setAssignments"]>[2], revision?: number): Promise<boolean>;
     // The client's word that an offered lesson ended; only the pending offer's token counts.
     acceptLessonResult(player: P, result: { token?: unknown; status?: unknown; reason?: unknown }): Promise<boolean>;
     forgetPlayer(player: P): void;
