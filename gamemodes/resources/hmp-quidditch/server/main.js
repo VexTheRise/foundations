@@ -2258,8 +2258,15 @@ setInterval(() => {
     if (!S) return;
     const now = Date.now();
 
-    for (const seat of seats()) {
-        try { const p = seat.player.position; seat.lastPos = v(p.x, p.y, p.z); } catch (_) {}
+    for (const [id, seat] of S.players) {
+        seat.lastPos = null;
+        try {
+            const { x, y, z } = seat.player.position;
+            if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) seat.lastPos = v(x, y, z);
+        } catch (_) {}
+        if (!seat.lastPos && S.snitch.holds.delete(id)) {
+            try { seat.player.emit("quidditch:catching", JSON.stringify({ on: false })); } catch (_) {}
+        }
     }
 
     // Celebration window: the pitch stays exactly as it is and the HUD keeps showing the final
@@ -2382,7 +2389,7 @@ Events.onClient("quidditch:pickup", (player) => {
 
 Events.onClient("quidditch:throw", (player, raw) => {
     const seat = seatOf(player);
-    if (!seat || !S || S.ball.carrier !== player.id) return;
+    if (!seat || !seat.lastPos || !S || S.ball.carrier !== player.id) return;
     const aim = payload(raw);
     const dir = aimOf(aim);
     if (!dir) return;

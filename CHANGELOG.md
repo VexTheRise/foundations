@@ -7,6 +7,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-quidditch` clears a player's last position and Snitch hold when the position cannot be read
+  or a coordinate is not finite. Throwing the Quaffle resumes with the next valid position.
 - `hmp-progression` checks level and available spell unlocks for built-in talent purchases and
   keeps the eight non-tree rewards out of the purchase path. Mod talents still go to the game.
   A sync failure after payment no longer rolls back the purchase on the client.
