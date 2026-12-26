@@ -15,6 +15,24 @@ const core = {
     groups: { has: async () => true, staff: async () => true },
     metadata: { getAccount: async () => [], setAccount: async (_id, _key, value) => value },
 };
+let clock = 1000;
+function createTestRateLimiter({ limit, windowMs }) {
+    const buckets = new Map();
+    return {
+        allow(key) {
+            let bucket = buckets.get(key);
+            if (!bucket || clock >= bucket.resetAt) {
+                bucket = { used: 0, resetAt: clock + windowMs };
+                buckets.set(key, bucket);
+            }
+            if (bucket.used >= limit) return false;
+            bucket.used += 1;
+            return true;
+        },
+        reset(key) { return buckets.delete(key); },
+        clear() { buckets.clear(); },
+    };
+}
 global.Exports = { register: (name, value) => serverExports.set(name, value) };
 global.Imports = { get: (name) => {
     if (name === "hmp-mysql") return database;
@@ -22,7 +40,7 @@ global.Imports = { get: (name) => {
     if (name === "hmp-lib") return {
         logger: { create: () => logger },
         config: { load: (_path, options) => options.defaults, env: { boolean: (_value, fallback) => fallback } },
-        rateLimit: { create: () => ({ allow: () => true }) },
+        rateLimit: { create: createTestRateLimiter },
         command: { createRouter: () => ({
             register: (name, options, handler) => { commands.set(name, { options, handler }); return () => true; },
             handle: async () => false,
@@ -70,6 +88,60 @@ async function groupChanges() {
     assert.deepStrictEqual(await changed({ action: "remove", scope: "account", ownerId: 30, key: "admin" }), [3], "an account group removal refreshes its account");
     assert.deepStrictEqual(await changed({ action: "set", ownerId: 999, group: { scope: "character", key: "auror", grade: 1 } }), [], "a change for nobody online refreshes nobody");
     assert.deepStrictEqual(await changed(undefined), [2, 3], "a change that names nobody refreshes everyone");
+}
+
+async function syncRateLimits() {
+    let staffCalls = 0;
+    let favCalls = 0;
+    const origStaff = core.groups.staff;
+    const origFav = core.metadata.getAccount;
+    const origAcc = core.accounts.getByPlayer;
+    core.accounts.getByPlayer = (who) => ({ id: who.id * 10 });
+    core.groups.staff = async () => { staffCalls += 1; return true; };
+    core.metadata.getAccount = async () => { favCalls += 1; return []; };
+
+    const p1 = { id: 61, nickname: "Flood1", emit() {}, sendChat() {} };
+    const p2 = { id: 62, nickname: "Flood2", emit() {}, sendChat() {} };
+    const flush = async () => { for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+
+    // Sequential burst across ready / aliases-request / favorites-request is bounded to 6 per 10s window.
+    clock += 20_000;
+    for (let i = 0; i < 12; i += 1) {
+        serverHandlers.get("client:hmp-emotes:favorites-request")(p1);
+        await flush();
+    }
+    assert.strictEqual(favCalls, 6, "favorites-request burst is bounded to 6 per window");
+    // Same player's aliases-request and ready share the sync budget and are now throttled.
+    serverHandlers.get("client:hmp-emotes:aliases-request")(p1);
+    serverHandlers.get("client:hmp-emotes:ready")(p1, JSON.stringify({ wheel: true }));
+    await flush();
+    assert.strictEqual(staffCalls, 0, "aliases-request and ready share the per-player sync budget");
+
+    // Another player has an independent budget.
+    serverHandlers.get("client:hmp-emotes:aliases-request")(p2);
+    await flush();
+    assert.strictEqual(staffCalls, 1, "another player has an independent sync budget");
+
+    // Server-side group invalidation bypasses the client sync rate limit.
+    core.sessions = { all: () => [{ player: p1, playerId: p1.id, account: { id: 610 }, character: { id: 6100 } }] };
+    serverHandlers.get("hmp:groups:changed")({ action: "set", ownerId: 610, group: { scope: "account", key: "admin", grade: 1 } });
+    await flush();
+    assert.strictEqual(staffCalls, 2, "server-side hmp:groups:changed bypasses client sync rate limit");
+
+    // Disconnect resets the player's sync budget.
+    serverHandlers.get("hmp:session:ended")({ player: p1 });
+    serverHandlers.get("client:hmp-emotes:favorites-request")(p1);
+    await flush();
+    assert.strictEqual(favCalls, 7, "session end resets the sync rate limiter");
+
+    serverHandlers.get("playerDisconnect")(p1);
+    for (let i = 0; i < 6; i++) serverHandlers.get("client:hmp-emotes:favorites-request")(p1);
+    await flush();
+    assert.strictEqual(favCalls, 13, "disconnect restores the full sync budget");
+
+    core.groups.staff = origStaff;
+    core.metadata.getAccount = origFav;
+    core.accounts.getByPlayer = origAcc;
 }
 
 const clientExports = new Map();
@@ -207,6 +279,7 @@ delete global.EmoteWheel;
 // /e <activity> [variant] starts it on the server's player; an older host's player is told what it needs.
 void (async () => {
     await groupChanges();
+    await syncRateLimits();
     const started = [], replies = [];
     const reply = (text) => replies.push(text);
     const flier = { ...player, startActivity: (id, variant) => started.push([id, variant]) };
