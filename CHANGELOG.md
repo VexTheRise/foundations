@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- In-game edits to a race or expedition keep the previous course playable until every new gate
+  or stage is saved. An interrupted edit no longer mixes old and new positions.
+
 ## [0.16.0] - 2026-12-25
 
 ### Changed

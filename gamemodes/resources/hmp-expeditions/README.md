@@ -113,6 +113,11 @@ Saved expeditions live in the `expeditions` system of `hmp-worldstate`, one key 
 value holds at most 256 characters. A stage too long for one value is refused with a request to split
 it. Clear-time records live in `expedition-records`.
 
+When replacing stages, the editor writes a second set before switching the expedition metadata.
+Allow temporary space for the new stages. A failed part write leaves the previous expedition playable.
+Existing expeditions load without conversion. Export edited expeditions before downgrading to a
+version that only reads the original stage keys.
+
 ## Configuration
 
 `data/hmp-expeditions.json`, or the file `HMP_EXPEDITIONS_CONFIG` names (all optional):
