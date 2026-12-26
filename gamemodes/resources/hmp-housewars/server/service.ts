@@ -110,8 +110,9 @@ export function createHouseWarsService(dependencies: HouseWarsDependencies) {
         const rows = await dependencies.history(at - cooldownMs);
         // A full page may hide older rows of the window; refuse rather than pay past the cooldown.
         if (rows.length >= HISTORY_LIMIT) return true;
-        return rows.some((row) => row.resource === RESOURCE && row.status !== "failed" && at - new Date(row.createdAt).getTime() < cooldownMs
-            && ledgerCharacters(row).some((id) => characters.has(id)));
+        // The ledger picked the rows by the database's clock. `createdAt` is text in the database's time zone, which need not
+        // be the server's, so its age cannot be told here.
+        return rows.some((row) => row.resource === RESOURCE && row.status !== "failed" && ledgerCharacters(row).some((id) => characters.has(id)));
     }
 
     function later(battle: Battle, handler: () => void, ms: number): Timer {
