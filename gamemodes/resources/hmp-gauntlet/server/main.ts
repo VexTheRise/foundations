@@ -1,4 +1,4 @@
-import type { HmpActivities, HmpActivitySession } from "../../../../resources/hmp-activities/types";
+import type { HmpActivities, HmpActivityParticipant, HmpActivitySession } from "../../../../resources/hmp-activities/types";
 import type { HmpCore } from "../../../../resources/hmp-core/types";
 import type { HmpInteractServer } from "../../../../resources/hmp-interact/types";
 import type { HmpLibServer } from "../../../../resources/hmp-lib/types";
@@ -54,6 +54,10 @@ interface RunState {
     center: Vector3Like;
     cfg: ResolvedRunConfig;
     participants: number[];
+    /** The same fighters as hmp-activities knows them: it still names one who has left the server. */
+    members: HmpActivityParticipant[];
+    /** The last fighter left the server, which ended the run. */
+    deserted: boolean;
     wave: number;
     score: number;
     active: Set<number>;
@@ -107,7 +111,13 @@ function players(): GauntletPlayer[] {
     return PlayerManager.getAll() as GauntletPlayer[];
 }
 
+function setMembers(state: RunState, session: HmpActivitySession): void {
+    state.members = session.participants;
+    state.participants = session.participants.map((entry) => entry.playerId);
+}
+
 function connectedParticipantsFor(state: RunState): GauntletPlayer[] {
+    if (state.deserted) return [];
     const connected = new Map(players().map((player) => [player.id, player]));
     return state.participants.flatMap((id) => {
         const player = connected.get(id);
@@ -263,6 +273,8 @@ async function startRun(host: GauntletPlayer, rawConfigValue: unknown): Promise<
             center: { x: host.position.x, y: host.position.y, z: host.position.z },
             cfg,
             participants: activity.participants.map((entry) => entry.playerId),
+            members: activity.participants,
+            deserted: false,
             wave: 0,
             score: 0,
             active: new Set(),
@@ -289,7 +301,7 @@ async function beginRun(host: GauntletPlayer): Promise<void> {
     if (run.host.id !== host.id) { host.sendChat("[GAUNTLET] only the host can begin"); return; }
     const activity = await Activities.sessions.start(run.activitySessionId, { resource: RESOURCE, actor: host });
     run.state = "running";
-    run.participants = activity.participants.map((entry) => entry.playerId);
+    setMembers(run, activity);
     run.bucket = bucketOf(run.participants.length);
     const tag = run.ranked ? `ranked · ${BUCKETS[run.bucket]}` : "custom (unranked)";
     broadcast(`⚔ THE GAUNTLET BEGINS — ${run.cfg.waves === 0 ? "endless" : `${run.cfg.waves} waves`} · ${run.cfg.preset} · ${run.participants.length} fighter(s) · ${tag}`);
@@ -302,7 +314,7 @@ async function beginRun(host: GauntletPlayer): Promise<void> {
 async function joinRun(player: GauntletPlayer): Promise<void> {
     if (!run || run.state !== "forming") { player.sendChat("[GAUNTLET] no lobby is accepting fighters"); return; }
     const activity = await Activities.sessions.join(player, run.activitySessionId);
-    run.participants = activity.participants.map((entry) => entry.playerId);
+    setMembers(run, activity);
     broadcast(`⚔ ${Core.characters.active(player)?.name || player.nickname} joined the Gauntlet (${run.participants.length}).`);
 }
 
@@ -411,6 +423,10 @@ function abandonRun(state: RunState): void {
     pushHudTo(state.participants, { active: false });
 }
 
+function hostName(state: RunState): string | null {
+    return (state.deserted ? state.members[0]?.nickname : state.host?.nickname) ?? null;
+}
+
 // Announces a finished run to other resources as hmp-gauntlet:complete (types.d.ts).
 // Resolves names while the players are still connected -- after this the run state is gone.
 function emitCompletion(finished: RunState, won: boolean, cancelled: boolean): void {
@@ -430,7 +446,7 @@ function emitCompletion(finished: RunState, won: boolean, cancelled: boolean): v
             preset: finished.cfg.preset,
             bucket: finished.bucket,
             ranked: finished.ranked,
-            host: finished.host?.nickname ?? null,
+            host: hostName(finished),
             participants: roster,
             participantCount: finished.participants.length,
             activitySessionId: finished.activitySessionId,
@@ -442,7 +458,8 @@ function emitCompletion(finished: RunState, won: boolean, cancelled: boolean): v
     }
 }
 
-function endRun(won: boolean, cancelled = false): void {
+/** `closed` when the activity has ended already. */
+function endRun(won: boolean, cancelled = false, closed = false): void {
     if (!run) return;
     const finished = run;
     run = null;
@@ -450,8 +467,9 @@ function endRun(won: boolean, cancelled = false): void {
     broadcast(won
         ? `🏆 GAUNTLET CLEARED! Final score ${finished.score} across ${finished.wave} wave(s).`
         : `💀 GAUNTLET OVER at wave ${finished.wave}. Final score ${finished.score}.`);
-    if (!cancelled) void recordScore(finished, won);
+    if (!cancelled) void recordScore(finished, won).catch((error) => logger.warn(`Could not record the run's score: ${errorMessage(error)}`));
     emitCompletion(finished, won, cancelled);
+    if (closed) return;
     const terminal = cancelled || finished.state === "forming"
         ? Activities.sessions.cancel(finished.activitySessionId, { resource: RESOURCE, reason: cancelled ? "run stopped" : "lobby closed" })
         : Activities.sessions.complete(
@@ -486,10 +504,10 @@ function parseScoreRecord(value: string | null): ScoreRecord | null {
     }
 }
 
-async function recordScore(state: RunState, won: boolean): Promise<void> {
-    if (!state.ranked) return;
-    // A finisher can leave while the board or another fighter's best is being saved.
-    const finishers = connectedParticipantsFor(state).flatMap((player) => {
+/** The characters a run counts for: those still in it, or the last one, who left the server. */
+function finishersOf(state: RunState): Array<{ id: number; name: string }> {
+    if (state.deserted) return state.members.flatMap((entry) => entry.characterId === null ? [] : [{ id: entry.characterId, name: entry.characterName || entry.nickname }]);
+    return connectedParticipantsFor(state).flatMap((player) => {
         try {
             const character = Core.characters.active(player);
             return character ? [{ id: character.id, name: character.name }] : [];
@@ -498,6 +516,12 @@ async function recordScore(state: RunState, won: boolean): Promise<void> {
             return [];
         }
     });
+}
+
+async function recordScore(state: RunState, won: boolean): Promise<void> {
+    if (!state.ranked) return;
+    // A finisher can leave while the board or another fighter's best is being saved.
+    const finishers = finishersOf(state);
     const key = boardKey(state.cfg.preset, state.bucket);
     const previous = parseScoreRecord(WorldState.state.get(BOARD, key));
     if (!previous || state.score > previous.score) {
@@ -505,7 +529,7 @@ async function recordScore(state: RunState, won: boolean): Promise<void> {
             score: state.score,
             wave: state.wave,
             // Worldstate values cap at 256 chars; bound the one free-text field.
-            name: (state.host.nickname || "?").slice(0, 48),
+            name: (hostName(state) || "?").slice(0, 48),
             count: state.participants.length,
             won,
         };
@@ -665,11 +689,10 @@ Events.on("chatCommand", (player: HogwartsMpPlayer, message: string, command: st
 
 function syncActivity({ session }: { session: HmpActivitySession }): void {
     if (!run || session.id !== run.activitySessionId) return;
-    run.participants = session.participants.map((entry) => entry.playerId);
+    setMembers(run, session);
     const leader = players().find((player) => player.id === session.leaderPlayerId);
     if (leader) run.host = leader;
-    if (run.state === "running" && !run.participants.length) endRun(false);
-    else if (run.state !== "running" || !endIfAllDown()) rehome();
+    if (run.state !== "running" || !endIfAllDown()) rehome();
 }
 
 Events.on("hmp:activities:joined", syncActivity);
@@ -677,9 +700,16 @@ Events.on("hmp:activities:left", syncActivity);
 Events.on("hmp:activities:updated", syncActivity);
 Events.on("hmp:activities:cancelled", ({ session }: { session: HmpActivitySession }) => {
     if (!run || session.id !== run.activitySessionId) return;
-    const abandoned = run;
-    run = null;
-    abandonRun(abandoned);
+    if (run.state === "forming") {
+        const lobby = run;
+        run = null;
+        abandonRun(lobby);
+        return;
+    }
+    // hmp-activities cancels a session its last member leaves: that run is lost, with the score it reached. Any other
+    // cancel, such as the host's /activities cancel, is a stop.
+    run.deserted = !session.participants.length;
+    endRun(false, !run.deserted, true);
 });
 
 const altar = CONFIG.interaction;
@@ -703,11 +733,9 @@ if (altar.enabled) {
 Events.on("resourceStop", (name?: string) => {
     if (name && name !== RESOURCE) return;
     releaseBoard();
-    if (run) {
-        const abandoned = run;
-        run = null;
-        abandonRun(abandoned);
-    }
+    if (run?.state === "running") endRun(false, true, true);
+    else if (run) abandonRun(run);
+    run = null;
 });
 
 logger.info(`ready — ${fodderIds.length} fodder type(s), ${bosses.length} boss(es)`);

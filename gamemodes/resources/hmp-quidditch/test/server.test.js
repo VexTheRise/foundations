@@ -47,6 +47,7 @@ const markers = new Map();
 const uiAnswers = [];
 let inputCall = null;
 let contextCalls = 0;
+let activityDefinition = null;
 const services = {
     "hmp-lib": { logger: { create: () => logger }, input: { shortcuts: { register: () => () => true }, cleanup() {} } },
     "hmp-core": {
@@ -55,7 +56,7 @@ const services = {
         groups: { has: async (player, key, grade) => key === "admin" && grade === 1 && (player.id ?? player) === admin.id },
     },
     "hmp-activities": {
-        definitions: { register: () => async () => 0 },
+        definitions: { register: (definition) => { activityDefinition = definition; return async () => 0; } },
         sessions: {
             create: async () => ({ id: "activity-1", participants: [] }), get: () => null,
             join: async () => ({}), start: async () => ({}), complete: async () => ({}), cancel: async () => ({}),
@@ -361,6 +362,52 @@ const chat = (player, ...args) => handlers.get("chatCommand")(player, `/quidditc
     release();
     await flush();
     assert.deepStrictEqual(calls, ["cancel seating"]);
+
+    // Somebody who leaves while the activity is still being created is not joined to it.
+    calls.length = 0;
+    sessions.create = () => new Promise((resolve) => { release = resolve; });
+    sessions.get = () => ({ participants: [{ playerId: admin.id }] });
+    sessions.join = async (player, id) => { calls.push(`join ${player.nickname} ${id}`); };
+    const late = makePlayer(3, "Late");
+    online = [admin, guest, late];
+    start(admin, "practice");
+    await flush();
+    online = [admin, late];
+    handlers.get("playerDisconnect")(guest);
+    // As on the host, nothing can be read off a player who left.
+    const guestId = guest.id;
+    Object.defineProperty(guest, "id", { configurable: true, get() { throw new Error("Entity handle '2' is not valid!"); } });
+    release({ id: "created" });
+    await flush();
+    assert.deepStrictEqual(calls, ["join Late created", "start created"]);
+    Object.defineProperty(guest, "id", { configurable: true, writable: true, value: guestId });
+    stop("manager");
+    await flush();
+    online = [admin, guest];
+
+    // Only Quidditch starts the activity of its own match: started through /activities, it would close the lobby
+    // without a match.
+    sessions.create = async () => ({ id: "called" });
+    const mayStart = (id, resource) => activityDefinition.canStart({ session: { id }, resource });
+    exportsMap.get("call")(admin, "match", "gryffindor", "slytherin", true);
+    await flush();
+    assert.strictEqual(mayStart("called"), "Use /quidditch start to start this match");
+    assert.strictEqual(mayStart("called", "hmp-quidditch"), true);
+    assert.strictEqual(mayStart("other"), true, "a session of somebody else's is left alone");
+
+    // The players of a match with short sides are told so, once they are seated.
+    uiAnswers.push("join:gryffindor:seeker");
+    handlers.get("client:quidditch:lobbyOpen")(guest);
+    await flush();
+    guest.chats = [];
+    start(admin);
+    await flush();
+    assert.strictEqual(exportsMap.get("status")().state, "running");
+    assert.strictEqual(guest.chats.filter((text) => text.startsWith("Short sides")).length, 1, "nobody was told the sides are short");
+    assert.strictEqual(typeof mayStart("called"), "string", "the match's activity can still be starting");
+    stop("manager");
+    await flush();
+    assert.strictEqual(mayStart("called"), true);
 
     handlers.get("resourceStop")("hmp-quidditch");
     global.setInterval = realSetInterval;

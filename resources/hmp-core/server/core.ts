@@ -128,6 +128,11 @@ function createCore(options: CoreOptions) {
         if (logger && typeof logger.warn === "function") logger.warn(message);
     }
 
+    // Players here may still have an account from before their proven ID, found by client-reported IDs only.
+    if (config.identityOrder && !config.identityOrder.includes("accountId")) {
+        logWarn("[hmp-core] identityOrder leaves out accountId, but the host's proven account ID is always used. Players whose account has no host-account identity get a new one; see 'Accounts made before the proven account ID' in the README");
+    }
+
     async function emit(name: string, payload: unknown): Promise<void> {
         if (!events || typeof events.emit !== "function") return;
         try { await events.emit(name, payload); }
@@ -187,9 +192,17 @@ function createCore(options: CoreOptions) {
         throw fail("HMP_CORE_IDENTITY_MISSING", "No usable identity was supplied for this player");
     }
 
+    function hostIdentity(player: Player): HmpCorePrincipal | null {
+        const subject = identitySubject("accountId", player.accountId);
+        return subject ? { provider: HOST_ACCOUNT_PROVIDER, subject, trust: "verified" } : null;
+    }
+
     function clientIdentities(player: Player): HmpCorePrincipal[] {
         const identities: HmpCorePrincipal[] = [];
+        const proven = hostIdentity(player);
+        if (proven) identities.push(proven);
         for (const field of config.identityOrder || Object.keys(IDENTITY_FIELDS)) {
+            if (field === "accountId") continue;
             const definition = IDENTITY_FIELDS[field];
             const raw = (player as unknown as Record<string, unknown>)[field];
             const subject = identitySubject(field, raw);
@@ -203,16 +216,13 @@ function createCore(options: CoreOptions) {
     }
 
     // The host's signed account ID is resolved here too. It is the only one with verified trust, so it is
-    // the session's principal whenever identityOrder names it and the host supplies it.
+    // always the session's principal whenever the host supplies it, even if identityOrder omits accountId.
     registerProvider({
         name: CLIENT_PROVIDER,
         resource: "hmp-core",
         priority: -1000,
         trust: "asserted",
-        resolve: (player: Player) => {
-            const identities = clientIdentities(player);
-            return identities.find((identity) => identity.provider === HOST_ACCOUNT_PROVIDER) || identities[0] || null;
-        },
+        resolve: (player: Player) => hostIdentity(player) || clientIdentities(player)[0] || null,
     });
 
     // A client announces only the IDs it detected on that launch, so Steam or Discord can be missing

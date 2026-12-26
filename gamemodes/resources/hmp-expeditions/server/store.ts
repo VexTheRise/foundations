@@ -1,13 +1,8 @@
 import type { HmpExpedition, HmpExpeditionEnemy, HmpExpeditionStage, HmpExpeditionVector3 } from "../types";
 import { EXPEDITION_ID, LIMITS, normalizeExpedition, normalizeStage } from "./config";
+import { createCourseStore, partKey, type KeyValueStore } from "../../../shared/course-store";
 
-/** The part of hmp-worldstate the expeditions need; values are at most 256 characters. */
-export interface KeyValueStore {
-    get(system: string, key: string): string | null;
-    list(system: string): Array<{ key: string; value: string }>;
-    set(system: string, key: string, value: string): Promise<boolean>;
-    delete(system: string, key: string): Promise<boolean>;
-}
+export type { KeyValueStore };
 
 export const EXPEDITIONS_SYSTEM = "expeditions";
 export const RECORDS_SYSTEM = "expedition-records";
@@ -18,7 +13,7 @@ function parseJson(value: string | null): unknown {
     try { return JSON.parse(value); } catch { return null; }
 }
 
-/** `<id>:meta` holds the label, map, entrance and reward; `<id>:<n>` stage n, so each value fits 256 characters. */
+/** Metadata and one value per stage. The course store chooses the published keys. */
 export function serializeExpedition(expedition: HmpExpedition): Array<[string, string]> {
     const { entrance } = expedition;
     const entries: Array<[string, string]> = [[`${expedition.id}:meta`, JSON.stringify({
@@ -35,13 +30,13 @@ export function serializeExpedition(expedition: HmpExpedition): Array<[string, s
 }
 
 export function parseWorldExpedition(id: string, read: (key: string) => string | null): HmpExpedition {
-    const meta = parseJson(read(`${id}:meta`)) as { l?: unknown; a?: unknown; x?: unknown; c?: unknown; e?: unknown } | null;
+    const meta = parseJson(read(`${id}:meta`)) as { l?: unknown; a?: unknown; x?: unknown; c?: unknown; b?: unknown; e?: unknown } | null;
     if (!meta) throw new RangeError(`expedition ${id} has no metadata`);
     const count = Number(meta.c);
     if (!Number.isSafeInteger(count) || count < 0 || count > LIMITS.stages) throw new RangeError(`expedition ${id} has a bad stage count`);
     const entrance = Array.isArray(meta.e) ? meta.e : [];
     const stages = Array.from({ length: count }, (_, index) => {
-        const stage = parseJson(read(`${id}:${index}`)) as { p?: unknown; e?: unknown; b?: unknown } | null;
+        const stage = parseJson(read(partKey(id, index, meta.b))) as { p?: unknown; e?: unknown; b?: unknown } | null;
         if (!stage || !Array.isArray(stage.p)) throw new RangeError(`expedition ${id} is missing stage ${index}`);
         const enemies = (Array.isArray(stage.e) ? stage.e : []).map((entry) => Array.isArray(entry) ? { id: entry[0], count: entry[1] } : {});
         const boss = Array.isArray(stage.b) ? { id: stage.b[0], health: stage.b[1] } : null;
@@ -52,6 +47,7 @@ export function parseWorldExpedition(id: string, read: (key: string) => string |
 
 export function createExpeditionStore(options: { store: KeyValueStore; configured: HmpExpedition[]; warn?(message: string): void }) {
     const { store } = options;
+    const courses = createCourseStore(store, EXPEDITIONS_SYSTEM, RECORDS_SYSTEM, options.warn);
     const configured = new Map(options.configured.map((expedition) => [expedition.id, expedition]));
     const queues = new Map<string, Promise<boolean>>();
 
@@ -72,22 +68,13 @@ export function createExpeditionStore(options: { store: KeyValueStore; configure
     async function save(value: Omit<HmpExpedition, "source">): Promise<HmpExpedition> {
         if (configured.has(value.id)) throw new Error(`Expedition ${value.id} comes from data/hmp-expeditions.json; edit it there`);
         const expedition = normalizeExpedition(value.id, value, "world");
-        const entries = serializeExpedition(expedition);
-        const previous = Number((parseJson(store.get(EXPEDITIONS_SYSTEM, `${value.id}:meta`)) as { c?: unknown } | null)?.c) || 0;
-        // Stages first and the metadata last, so a reader never sees a count with stages not yet written.
-        for (const [key, entry] of entries.slice(1)) await store.set(EXPEDITIONS_SYSTEM, key, entry);
-        await store.set(EXPEDITIONS_SYSTEM, entries[0][0], entries[0][1]);
-        for (let index = expedition.stages.length; index < previous; index++) await store.delete(EXPEDITIONS_SYSTEM, `${value.id}:${index}`);
+        await courses.save(expedition.id, serializeExpedition(expedition));
         return expedition;
     }
 
     async function remove(id: string): Promise<boolean> {
         if (configured.has(id)) throw new Error(`Expedition ${id} comes from data/hmp-expeditions.json; remove it there`);
-        const keys = store.list(EXPEDITIONS_SYSTEM).map((entry) => entry.key).filter((key) => key.startsWith(`${id}:`));
-        keys.sort((a, b) => Number(b.endsWith(":meta")) - Number(a.endsWith(":meta")));
-        for (const key of keys) await store.delete(EXPEDITIONS_SYSTEM, key);
-        await store.delete(RECORDS_SYSTEM, id);
-        return keys.length > 0;
+        return courses.remove(id);
     }
 
     function record(id: string): { timeMs: number; party: string; at: string } | null {

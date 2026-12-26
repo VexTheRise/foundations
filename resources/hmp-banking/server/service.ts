@@ -11,7 +11,7 @@ import type {
     HmpBankTransactionOptions,
     HmpBankTransactionType,
 } from "../types";
-import type { BankingDependencies, BankingService, LedgerDraft, Player } from "./internal";
+import type { BankingDependencies, BankingService, LedgerDraft, Player, SwitchRequest } from "./internal";
 
 const {
     MAX_AMOUNT,
@@ -25,6 +25,9 @@ const {
     normalizeOrganization,
     accountId: normalizeAccountId,
 } = normalizeModule;
+
+// How long a running operation keeps the player on their character: cash waits for the game, which may never answer.
+const SWITCH_HOLD_MS = 10_000;
 
 interface OrganizationRecord {
     definition: HmpBankOrganizationDefinition<Player>;
@@ -64,7 +67,8 @@ function createBankingService(dependencies: BankingDependencies): BankingService
     const startedAt = now();
     const currencies = new Map<string, HmpBankCurrency>();
     const organizations = new Map<string, OrganizationRecord>();
-    const activeOperations = new Set<number>();
+    // When each player's running operation began.
+    const activeOperations = new Map<number, number>();
     const openMenus = new Set<number>();
     let sequence = 0;
     let state: "starting" | "ready" | "degraded" | "stopped" = "starting";
@@ -289,7 +293,7 @@ function createBankingService(dependencies: BankingDependencies): BankingService
         if (!options || typeof options !== "object") throw new TypeError("bank transaction options are required");
         const operationOwner = options.actor && typeof options.actor === "object" ? playerId(options.actor) : null;
         if (operationOwner !== null && activeOperations.has(operationOwner)) throw bankError("HMP_BANK_BUSY", "A banking operation is already in progress.");
-        if (operationOwner !== null) activeOperations.add(operationOwner);
+        if (operationOwner !== null) activeOperations.set(operationOwner, now());
         try {
             const amount = normalizeAmount(rawAmount);
             const resource = normalizeId(options.resource, "bank transaction resource");
@@ -394,7 +398,7 @@ function createBankingService(dependencies: BankingDependencies): BankingService
     async function deposit(player: Player, account: HmpBankAccount | number, rawAmount: number, options?: HmpBankCashOptions): Promise<HmpBankTransaction> {
         const owner = playerId(player);
         if (activeOperations.has(owner)) throw bankError("HMP_BANK_BUSY", "A cash operation is already in progress.");
-        activeOperations.add(owner);
+        activeOperations.set(owner, now());
         let moved = 0;
         let reference = "";
         let cashItem = "";
@@ -443,7 +447,7 @@ function createBankingService(dependencies: BankingDependencies): BankingService
     async function withdraw(player: Player, account: HmpBankAccount | number, rawAmount: number, options?: HmpBankCashOptions): Promise<HmpBankTransaction> {
         const owner = playerId(player);
         if (activeOperations.has(owner)) throw bankError("HMP_BANK_BUSY", "A cash operation is already in progress.");
-        activeOperations.add(owner);
+        activeOperations.set(owner, now());
         let moved = 0;
         let applied = false;
         let reference = "";
@@ -666,11 +670,12 @@ function createBankingService(dependencies: BankingDependencies): BankingService
         return removed;
     }
 
-    function maySwitch(request: { player: Player; allow: boolean; reason?: string }): boolean {
+    function maySwitch(request: SwitchRequest): boolean {
         const owner = playerId(request.player);
-        if (activeOperations.has(owner)) {
-            request.allow = false;
-            request.reason = "Wait for the banking operation to finish before changing character.";
+        const since = activeOperations.get(owner);
+        if (since !== undefined && now() - since < SWITCH_HOLD_MS) {
+            // The request is a copy, so only its function reaches hmp-characters.
+            request.deny?.("Wait for the banking operation to finish before changing character.");
             return false;
         }
         if (openMenus.delete(owner)) ui.close(request.player, "Banking closed for character switch");

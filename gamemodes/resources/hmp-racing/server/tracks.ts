@@ -1,26 +1,18 @@
 import type { HmpRacingCheckpoint, HmpRacingRecord, HmpRacingTrack } from "../types";
 import { LIMITS, TRACK_ID, checkpoint, normalizeTrack } from "./config";
+import { createCourseStore, partKey, type KeyValueStore } from "../../../shared/course-store";
 
-/** The part of hmp-worldstate the tracks and records need; values are at most 256 characters. */
-export interface KeyValueStore {
-    get(system: string, key: string): string | null;
-    list(system: string): Array<{ key: string; value: string }>;
-    set(system: string, key: string, value: string): Promise<boolean>;
-    delete(system: string, key: string): Promise<boolean>;
-}
+export type { KeyValueStore };
 
 export const TRACKS_SYSTEM = "racing-tracks";
 export const RECORDS_SYSTEM = "racing-records";
 
-/**
- * A track authored in game lives in hmp-worldstate, one key per checkpoint, since a value holds at most 256
- * characters: `<id>:meta` holds the label, laps, map and start, and `<id>:<n>` checkpoint n.
- */
 function parseJson(value: string | null): unknown {
     if (!value) return null;
     try { return JSON.parse(value); } catch { return null; }
 }
 
+/** Metadata and one value per checkpoint. The course store chooses the published keys. */
 export function serializeTrack(track: HmpRacingTrack): Array<[string, string]> {
     const entries: Array<[string, string]> = [[`${track.id}:meta`, JSON.stringify({
         l: track.label, n: track.laps, a: track.areaId, c: track.checkpoints.length,
@@ -31,13 +23,13 @@ export function serializeTrack(track: HmpRacingTrack): Array<[string, string]> {
 }
 
 export function parseWorldTrack(id: string, read: (key: string) => string | null): HmpRacingTrack {
-    const meta = parseJson(read(`${id}:meta`)) as { l?: unknown; n?: unknown; a?: unknown; c?: unknown; s?: unknown } | null;
+    const meta = parseJson(read(`${id}:meta`)) as { l?: unknown; n?: unknown; a?: unknown; c?: unknown; b?: unknown; s?: unknown } | null;
     if (!meta) throw new RangeError(`track ${id} has no metadata`);
     const count = Number(meta.c);
     if (!Number.isSafeInteger(count) || count < 0 || count > LIMITS.checkpoints[1]) throw new RangeError(`track ${id} has a bad checkpoint count`);
     const start = Array.isArray(meta.s) ? meta.s : [];
     const checkpoints = Array.from({ length: count }, (_, index) => {
-        const gate = parseJson(read(`${id}:${index}`));
+        const gate = parseJson(read(partKey(id, index, meta.b)));
         if (!Array.isArray(gate)) throw new RangeError(`track ${id} is missing checkpoint ${index}`);
         return { x: gate[0], y: gate[1], z: gate[2], radius: gate[3] };
     });
@@ -60,6 +52,7 @@ export function createTrackStore(options: {
     warn?(message: string): void;
 }) {
     const { store } = options;
+    const courses = createCourseStore(store, TRACKS_SYSTEM, RECORDS_SYSTEM, options.warn);
     const configured = new Map(options.configTracks.map((track) => [track.id, track]));
     const queues = new Map<string, Promise<unknown>>();
 
@@ -85,23 +78,13 @@ export function createTrackStore(options: {
     async function save(draft: TrackDraft): Promise<HmpRacingTrack> {
         if (configured.has(draft.id)) throw new Error(`Track ${draft.id} comes from data/hmp-racing.json; edit it there`);
         const track = normalizeTrack(draft.id, draft, "world");
-        const previous = Number((parseJson(store.get(TRACKS_SYSTEM, `${draft.id}:meta`)) as { c?: unknown } | null)?.c) || 0;
-        // Checkpoints first and the metadata last, so a reader never sees a count with gates not yet written.
-        const entries = serializeTrack(track);
-        for (const [key, value] of entries.slice(1)) await store.set(TRACKS_SYSTEM, key, value);
-        await store.set(TRACKS_SYSTEM, entries[0][0], entries[0][1]);
-        for (let index = track.checkpoints.length; index < previous; index++) await store.delete(TRACKS_SYSTEM, `${draft.id}:${index}`);
+        await courses.save(track.id, serializeTrack(track));
         return track;
     }
 
     async function remove(id: string): Promise<boolean> {
         if (configured.has(id)) throw new Error(`Track ${id} comes from data/hmp-racing.json; remove it there`);
-        const keys = store.list(TRACKS_SYSTEM).map((entry) => entry.key).filter((key) => key.startsWith(`${id}:`));
-        // The metadata first, so a half-removed track is never listed.
-        keys.sort((a, b) => Number(b.endsWith(":meta")) - Number(a.endsWith(":meta")));
-        for (const key of keys) await store.delete(TRACKS_SYSTEM, key);
-        await store.delete(RECORDS_SYSTEM, id);
-        return keys.length > 0;
+        return courses.remove(id);
     }
 
     function record(id: string): HmpRacingRecord | null {

@@ -1,6 +1,20 @@
+import type { HmpCoreCharacter } from "../hmp-core/types";
+
 export interface HmpCharacterUiPlayer {
     id: number;
     emit(eventName: string, payloadJson?: string): void;
+}
+
+/** The `hmp:character:may-switch` payload. */
+export interface HmpCharacterSwitchRequest<P = HmpCharacterUiPlayer> {
+    player: P;
+    from: HmpCoreCharacter;
+    to: HmpCoreCharacter;
+    /** False once refused. Setting it works only in `hmp-characters` itself: another resource holds a copy. */
+    allow: boolean;
+    reason: string;
+    /** Refuses the switch, from any resource, until the listener returns or its promise settles; the player is shown `reason`. */
+    deny(reason?: string): void;
 }
 
 export interface HmpCharacterAppearancePlayer extends HmpCharacterUiPlayer {

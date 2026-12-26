@@ -192,6 +192,56 @@ test("a rival who leaves or falls during the grace period cannot take the winner
     }
 });
 
+test("finishing a race leaves a returning racer's new countdown alone", async () => {
+    const { time, players, activities, service, finished } = setup();
+    const [host, guest] = players;
+    await service.host(host, "meadow");
+    await service.join(guest);
+    await service.start(host);
+    time.advance(3000);
+    await activities.disconnect(guest);
+
+    // A fresh connection gets the same player number while the first race is still running.
+    const next = players[1] = { ...guest, sent: [], said: [], holds: [] };
+    const session = await service.host(next, "meadow");
+    await service.start(next);
+    const before = [next.sent.length, next.said.length, next.holds.length];
+    await service.cancel(host);
+    await tick();
+    assert.strictEqual(finished.length, 1);
+    assert.deepStrictEqual([next.sent.length, next.said.length, next.holds.length], before);
+    assert.strictEqual(activities.sessions.get(session.id)?.state, "running");
+    time.advance(3000);
+    assert.strictEqual(service.racing(next.id), true);
+    await service.cancel(next);
+    assert.strictEqual(time.pending(), 0);
+    assert.strictEqual(next.fastTravel, true);
+    await service.stop(); await activities.stop();
+});
+
+test("the last disconnect frees the racer before the record save finishes", async () => {
+    const { time, players: [winner, rival], activities, service, tracks, finished, fly } = setup();
+    await service.host(winner, "meadow");
+    await service.join(rival);
+    await service.start(winner);
+    time.advance(3000);
+    for (let x = 0; x <= 21_000; x += 1_500) fly(winner, x);
+    await activities.disconnect(winner);
+    let resume!: () => void;
+    const pending = new Promise<void>((resolve) => { resume = resolve; });
+    const submit = tracks.submit;
+    tracks.submit = async (...args) => { await pending; return submit(...args); };
+    await activities.disconnect(rival);
+    assert.strictEqual(service.recordFor(rival), null);
+    assert.strictEqual(finished.length, 0);
+    resume();
+    await tick();
+    assert.strictEqual(finished.length, 1);
+    assert.strictEqual(finished[0].results[0].trackRecord, true);
+    assert.strictEqual(time.pending(), 0);
+    await service.stop(); await activities.stop();
+});
+
 test("keeps the winner's time when both racers disconnect during the grace period", async () => {
     for (const winnerFirst of [true, false]) {
         const { time, players: [poppy, natsai], activities, service, finished, tracks, bests, fly } = setup();
