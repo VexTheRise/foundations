@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-characters` closes the selector after a successful selection without waiting for the Last
+  played badge. A failed badge read, write or cleanup no longer blocks opening, selecting or deleting
+  a character, and late results cannot reopen the selector in a different session.
 ### Changed
 
 - `hmp-worldstate` requires a ready session and active character for client breakable reports.
