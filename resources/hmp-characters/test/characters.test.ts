@@ -57,6 +57,7 @@ function setup(config: TestConfig = {}) {
     let nextCharacter = 1;
     const emitted: RecordedEvent[] = [];
     const clientEvents: ClientEvent[] = [];
+    const warnings: string[] = [];
     const characters: HmpCoreCharacter[] = [];
     const active = new Map<number, HmpCoreCharacter>();
     const metadata = new Map<string, unknown>();
@@ -87,6 +88,7 @@ function setup(config: TestConfig = {}) {
         account: { id: 10, displayName: "Poppy", createdAt: "now", lastSeenAt: "now" },
         principal: { provider: "test", subject: "poppy", trust: "verified" },
         character: null,
+        sessionId: "initial",
         connectedAt: "now",
     };
     const core = {
@@ -137,7 +139,7 @@ function setup(config: TestConfig = {}) {
     const flow = createCharacterFlow({
         core,
         events,
-        logger: { warn: () => true, error: () => true },
+        logger: { warn: (message) => { warnings.push(String(message)); return true; }, error: () => true },
         config: {
             autoOpenOnJoin: true,
             allowDelete: true,
@@ -147,7 +149,7 @@ function setup(config: TestConfig = {}) {
         },
         isTransmogAllowed: (characterId) => characterId === "EleazarFig" || characterId === "MirabelGarlick",
     });
-    return { flow, core, player, session, characters, metadata, emitted, clientEvents };
+    return { flow, core, player, session, characters, metadata, emitted, clientEvents, warnings };
 }
 
 test("opens only after account, client and world readiness", async () => {
@@ -159,6 +161,152 @@ test("opens only after account, client and world readiness", async () => {
     assert.strictEqual(opened?.payload.mode, "create");
     assert.strictEqual(opened?.payload.canClose, false);
     assert.strictEqual(opened?.payload.limit, 3);
+});
+
+for (const failure of ["throw", "reject"]) {
+    function unavailable(): Promise<never> {
+        const error = new Error("last played unavailable");
+        if (failure === "throw") throw error;
+        return Promise.reject(error);
+    }
+
+    test(`opens the join screen without the last played badge on a read ${failure}`, async () => {
+        const { flow, core, player, metadata, clientEvents, warnings } = setup();
+        const character = await core.characters.create(player, { name: "Poppy" });
+        metadata.set("account:10:hmp-characters:last", character.id);
+        const get = core.metadata.getAccount;
+        core.metadata.getAccount = unavailable;
+        await flow.onWorldReady(player);
+        assert.strictEqual(await flow.onLoadingFinished(player), true);
+        const opened = clientEvents.find(event => event.name === "hmp-characters:open");
+        assert.strictEqual(opened?.payload.lastCharacterId, null);
+        assert.strictEqual(opened?.payload.mode, "join");
+        assert.match(warnings.join(" "), /last played unavailable/);
+        core.metadata.getAccount = get;
+        assert.strictEqual((await flow.open(player)).lastCharacterId, character.id);
+    });
+
+    test(`closes the selector after a successful selection despite a last played write ${failure}`, async () => {
+        const { flow, core, player, session, emitted, metadata, clientEvents, warnings } = setup();
+        const character = await core.characters.create(player, { name: "Poppy" });
+        const set = core.metadata.setAccount;
+        let closedBeforeWrite = false;
+        core.metadata.setAccount = () => {
+            closedBeforeWrite = clientEvents.some(event => event.name === "hmp-characters:close");
+            return unavailable();
+        };
+        assert.strictEqual(await flow.select(player, character.id), character);
+        assert.ok(closedBeforeWrite, "the badge must not hold the player's controls");
+        assert.strictEqual(session.character, character);
+        assert.deepStrictEqual(emitted.map(event => event.name), ["hmp:character:selected"]);
+        assert.deepStrictEqual(clientEvents.map(event => event.name), ["hmp-characters:close"]);
+        assert.match(warnings.join(" "), /last played unavailable/);
+        core.metadata.setAccount = set;
+        await flow.select(player, character.id);
+        assert.strictEqual(metadata.get("account:10:hmp-characters:last"), character.id);
+    });
+
+    test(`refreshes the character list after deletion despite a last played cleanup ${failure}`, async () => {
+        const { flow, core, player, metadata, warnings } = setup();
+        const first = await core.characters.create(player, { name: "Poppy" });
+        const next = await core.characters.create(player, { name: "Amit" });
+        metadata.set("account:10:hmp-characters:last", first.id);
+        const clear = core.metadata.deleteAccount;
+        core.metadata.deleteAccount = unavailable;
+        const model = await flow.remove(player, first.id);
+        assert.deepStrictEqual(model.characters.map(character => character.id), [next.id]);
+        assert.strictEqual(model.lastCharacterId, null);
+        assert.match(warnings.join(" "), /last played unavailable/);
+        core.metadata.deleteAccount = clear;
+        metadata.set("account:10:hmp-characters:last", next.id);
+        assert.strictEqual((await flow.remove(player, next.id)).mode, "create");
+        assert.strictEqual(metadata.has("account:10:hmp-characters:last"), false);
+    });
+}
+
+test("a refused last played write does not reopen the creator after saving the new character", async () => {
+    const { flow, core, player, clientEvents, characters } = setup();
+    core.metadata.setAccount = () => Promise.reject(new Error("marker write failed"));
+    await flow.beginCreate(player);
+    await flow.confirmCreate(player, { first: "Poppy" });
+    const saved = await flow.onAppearanceChanged(player, makeLook("final"), 3);
+    assert.strictEqual(saved, characters[0]);
+    assert.deepStrictEqual(clientEvents.map(event => event.name), [
+        "hmp-characters:create", "hmp-characters:close", "hmp-characters:saved",
+    ]);
+});
+
+test("reconnecting on the same character does not deliver an old creator confirmation", async () => {
+    const { flow, core, player, session, clientEvents } = setup();
+    core.metadata.setAccount = async () => {
+        flow.disconnect(player);
+        clientEvents.length = 0;
+        core.sessions.get = () => ({ ...session, sessionId: "reconnected" });
+        throw new Error("connection closed");
+    };
+    await flow.beginCreate(player);
+    await flow.confirmCreate(player, { first: "Poppy" });
+    await flow.onAppearanceChanged(player, makeLook("final"), 3);
+    assert.deepStrictEqual(clientEvents, []);
+});
+
+test("a delayed badge read cannot reopen the selector after a character loads", async () => {
+    const { flow, core, player, clientEvents } = setup();
+    const character = await core.characters.create(player, { name: "Poppy" });
+    core.metadata.getAccount = async () => {
+        await flow.select(player, character.id);
+        throw new Error("read timed out");
+    };
+    await flow.open(player, { mode: "join" });
+    assert.deepStrictEqual(clientEvents.map(event => event.name), ["hmp-characters:close"]);
+});
+
+test("a late last played failure cannot open or close the next session's selector", async () => {
+    const { flow, core, player, session, clientEvents } = setup();
+    const character = await core.characters.create(player, { name: "Poppy" });
+    let current: typeof session | null = session;
+    core.sessions.get = (target) => {
+        if (!current && typeof target !== "number") throw new Error("Invalid player handle");
+        return current;
+    };
+    core.metadata.getAccount = async () => {
+        flow.disconnect(player);
+        current = null;
+        throw new Error("session ended during read");
+    };
+    await flow.open(player);
+    current = session;
+    core.metadata.setAccount = async () => {
+        flow.disconnect(player);
+        clientEvents.length = 0;
+        current = { ...session, sessionId: "reconnected" };
+        throw new Error("session ended during write");
+    };
+    assert.deepStrictEqual(clientEvents, []);
+    await flow.select(player, character.id);
+    assert.deepStrictEqual(clientEvents, []);
+});
+
+test("a failed character load still rejects and leaves the selector open", async () => {
+    const { flow, core, player, clientEvents, metadata } = setup();
+    const character = await core.characters.create(player, { name: "Poppy" });
+    core.characters.select = () => { throw new Error("load failed"); };
+    await assert.rejects(flow.select(player, character.id), /load failed/);
+    assert.deepStrictEqual(clientEvents, []);
+    assert.strictEqual(metadata.size, 0);
+});
+
+test("a late badge cleanup cannot reopen the selector after reconnect", async () => {
+    const { flow, core, player, session, metadata, clientEvents } = setup();
+    const character = await core.characters.create(player, { name: "Poppy" });
+    metadata.set("account:10:hmp-characters:last", character.id);
+    core.metadata.deleteAccount = async () => {
+        flow.disconnect(player);
+        core.sessions.get = () => ({ ...session, sessionId: "reconnected" });
+        throw new Error("connection closed");
+    };
+    await flow.remove(player, character.id);
+    assert.deepStrictEqual(clientEvents, []);
 });
 
 test("streams saved looks separately after the lightweight card model", async () => {
