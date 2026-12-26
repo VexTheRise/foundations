@@ -128,6 +128,11 @@ function createCore(options: CoreOptions) {
         if (logger && typeof logger.warn === "function") logger.warn(message);
     }
 
+    // Players here may still have an account from before their proven ID, found by client-reported IDs only.
+    if (config.identityOrder && !config.identityOrder.includes("accountId")) {
+        logWarn("[hmp-core] identityOrder leaves out accountId, but the host's proven account ID is always used. Players whose account has no host-account identity get a new one; see 'Accounts made before the proven account ID' in the README");
+    }
+
     async function emit(name: string, payload: unknown): Promise<void> {
         if (!events || typeof events.emit !== "function") return;
         try { await events.emit(name, payload); }

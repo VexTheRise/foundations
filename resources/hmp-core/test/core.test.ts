@@ -1328,7 +1328,13 @@ test("ignores a malformed Epic Games account ID and one left out of identityOrde
     await steamFirst.core.start();
     const session = await steamFirst.core.connect(player(1, "Poppy", { epicId: EPIC_ID, hardwareId: "300" }));
     assert.strictEqual(session?.principal.provider, "client-hardware");
-    assert.deepStrictEqual(steamFirst.warnings, []);
+    assert.strictEqual(steamFirst.warnings.length, 1, "only the startup warning");
+});
+
+test("warns at startup when identityOrder leaves out accountId", () => {
+    const warned = (identityOrder: string[]) => setup({ identityOrder }).warnings.filter((message) => message.includes("leaves out accountId")).length;
+    assert.strictEqual(warned(["steamId", "hardwareId"]), 1);
+    assert.strictEqual(warned(["steamId", "accountId"]), 0);
 });
 
 test("uses the host's proven account ID even when identityOrder omits it", async () => {
@@ -1351,7 +1357,8 @@ test("uses the host's proven account ID even when identityOrder omits it", async
     assert.deepStrictEqual(await core.characters.list(attacker), []);
     await assert.rejects(() => core.characters.select(attacker, character.id), (error) => hasCode(error, "HMP_CORE_CHARACTER_NOT_FOUND"));
     assert.deepStrictEqual((await repository.listIdentities(session.account.id)).map((identity) => identity.provider), ["host-account"]);
-    assert.strictEqual(warnings.length, 2);
+    // The startup warning, and one for each shared client-reported ID.
+    assert.strictEqual(warnings.length, 3);
     await core.disconnect(attacker);
 
     const back = player(3, "Victim", { accountId: "victim-proof" });
@@ -1365,7 +1372,7 @@ test("uses the host's proven account ID even when identityOrder omits it", async
     assert.ok(linked);
     assert.deepStrictEqual(linked.principal, { provider: "host-account", subject: "acct-no-epic", trust: "verified" });
     assert.deepStrictEqual((await noEpic.repository.listIdentities(linked.account.id)).map((identity) => identity.provider).sort(), ["client-steam", "host-account"]);
-    assert.deepStrictEqual(noEpic.warnings, []);
+    assert.strictEqual(noEpic.warnings.length, 1, "only the startup warning");
 
     // An older host without player.accountId still falls back to asserted client IDs in identityOrder.
     const olderHost = await noEpic.core.connect(player(5, "Legacy", { steamId: "500" }));

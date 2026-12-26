@@ -9,8 +9,13 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 - `hmp-core` now always uses the host's proven `player.accountId` whenever the host supplies it,
   even if a custom `identityOrder` (such as an older `data/hmp-core.json` or `HMP_CORE_IDENTITY_ORDER`)
-  omits `accountId`. `identityOrder` still controls which client-reported IDs are linked and their
-  fallback order on hosts that do not supply `accountId`.
+  omits `accountId`. Before, such a server picked the account by client-reported IDs, so a modified client
+  could open another player's account. `identityOrder` still controls which client-reported IDs are linked
+  and their fallback order on hosts that do not supply `accountId`. **If your `identityOrder` has no
+  `accountId`, existing players get a new, empty account on their next join.** Their old account keeps its
+  characters and groups, staff groups included, until you move them over; see
+  [Accounts made before the proven account ID](resources/hmp-core/README.md#accounts-made-before-the-proven-account-id).
+  `hmp-core` logs a warning at startup on these servers. The default order is not affected.
 
 ## [0.16.0] - 2026-12-25
 
