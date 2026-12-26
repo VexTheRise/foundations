@@ -11,7 +11,7 @@ export interface HmpGauntletParticipant {
 /** Payload of the server `hmp-gauntlet:complete` event, raised once for every run that ends. */
 export interface HmpGauntletCompletion {
     won: boolean;
-    /** Stopped with `/gauntlet stop`; cancelled runs are never scored. */
+    /** Stopped before its end: `/gauntlet stop`, the activity cancelled, or the resource stopped. Never scored. */
     cancelled: boolean;
     wave: number;
     /** Configured wave count; 0 for an endless run. */

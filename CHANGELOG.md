@@ -7,6 +7,9 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-gauntlet` records a run whose last fighter leaves the server: the leaderboard, their personal best and
+  `hmp-gauntlet:complete`. All three were lost, so a disconnect cost a solo player the whole run. A run ended by
+  `/activities cancel` or by stopping the resource now raises the event too, as cancelled.
 - `hmp-housewars` keeps `housePointsCooldownSeconds` on every database time zone. It compared the ledger's dates, which
   are text in the database's time zone, with the server's clock: with the database on UTC and a server east of it, the
   same fighters were paid for every match, and west of it nobody was for hours after the cooldown.
