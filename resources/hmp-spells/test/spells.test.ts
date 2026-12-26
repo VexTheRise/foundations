@@ -1154,7 +1154,7 @@ async function lateReads(): Promise<void> {
         const state = { characterId: 1 as number | null, hold: false };
         const held: Array<() => void> = [];
         const sent: Array<{ characterId: number | null; unlockSpells: string[] }> = [];
-        const events: Array<{ name: string; payload: { status?: string; failure?: string | null } }> = [];
+        const events: Array<{ name: string; payload: { status?: string; failure?: string | null; character?: { id: number } | null } }> = [];
         const player = { id: 7, nickname: "Switcher", emit(name: string, payload?: unknown) { if (name === "hmp-spells:policy") sent.push(JSON.parse(String(payload))); if (name === "hmp-spells:lesson") token = JSON.parse(String(payload)).token; } };
         let token = 0;
         // As on the host, a player who left can no longer be passed to another resource; their id can.
@@ -1172,9 +1172,10 @@ async function lateReads(): Promise<void> {
                     if (state.hold) await new Promise<void>((resolve) => held.push(resolve));
                     return value;
                 },
-                setCharacter: async (id: number, key: string, value: unknown) => { metadata.set(`${id}:${key}`, value); return value; },
+                setCharacter: async (id: number, key: string, value: unknown) => { metadata.set(`${id}:${key}`, value); if (holdNext) state.hold = true; return value; },
             },
         };
+        let holdNext = false;
         const service = createSpellService({
             core: core as never,
             config: { command: "spells", enableCommands: false, adminGroups: [], rules: [], definitions: [], lessons: [{ id: "charm", spell: "Spell_Accio", lesson: { title: "Accio", look: "Accio" } }], maxCastReportsPerSecond: 12, ...CAST_DEFAULTS, speech: SPEECH_OFF },
@@ -1182,7 +1183,7 @@ async function lateReads(): Promise<void> {
         });
         const settle = () => new Promise((resolve) => setImmediate(resolve));
         return {
-            metadata, state, sent, events, player, service, settle, token: () => token,
+            metadata, state, sent, events, player, service, settle, token: () => token, holdAfterSave() { holdNext = true; },
             async release() { state.hold = false; held.splice(0).forEach((answer) => answer()); await settle(); },
         };
     }
@@ -1219,7 +1220,33 @@ async function lateReads(): Promise<void> {
         test.state.characterId = 2;
         await test.release();
         assert.strictEqual(await finished, false);
-        assert.deepStrictEqual(test.events.map(({ name, payload }) => [name, payload.status, payload.failure]), [["hmp:spells:lesson", "failed", "character-changed"]]);
+        assert.deepStrictEqual(test.events.map(({ name, payload }) => [name, payload.status, payload.failure, payload.character?.id]), [["hmp:spells:lesson", "failed", "character-changed", 1]]);
+    }
+
+    // However a lesson ends, and wherever the player is by then, its event names the character it was offered to.
+    for (const [name, status, end] of [
+        ["finished on another character", "failed", ({ service, player, token }) => service.acceptLessonResult(player, { token: token(), status: "completed" })],
+        ["closed on another character", "cancelled", ({ service, player, token }) => service.acceptLessonResult(player, { token: token(), status: "cancelled" })],
+        ["withdrawn on another character", "cancelled", async ({ service, player }) => service.lessons.cancel(player)],
+    ] as Array<[string, string, (test: ReturnType<typeof setup>) => Promise<unknown>]>) {
+        const test = setup();
+        await test.service.lessons.offer(test.player, "charm");
+        test.state.characterId = 2;
+        await end(test);
+        assert.deepStrictEqual(test.events.map(({ payload }) => [payload.status, payload.character?.id]), [[status, 1]], `a lesson ${name}`);
+    }
+    {
+        // The switch comes once the grant is saved, while its policy refresh is still reading.
+        const test = setup();
+        await test.service.lessons.offer(test.player, "charm");
+        test.holdAfterSave();
+        const finished = test.service.acceptLessonResult(test.player, { token: test.token(), status: "completed" });
+        await test.settle();
+        test.state.characterId = 2;
+        await test.release();
+        assert.strictEqual(await finished, true);
+        assert.deepStrictEqual(test.events.map(({ name, payload }) => [name, payload.character?.id]), [["hmp:spells:granted", 1], ["hmp:spells:lesson", 1]]);
+        assert.deepStrictEqual(test.events.at(-1)?.payload.status, "completed");
     }
 
     // The client applies whatever arrives last: not an older refresh, nor one for a character the player left.

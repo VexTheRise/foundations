@@ -514,12 +514,12 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
 
     // One lesson per player at a time, as a client runs one at once. A result counts only for the
     // offer it answers: the client can skip the lesson itself, never learn a spell it wasn't offered.
-    type PendingLesson = { token: number; lesson: HmpSpellLesson; characterId: number; context: { resource?: string; actor?: P; reason?: string } };
+    type PendingLesson = { token: number; lesson: HmpSpellLesson; character: NonNullable<ReturnType<typeof activeCharacter>>; context: { resource?: string; actor?: P; reason?: string } };
     const pendingLessons = new Map<number, PendingLesson>();
     let lessonTokens = 0;
 
     function settleLesson(player: P, pending: PendingLesson, status: string, failure: string | null, granted: boolean): void {
-        dependencies.emit?.("hmp:spells:lesson", { ...contextPayload(player, pending.lesson.spell, pending.context), lesson: pending.lesson.id, status, failure, granted });
+        dependencies.emit?.("hmp:spells:lesson", { ...contextPayload(player, pending.lesson.spell, pending.context, pending.character), lesson: pending.lesson.id, status, failure, granted });
     }
 
     async function offerLesson(player: P, rawId: string, context = {}): Promise<boolean> {
@@ -534,7 +534,7 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
         // Checked again, as another offer may have landed while the policy resolved.
         if (policy.unlockSpells.includes(lesson.spell) || pendingLessons.has(id)) return false;
         const token = ++lessonTokens;
-        pendingLessons.set(id, { token, lesson, characterId: character.id, context });
+        pendingLessons.set(id, { token, lesson, character, context });
         player.emit("hmp-spells:lesson", JSON.stringify({ token, id: lesson.id, lesson: lesson.lesson }));
         return true;
     }
@@ -554,7 +554,7 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
         pendingLessons.delete(Number(player.id));
         const status = result.status === "completed" || result.status === "cancelled" ? result.status : "failed";
         // The offer was for one character; finishing after a switch teaches the new one nothing.
-        if (status === "completed" && activeCharacter(player)?.id !== pending.characterId) {
+        if (status === "completed" && activeCharacter(player)?.id !== pending.character.id) {
             settleLesson(player, pending, "failed", "character-changed", false);
             return false;
         }

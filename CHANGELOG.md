@@ -7,6 +7,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp:spells:lesson` names the character the lesson was offered to. When the player had switched by the time it
+  ended, it named the new one.
 - `hmp-progression` sends only the newest of a player's syncs. A slow older one finished after a reward's and put the
   game back on the XP from before it.
 - `hmp-beasts` waits for every pending save before it loads a bag. After a relog during a save the database refused,
