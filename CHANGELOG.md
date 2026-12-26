@@ -8,12 +8,20 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 ### Fixed
 
 - `hmp-expeditions` shows the XP bonus in the clear message only to party members who received it.
+- `hmp-expeditions` measures the XP cooldown on the database clock. A difference between the server
+  and database time zones could leave a party member unpaid long after the cooldown had ended.
 - `hmp-business` refuses character switches for up to ten seconds while a stock restock or withdrawal is
   in progress, keeps stock inventory writes and refunds bound to the character that started the movement,
   and releases the per-player lock on disconnect so a reused player ID is never blocked.
+- `hmp-jobs` announces going on and off duty (`hmp:jobs:duty`) before it writes the audit, not after. A busy database
+  held the event up and a failed write lost it, so the stand-in vendor of an `hmp-business` counter stayed away. Someone
+  who clocked out or left while going on duty was still being audited could be announced off duty first, on duty last.
 - `hmp-characters` closes the selector after a successful selection without waiting for the Last
   played badge. A failed badge read, write or cleanup no longer blocks opening, selecting or deleting
   a character, and late results cannot reopen the selector in a different session.
+- `hmp-characters` waits at most 5 seconds for the `hmp:character:may-switch` listeners. One that never settled kept the
+  player off every other character until they reconnected. The server logs it, and the switch goes on unless a listener
+  has refused it by then.
 ### Changed
 
 - `hmp-worldstate` requires a ready session and active character for client breakable reports.
@@ -21,6 +29,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
   `maxEntries` cap applies to new objects and logs a warning once when it blocks an addition.
 ### Fixed
 
+- `hmp-inventory` restores the latest native inventory when a character rejoins during a save.
+  A quick reconnect could load older rows and save them back over items the player just earned.
 - `hmp-quidditch` clears a player's last position and Snitch hold when the position cannot be read
   or a coordinate is not finite. Throwing the Quaffle resumes with the next valid position.
 - `hmp-progression` checks level and available spell unlocks for built-in talent purchases and
@@ -29,8 +39,13 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 - `hmp-doors` limits client ready requests to three per player every ten seconds and drops the
   player's sync state on disconnect. `hmp-emotes` shares a six-request budget across ready, alias
   and favourite requests in the same interval. Server-initiated updates remain independent.
+- `hmp-quidditch` requests a broom only once while the previous grant is pending, even if a match
+  starts as the player travels to the pitch.
 - `hmp-shops` cancels a trade if a player opens the menu at a counter and leaves its range before
   the transaction starts. Commands, quests and NPCs can still open the same shop remotely.
+- `hmp-business` keeps a counter move or a change to finite stock when a manager edits the same
+  counter or retires the offer at the same time. Price edits use the current stock setting and
+  a slow save no longer overwrites a later price.
 ### Changed
 
 - `hmp-audio` removes access to `/audio` and `/sounds` for ordinary players. Both commands now

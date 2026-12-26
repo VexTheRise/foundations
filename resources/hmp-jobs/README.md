@@ -172,7 +172,7 @@ Events emitted after successful changes:
 - `hmp:jobs:fired`
 - `hmp:jobs:grade`
 - `hmp:jobs:active`
-- `hmp:jobs:duty`
+- `hmp:jobs:duty`, raised as soon as the duty changes, before its audit entry is written
 - `hmp:jobs:paid`
 
 ## Exports

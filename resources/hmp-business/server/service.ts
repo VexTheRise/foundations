@@ -135,6 +135,7 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
     const records = new Map<string, BusinessRecord>();
     const openMenus = new Set<number>();
     const activeStock = new Map<number, { token: symbol; since: number }>();
+    const pendingEdits = new Map<string, Array<() => void>>();
     const sales = new Map<string, SalesTally>();
     let state: "starting" | "ready" | "degraded" | "stopped" = "starting";
     let lastError = "";
@@ -172,6 +173,21 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
         if (sameCharacter(owner, characterId)) return player;
         if (!isNativeItem(itemName)) return characterId;
         throw businessError("HMP_BUSINESS_CHARACTER", "Your active character changed during the stock movement.");
+    }
+
+    // Saves replace whole rows. Take the latest snapshot only when the previous edit has finished.
+    async function serialize<T>(businessId: string, work: () => Promise<T>): Promise<T> {
+        const active = pendingEdits.get(businessId);
+        const queue = active ?? [];
+        if (active) await new Promise<void>((resume) => queue.push(resume));
+        if (state === "stopped") throw new Error("hmp-business is stopped");
+        if (!active) pendingEdits.set(businessId, queue);
+        try { return await work(); }
+        finally {
+            const next = queue.shift();
+            if (next) next();
+            else pendingEdits.delete(businessId);
+        }
     }
 
     function recordOf(rawId: string): BusinessRecord {
@@ -576,31 +592,38 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
 
     async function updateBusiness(rawId: string, patch: { label?: string; currency?: string; enabled?: boolean }, options?: Options): Promise<HmpBusiness> {
         await start();
-        const record = recordOf(rawId);
+        const initial = recordOf(rawId);
         const adminOnly = patch.currency !== undefined || patch.enabled !== undefined;
-        const { actorCharacterId: actor } = await authorize(record, options, adminOnly);
-        const before = record.business;
-        const values = normalizeBusiness({ id: before.id, jobId: before.jobId, label: patch.label ?? before.label, currency: patch.currency ?? before.currency, enabled: patch.enabled ?? before.enabled });
-        if (!banking.currencies.get(values.currency)) throw businessError("HMP_BUSINESS_CURRENCY", `Currency '${values.currency}' is not registered with hmp-banking.`);
-        const business = await repository.updateBusiness(values);
-        record.business = business;
-        await audit({ businessId: business.id, action: "business.update", actorCharacterId: actor, before: { label: before.label, currency: before.currency, enabled: before.enabled }, after: { label: business.label, currency: business.currency, enabled: business.enabled }, reason: options?.reason });
-        if (before.currency !== business.currency) publishCurrency(record);
-        for (const shopId of record.shops.keys()) publishShop(record, shopId);
-        emit("hmp:business:changed", { business, action: "update" });
-        return business;
+        const { actorCharacterId: actor } = await authorize(initial, options, adminOnly);
+        return serialize(initial.business.id, async () => {
+            const record = recordOf(initial.business.id);
+            const before = record.business;
+            const values = normalizeBusiness({ id: before.id, jobId: before.jobId, label: patch.label ?? before.label, currency: patch.currency ?? before.currency, enabled: patch.enabled ?? before.enabled });
+            if (!banking.currencies.get(values.currency)) throw businessError("HMP_BUSINESS_CURRENCY", `Currency '${values.currency}' is not registered with hmp-banking.`);
+            const business = await repository.updateBusiness(values);
+            record.business = business;
+            await audit({ businessId: business.id, action: "business.update", actorCharacterId: actor, before: { label: before.label, currency: before.currency, enabled: before.enabled }, after: { label: business.label, currency: business.currency, enabled: business.enabled }, reason: options?.reason });
+            if (before.currency !== business.currency) publishCurrency(record);
+            for (const shopId of record.shops.keys()) publishShop(record, shopId);
+            emit("hmp:business:changed", { business, action: "update" });
+            return business;
+        });
     }
 
     async function removeBusiness(rawId: string, options?: Options): Promise<boolean> {
         await start();
-        const record = recordOf(rawId);
-        const { actorCharacterId: actor } = await authorize(record, options, true);
-        unpublishBusiness(record);
-        records.delete(record.business.id);
-        const removed = await repository.deleteBusiness(record.business.id);
-        await audit({ businessId: record.business.id, action: "business.remove", actorCharacterId: actor, before: { label: record.business.label, jobId: record.business.jobId }, reason: options?.reason });
-        emit("hmp:business:changed", { business: record.business, action: "remove" });
-        return removed;
+        const initial = recordOf(rawId);
+        const { actorCharacterId: actor } = await authorize(initial, options, true);
+        return serialize(initial.business.id, async () => {
+            const record = records.get(initial.business.id);
+            if (!record) return false;
+            unpublishBusiness(record);
+            records.delete(record.business.id);
+            const removed = await repository.deleteBusiness(record.business.id);
+            await audit({ businessId: record.business.id, action: "business.remove", actorCharacterId: actor, before: { label: record.business.label, jobId: record.business.jobId }, reason: options?.reason });
+            emit("hmp:business:changed", { business: record.business, action: "remove" });
+            return removed;
+        });
     }
 
     async function managed(target: Player | number): Promise<HmpBusiness[]> {
@@ -621,63 +644,71 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
 
     async function addShop(rawBusinessId: string, raw: HmpBusinessShopInput, options?: Options): Promise<HmpBusinessShop> {
         await start();
-        const record = recordOf(rawBusinessId);
-        const { actorCharacterId: actor } = await authorize(record, options, true);
-        const shop = normalizeShop(record.business.id, raw);
-        if (record.shops.has(shop.id)) throw businessError("HMP_BUSINESS_SHOP_EXISTS", `${record.business.label} already has a counter '${shop.id}'.`);
-        await repository.saveShop(shop);
-        record.shops.set(shop.id, shop);
-        await audit({ businessId: record.business.id, shopId: shop.id, action: "shop.add", actorCharacterId: actor, after: { label: shop.label, position: shop.position, staffing: shop.staffing }, reason: options?.reason });
-        publishShop(record, shop.id);
-        emit("hmp:business:shop", { business: record.business, shop, action: "add" });
-        return shop;
+        const initial = recordOf(rawBusinessId);
+        const { actorCharacterId: actor } = await authorize(initial, options, true);
+        return serialize(initial.business.id, async () => {
+            const record = recordOf(initial.business.id);
+            const shop = normalizeShop(record.business.id, raw);
+            if (record.shops.has(shop.id)) throw businessError("HMP_BUSINESS_SHOP_EXISTS", `${record.business.label} already has a counter '${shop.id}'.`);
+            await repository.saveShop(shop);
+            record.shops.set(shop.id, shop);
+            await audit({ businessId: record.business.id, shopId: shop.id, action: "shop.add", actorCharacterId: actor, after: { label: shop.label, position: shop.position, staffing: shop.staffing }, reason: options?.reason });
+            publishShop(record, shop.id);
+            emit("hmp:business:shop", { business: record.business, shop, action: "add" });
+            return shop;
+        });
     }
 
     async function updateShop(rawBusinessId: string, rawShopId: string, patch: Partial<Omit<HmpBusinessShopInput, "id">>, options?: Options): Promise<HmpBusinessShop> {
         await start();
-        const record = recordOf(rawBusinessId);
-        const before = shopOf(record, rawShopId);
-        const { actorCharacterId: actor, trusted } = await authorize(record, options);
-        const shop = normalizeShop(record.business.id, { ...shopAsInput(before), ...patch, id: before.id });
-        const moved = !samePosition(before.position, shop.position) || !samePosition(before.dutyPoint, shop.dutyPoint)
-            || before.areaId !== shop.areaId || before.regionId !== shop.regionId || before.radius !== shop.radius;
-        if (moved && !trusted) throw businessError("HMP_BUSINESS_ADMIN", "Moving a counter needs an administrator.");
-        await repository.saveShop(shop);
-        record.shops.set(shop.id, shop);
-        const changed = (["label", "description", "staffing", "enabled", "staffRadius", "radius", "areaId", "regionId"] as const).filter((key) => before[key] !== shop[key]);
-        const beforeState: Record<string, unknown> = {};
-        const afterState: Record<string, unknown> = {};
-        for (const key of changed) { beforeState[key] = before[key]; afterState[key] = shop[key]; }
-        if (moved) { beforeState.position = before.position; afterState.position = shop.position; beforeState.dutyPoint = before.dutyPoint; afterState.dutyPoint = shop.dutyPoint; }
-        if (JSON.stringify(before.vendor) !== JSON.stringify(shop.vendor)) { beforeState.vendor = before.vendor; afterState.vendor = shop.vendor; }
-        const action = before.enabled !== shop.enabled ? (shop.enabled ? "shop.open" : "shop.close") : before.staffing !== shop.staffing ? "shop.staffing" : "vendor" in afterState ? "shop.vendor" : "shop.update";
-        await audit({ businessId: record.business.id, shopId: shop.id, action, actorCharacterId: actor, before: beforeState, after: afterState, reason: options?.reason });
-        publishShop(record, shop.id);
-        emit("hmp:business:shop", { business: record.business, shop, action: "update" });
-        return shop;
+        const initial = recordOf(rawBusinessId);
+        const initialShop = shopOf(initial, rawShopId);
+        const { actorCharacterId: actor, trusted } = await authorize(initial, options);
+        return serialize(initial.business.id, async () => {
+            const record = recordOf(initial.business.id);
+            const before = shopOf(record, initialShop.id);
+            const shop = normalizeShop(record.business.id, { ...shopAsInput(before), ...patch, id: before.id });
+            const moved = !samePosition(before.position, shop.position) || !samePosition(before.dutyPoint, shop.dutyPoint)
+                || before.areaId !== shop.areaId || before.regionId !== shop.regionId || before.radius !== shop.radius;
+            if (moved && !trusted) throw businessError("HMP_BUSINESS_ADMIN", "Moving a counter needs an administrator.");
+            await repository.saveShop(shop);
+            record.shops.set(shop.id, shop);
+            const changed = (["label", "description", "staffing", "enabled", "staffRadius", "radius", "areaId", "regionId"] as const).filter((key) => before[key] !== shop[key]);
+            const beforeState: Record<string, unknown> = {};
+            const afterState: Record<string, unknown> = {};
+            for (const key of changed) { beforeState[key] = before[key]; afterState[key] = shop[key]; }
+            if (moved) { beforeState.position = before.position; afterState.position = shop.position; beforeState.dutyPoint = before.dutyPoint; afterState.dutyPoint = shop.dutyPoint; }
+            if (JSON.stringify(before.vendor) !== JSON.stringify(shop.vendor)) { beforeState.vendor = before.vendor; afterState.vendor = shop.vendor; }
+            const action = before.enabled !== shop.enabled ? (shop.enabled ? "shop.open" : "shop.close") : before.staffing !== shop.staffing ? "shop.staffing" : "vendor" in afterState ? "shop.vendor" : "shop.update";
+            await audit({ businessId: record.business.id, shopId: shop.id, action, actorCharacterId: actor, before: beforeState, after: afterState, reason: options?.reason });
+            publishShop(record, shop.id);
+            emit("hmp:business:shop", { business: record.business, shop, action: "update" });
+            return shop;
+        });
     }
 
     async function removeShop(rawBusinessId: string, rawShopId: string, options?: Options): Promise<boolean> {
         await start();
-        const record = recordOf(rawBusinessId);
-        const shop = shopOf(record, rawShopId);
-        const { actorCharacterId: actor } = await authorize(record, options, true);
-        unpublishShop(record, shop.id);
-        const removed = await repository.deleteShop(record.business.id, shop.id);
-        record.shops.delete(shop.id);
-        for (const key of [...record.offers.keys()]) if (key.startsWith(`${shop.id}/`)) record.offers.delete(key);
-        await audit({ businessId: record.business.id, shopId: shop.id, action: "shop.remove", actorCharacterId: actor, before: { label: shop.label, position: shop.position }, reason: options?.reason });
-        emit("hmp:business:shop", { business: record.business, shop, action: "remove" });
-        return removed;
+        const initial = recordOf(rawBusinessId);
+        const initialShop = shopOf(initial, rawShopId);
+        const { actorCharacterId: actor } = await authorize(initial, options, true);
+        return serialize(initial.business.id, async () => {
+            const record = records.get(initial.business.id);
+            const shop = record?.shops.get(initialShop.id);
+            if (!record || !shop) return false;
+            unpublishShop(record, shop.id);
+            const removed = await repository.deleteShop(record.business.id, shop.id);
+            record.shops.delete(shop.id);
+            for (const key of [...record.offers.keys()]) if (key.startsWith(`${shop.id}/`)) record.offers.delete(key);
+            await audit({ businessId: record.business.id, shopId: shop.id, action: "shop.remove", actorCharacterId: actor, before: { label: shop.label, position: shop.position }, reason: options?.reason });
+            emit("hmp:business:shop", { business: record.business, shop, action: "remove" });
+            return removed;
+        });
     }
 
     // Offers -----------------------------------------------------------------------------------------------------------
 
-    async function setOffer(rawBusinessId: string, rawShopId: string, raw: HmpBusinessOfferInput, options?: Options): Promise<HmpBusinessOffer> {
-        await start();
-        const record = recordOf(rawBusinessId);
-        const shop = shopOf(record, rawShopId);
-        const { actorCharacterId: actor, trusted } = await authorize(record, options);
+    async function applyOffer(record: BusinessRecord, shop: HmpBusinessShop, raw: HmpBusinessOfferInput, actor: number | null, trusted: boolean, options?: Options): Promise<HmpBusinessOffer> {
         const { offer, stock } = normalizeOffer(record.business.id, shop.id, raw, boundsFor(record.business.currency));
         if (!inventory.items.get(offer.item)) throw businessError("HMP_BUSINESS_ITEM", `Item '${offer.item}' does not exist.`);
         const before = record.offers.get(offerKey(shop.id, offer.id)) || null;
@@ -706,32 +737,56 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
         return offer;
     }
 
+    async function setOffer(rawBusinessId: string, rawShopId: string, raw: HmpBusinessOfferInput, options?: Options): Promise<HmpBusinessOffer> {
+        await start();
+        const initial = recordOf(rawBusinessId);
+        const initialShop = shopOf(initial, rawShopId);
+        const { actorCharacterId: actor, trusted } = await authorize(initial, options);
+        return serialize(initial.business.id, async () => {
+            const record = recordOf(initial.business.id);
+            const shop = shopOf(record, initialShop.id);
+            return applyOffer(record, shop, raw, actor, trusted, options);
+        });
+    }
+
     async function setPrices(rawBusinessId: string, rawShopId: string, rawOfferId: string, prices: { buyPrice?: number | null; sellPrice?: number | null; buybackRatio?: number | null }, options?: Options): Promise<HmpBusinessOffer> {
-        const record = recordOf(rawBusinessId);
-        const shop = shopOf(record, rawShopId);
-        const before = offerOf(record, shop.id, rawOfferId);
-        const bounds = boundsFor(record.business.currency);
-        const buyPrice = prices.buyPrice === undefined ? before.buyPrice : price(prices.buyPrice, `offer '${before.id}' buy price`, bounds);
-        const sellPrice = prices.sellPrice === undefined ? before.sellPrice : price(prices.sellPrice, `offer '${before.id}' sell price`, bounds);
-        const buybackRatio = prices.buybackRatio === undefined ? before.buybackRatio : ratio(prices.buybackRatio, `offer '${before.id}' buyback ratio`);
-        return setOffer(record.business.id, shop.id, { ...offerAsInput(before), buyPrice: buyPrice ?? null, sellPrice: sellPrice ?? null, buybackRatio }, options);
+        await start();
+        const initial = recordOf(rawBusinessId);
+        const initialShop = shopOf(initial, rawShopId);
+        const initialOffer = offerOf(initial, initialShop.id, rawOfferId);
+        const { actorCharacterId: actor, trusted } = await authorize(initial, options);
+        return serialize(initial.business.id, async () => {
+            const record = recordOf(initial.business.id);
+            const shop = shopOf(record, initialShop.id);
+            const before = offerOf(record, shop.id, initialOffer.id);
+            const bounds = boundsFor(record.business.currency);
+            const buyPrice = prices.buyPrice === undefined ? before.buyPrice : price(prices.buyPrice, `offer '${before.id}' buy price`, bounds);
+            const sellPrice = prices.sellPrice === undefined ? before.sellPrice : price(prices.sellPrice, `offer '${before.id}' sell price`, bounds);
+            const buybackRatio = prices.buybackRatio === undefined ? before.buybackRatio : ratio(prices.buybackRatio, `offer '${before.id}' buyback ratio`);
+            return applyOffer(record, shop, { ...offerAsInput(before), buyPrice: buyPrice ?? null, sellPrice: sellPrice ?? null, buybackRatio }, actor, trusted, options);
+        });
     }
 
     async function setOfferEnabled(rawBusinessId: string, rawShopId: string, rawOfferId: string, enabled: boolean, options?: Options): Promise<HmpBusinessOffer> {
         await start();
-        const record = recordOf(rawBusinessId);
-        const shop = shopOf(record, rawShopId);
-        const before = offerOf(record, shop.id, rawOfferId);
-        const { actorCharacterId: actor } = await authorize(record, options);
-        if (before.enabled === enabled) return before;
-        if (enabled) requireFreeOffer(record, shop.id);
-        const offer = Object.freeze({ ...before, enabled });
-        await repository.saveOffer(offer);
-        record.offers.set(offerKey(shop.id, offer.id), offer);
-        await audit({ businessId: record.business.id, shopId: shop.id, offerId: offer.id, action: enabled ? "offer.restore" : "offer.retire", actorCharacterId: actor, before: { enabled: before.enabled }, after: { enabled }, reason: options?.reason });
-        publishShop(record, shop.id);
-        emit("hmp:business:offer", { business: record.business, shop, offer, action: enabled ? "restore" : "retire" });
-        return offer;
+        const initial = recordOf(rawBusinessId);
+        const initialShop = shopOf(initial, rawShopId);
+        const initialOffer = offerOf(initial, initialShop.id, rawOfferId);
+        const { actorCharacterId: actor } = await authorize(initial, options);
+        return serialize(initial.business.id, async () => {
+            const record = recordOf(initial.business.id);
+            const shop = shopOf(record, initialShop.id);
+            const before = offerOf(record, shop.id, initialOffer.id);
+            if (before.enabled === enabled) return before;
+            if (enabled) requireFreeOffer(record, shop.id);
+            const offer = Object.freeze({ ...before, enabled });
+            await repository.saveOffer(offer);
+            record.offers.set(offerKey(shop.id, offer.id), offer);
+            await audit({ businessId: record.business.id, shopId: shop.id, offerId: offer.id, action: enabled ? "offer.restore" : "offer.retire", actorCharacterId: actor, before: { enabled: before.enabled }, after: { enabled }, reason: options?.reason });
+            publishShop(record, shop.id);
+            emit("hmp:business:offer", { business: record.business, shop, offer, action: enabled ? "restore" : "retire" });
+            return offer;
+        });
     }
 
     // Stock ------------------------------------------------------------------------------------------------------------
@@ -1287,6 +1342,9 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
         records.clear();
         openMenus.clear();
         activeStock.clear();
+        // Wake every waiter to see the stopped state, even if the active save never settles.
+        for (const queue of pendingEdits.values()) for (const resume of queue.splice(0)) resume();
+        pendingEdits.clear();
         sales.clear();
     }
 

@@ -238,7 +238,24 @@ async function commandFailures() {
     database.query = origQuery;
 }
 
-commandFailures().then(() => console.log("hmp-progression bundle contract passed")).catch((error) => {
+async function rewardHistory() {
+    const original = database.query;
+    const calls = [];
+    database.query = async (sql, params) => { calls.push({ sql, params }); return []; };
+    try {
+        const progression = exportsMap.get("progression");
+        await progression.history(42);
+        await progression.history(42, 200, 3600);
+        assert.deepStrictEqual(calls.map((call) => call.params), [[42], [42, 3600]]);
+        assert.match(calls[0].sql, /ORDER BY id DESC LIMIT 50/);
+        assert.match(calls[1].sql, /LIMIT 200.*UNIX_TIMESTAMP\(created_at\) \+ \? > UNIX_TIMESTAMP\(\)/s);
+        await assert.rejects(progression.history(42, 200, -1), /non-negative/);
+    } finally {
+        database.query = original;
+    }
+}
+
+commandFailures().then(rewardHistory).then(() => console.log("hmp-progression bundle contract passed")).catch((error) => {
     console.error(error);
     process.exitCode = 1;
 });

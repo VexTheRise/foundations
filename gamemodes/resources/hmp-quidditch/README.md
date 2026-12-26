@@ -32,6 +32,8 @@ game hides a small spawned prop past about 15 to 20 m. It needs ArcaneMP `1.10` 
   who may manage a match.
 - `hmp-houses` supplies and synchronizes character house membership used by fixtures.
 - `hmp-inventory` checks and grants the configured native broom through the persistent native API.
+  Travel to the pitch and match setup share a pending broom request. Neither waits for inventory
+  confirmation, and a failed request can be retried on the next visit.
 - `hmp-ui` renders the manager, fixture, position-selection and live tuning dialogs, and notifications.
 - `hmp-lib` owns client shortcuts, logging, and shared resource cleanup.
 - `hmp-interact` owns the pitch interaction instead of the legacy global `interactables` resource.

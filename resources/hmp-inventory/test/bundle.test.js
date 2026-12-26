@@ -71,7 +71,6 @@ assert.ok(serverHandlers.has("playerInventoryChanged"));
 // A resource's own loop never runs an unref'd timer, so the autosave has to stay referenced.
 assert.strictEqual(intervals.length, 1);
 assert.strictEqual(intervals[0].hasRef(), true);
-serverHandlers.get("resourceStop")("hmp-inventory");
 assert.ok(serverHandlers.has("client:hmp-inventory:use"));
 const nativeUses = [];
 const usePlayer = {
@@ -134,8 +133,51 @@ new Function(page.match(/<script>([\s\S]*)<\/script>/)[1]);
 assert.ok(fs.existsSync(path.resolve(__dirname, "..", "dist", "icons", "potion.svg")));
 assert.ok(fs.existsSync(path.resolve(__dirname, "..", "dist", "arcanum", "fonts", "Cinzel-Variable.ttf")));
 assert.ok(fs.existsSync(path.resolve(__dirname, "..", "dist", "arcanum", "fonts", "Spectral-Regular.ttf")));
-Promise.all([screenRefreshed, usedAsText]).then(([refreshed]) => {
+
+async function reconnectDuringSave() {
+    const potion = (count) => [{ itemId: "WoundCleaning", holder: "HealthPotionStorage", count, kind: "item" }];
+    let stored = potion(2);
+    let release;
+    const writing = new Promise((resolve) => { release = resolve; });
+    database.scalar = async () => JSON.stringify(stored);
+    database.update = async (sql, [, json]) => {
+        assert.match(sql, /INSERT INTO hmp_inventory_native/);
+        await writing;
+        stored = JSON.parse(json);
+        return 1;
+    };
+    const character = { id: 90 };
+    function payload(id) {
+        const inventory = {
+            rows: [],
+            list() { return this.rows; },
+            replace(rows, done) { this.rows = rows; done(null, { revision: 1, rows: rows.length }); },
+            waitForRevision: async (revision) => ({ appliedRevision: revision }),
+        };
+        return { character, session: { player: { id, emit() {}, inventory } } };
+    }
+    const first = payload(9), next = payload(10);
+    const load = serverHandlers.get("hmp:character:loading");
+    const unload = serverHandlers.get("hmp:character:unloading");
+    await load(first);
+    assert.deepStrictEqual(first.session.player.inventory.rows, potion(2));
+    first.session.player.inventory.rows = potion(5);
+    const saving = unload(first);
+    serverHandlers.get("hmp:session:ended")(first.session);
+    const restoring = load(next);
+    await new Promise((resolve) => setImmediate(resolve));
+    release();
+    await Promise.all([saving, restoring]);
+    assert.deepStrictEqual(stored, potion(5));
+    await unload(next);
+    assert.deepStrictEqual(stored, potion(5), "a quick relog must not save the old inventory back over the new one");
+    assert.deepStrictEqual(next.session.player.inventory.rows, potion(5));
+    assert.strictEqual(exportsSeen.get("status")().native.pendingWrites, 0);
+}
+
+Promise.all([screenRefreshed, usedAsText]).then(async ([refreshed]) => {
     assert.deepStrictEqual(nativeUses, ["WoundCleaning", "WoundCleaning"], "a use payload reaches the item whether the host parsed it or not");
     assert.strictEqual(refreshed, true, "an open screen is sent a new model when the authoritative native rows change");
+    await reconnectDuringSave();
     console.log("hmp-inventory bundle contract passed");
-});
+}).finally(() => serverHandlers.get("resourceStop")("hmp-inventory"));

@@ -112,8 +112,14 @@ function createRepository(database: Database): ProgressionRepository {
             return { applied: true, transaction: (await reward(referenceId, tx, true))! };
         });
     }
-    async function rewardHistory(characterId: number, limit: number): Promise<HmpProgressionRewardTransaction[]> {
-        return (await database.query<RewardRow[]>(`SELECT * FROM hmp_progression_rewards WHERE character_id = ? ORDER BY id DESC LIMIT ${limit}`, [characterId])).map(mapReward);
+    async function rewardHistory(characterId: number, limit: number, ageSeconds?: number): Promise<HmpProgressionRewardTransaction[]> {
+        const page = `SELECT * FROM hmp_progression_rewards WHERE character_id = ? ORDER BY id DESC LIMIT ${limit}`;
+        if (ageSeconds === undefined) return (await database.query<RewardRow[]>(page, [characterId])).map(mapReward);
+        // Bound the read first, then compare the TIMESTAMP on the database clock.
+        return (await database.query<RewardRow[]>(
+            `SELECT * FROM (${page}) AS recent WHERE UNIX_TIMESTAMP(created_at) + ? > UNIX_TIMESTAMP() ORDER BY id DESC`,
+            [characterId, ageSeconds],
+        )).map(mapReward);
     }
     async function pendingRewards(limit: number): Promise<HmpProgressionRewardTransaction[]> {
         return (await database.query<RewardRow[]>(`SELECT * FROM hmp_progression_rewards WHERE status = 'pending' ORDER BY id LIMIT ${limit}`)).map(mapReward);

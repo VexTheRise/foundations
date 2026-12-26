@@ -23,6 +23,8 @@ interface PendingCreation {
 }
 
 const MAX_LOOK_BYTES = 60_000;
+/** How long the `hmp:character:may-switch` listeners have to answer. */
+const SWITCH_ANSWER_MS = 5_000;
 const LOOK_KEY = "look";
 const LEGACY_APPEARANCE_KEY = "appearance";
 
@@ -147,10 +149,15 @@ function createCharacterFlow(options: CharacterFlowOptions) {
             player, from: active, to: character, allow: true, reason: "",
             deny(reason) { request.allow = false; request.reason = String(reason || ""); },
         };
-        try { await events.emit("hmp:character:may-switch", request); }
-        catch (error) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            const answered = Promise.resolve(events.emit("hmp:character:may-switch", request)).then(() => true);
+            // A listener that never settles would keep the player off every other character until they reconnect.
+            const timeUp = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), SWITCH_ANSWER_MS); });
+            if (!await Promise.race([answered, timeUp])) throw new Error(`a hmp:character:may-switch listener has not answered in ${SWITCH_ANSWER_MS / 1000} s`);
+        } catch (error) {
             if (logger && typeof logger.error === "function") logger.error(`Character switch policy failed: ${error instanceof Error ? error.message : String(error)}`);
-        }
+        } finally { clearTimeout(timer); }
         if (request.allow === false) {
             const denied = new Error(String(request.reason || "You cannot change character right now."));
             throw Object.assign(denied, { code: "HMP_CHARACTERS_SWITCH_DENIED" });

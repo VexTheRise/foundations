@@ -101,9 +101,29 @@ const stop = exportsMap.get("stop");
 const chat = (player, ...args) => handlers.get("chatCommand")(player, `/quidditch ${args.join(" ")}`, "quidditch", args);
 
 (async () => {
+    // A trip to the pitch can still be waiting on inventory when practice starts.
+    const native = services["hmp-inventory"].native;
+    const grants = [];
+    let finishBroom;
+    const pending = new Promise((resolve) => { finishBroom = resolve; });
+    native.give = (player, item, count) => {
+        grants.push([player.id, item, count]);
+        return player === guest ? pending : Promise.resolve(1);
+    };
+    chat(guest, "pitch");
+
     // Practice: the quaffle is a physics object, the hoops are race-ring Blueprints, nothing else.
     start(admin, "practice", true);
     await flush();
+    assert.deepStrictEqual(grants, [[guest.id, CONFIG.broomItem, 1], [admin.id, CONFIG.broomItem, 1]], "kickoff shares the pending broom");
+    assert.strictEqual(emitted(guest, "quidditch:setup").length, 1, "setup did not wait for inventory");
+    finishBroom(1);
+    await flush();
+    native.list = () => [{ itemId: CONFIG.broomItem, count: 1 }];
+    chat(guest, "pitch");
+    assert.strictEqual(grants.length, 2, "keep the broom already in inventory");
+    native.list = () => [];
+    native.give = async () => 1;
     const quaffle = objects.get("quidditch:quaffle");
     assert.ok(quaffle, "practice spawned no quaffle");
     assert.strictEqual(quaffle.model, CONFIG.ball.mesh);
@@ -439,6 +459,49 @@ const chat = (player, ...args) => handlers.get("chatCommand")(player, `/quidditc
     stop("manager");
     await flush();
     assert.strictEqual(mayStart("called"), true);
+
+    // A failed grant can be retried, even when the inventory resource throws before returning a promise.
+    for (const sync of [true, false]) {
+        let attempts = 0;
+        native.give = () => {
+            if (++attempts > 1) return Promise.resolve(1);
+            if (sync) throw new Error("inventory unavailable");
+            return Promise.reject(new Error("inventory unavailable"));
+        };
+        chat(guest, "pitch");
+        await flush();
+        chat(guest, "pitch");
+        await flush();
+        assert.strictEqual(attempts, 2);
+    }
+
+    // A late callback from a disconnected player must leave the replacement's grant alone.
+    const waiting = [];
+    native.give = () => new Promise((resolve) => waiting.push(resolve));
+    const former = makePlayer(9, "Former");
+    const current = makePlayer(9, "Current");
+    chat(former, "pitch");
+    handlers.get("playerDisconnect")(former);
+    chat(current, "pitch");
+    assert.strictEqual(waiting.length, 2, "a reused player id can receive a broom");
+    waiting[0](1);
+    await flush();
+    chat(current, "pitch");
+    assert.strictEqual(waiting.length, 2, "the replacement is still waiting");
+    handlers.get("hmp:character:unloaded")({ session: { playerId: current.id } });
+    chat(current, "pitch");
+    assert.strictEqual(waiting.length, 3, "the next character can receive a broom");
+    waiting[1](1);
+    await flush();
+    chat(current, "pitch");
+    assert.strictEqual(waiting.length, 3, "the new character is still waiting");
+    handlers.get("hmp:session:ended")({ playerId: current.id });
+    chat(current, "pitch");
+    assert.strictEqual(waiting.length, 4, "a new session is not blocked");
+    waiting[2](1);
+    waiting[3](1);
+    await flush();
+    native.give = async () => 1;
 
     // A rejection nothing handles stops the resource on the host, and ends this test.
     handlers.get("client:quidditch:manageStart")(admin, JSON.stringify({ mode: { toString: null } }));

@@ -510,6 +510,47 @@ test("hears a switch objection that comes after an await, without a reason, or b
     }
 });
 
+test("waits 5 seconds for a switch listener, and keeps an objection it made before", async (t) => {
+    const waits = new Map<number, { end: () => void; ms: number }>();
+    t.mock.method(globalThis, "setTimeout", (end: () => void, ms: number) => { waits.set(waits.size + 1, { end, ms }); return waits.size; });
+    t.mock.method(globalThis, "clearTimeout", (timer: number) => { waits.delete(timer); });
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    const never = new Promise(() => {});
+    const late: Array<() => void> = [];
+    const cases: Array<[string, (request: HmpCharacterSwitchRequest) => unknown, boolean, string]> = [
+        ["never answers", () => never, true, "switched"],
+        ["refuses, then never settles", (request) => { request.deny("In custody."); return never; }, true, "HMP_CHARACTERS_SWITCH_DENIED"],
+        ["refuses when its time is up", (request) => { late.push(() => request.deny("Too late.")); return never; }, true, "switched"],
+        ["fails when its time is up", () => new Promise((_resolve, reject) => { late.push(() => reject(new Error("too late"))); }), true, "switched"],
+        ["answers in time", settle, false, "switched"],
+        ["fails in time", async () => { throw new Error("listener failed"); }, false, "switched"],
+    ];
+    for (const [label, listener, timesOut, outcome] of cases) {
+        const { core, player } = setup();
+        const errors: string[] = [];
+        const flow = createCharacterFlow({
+            core, events: { emit: async (_name: string, request: unknown) => listener(request as HmpCharacterSwitchRequest) },
+            logger: { warn: () => true, error: (message: string) => { errors.push(message); return true; } },
+        });
+        const first = await core.characters.create(player, { name: "First" });
+        const second = await core.characters.create(player, { name: "Second" });
+        await core.characters.select(player, first.id);
+        let result = "waiting";
+        flow.select(player, second.id).then(() => { result = "switched"; }, (error: { code?: string }) => { result = String(error.code); });
+        for (let turn = 0; turn < 3; turn++) await settle();
+        if (timesOut) {
+            assert.deepStrictEqual([result, [...waits.values()].map((wait) => wait.ms)], ["waiting", [5000]], label);
+            for (const wait of waits.values()) wait.end();
+            await settle();
+            for (const answer of late.splice(0)) answer();
+            await settle();
+        }
+        assert.deepStrictEqual([result, waits.size], [outcome, 0], `${label}, and no timer is left`);
+        assert.strictEqual(core.characters.active(player)?.id, outcome === "switched" ? second.id : first.id, label);
+        assert.strictEqual(errors.filter((line) => /may-switch listener has not answered in 5 s/.test(line)).length, timesOut ? 1 : 0, label);
+    }
+});
+
 test("gives the active character its own look back when a new one does not take over", async () => {
     const failures: Array<[string, TestConfig, (core: Core) => void, RegExp, number]> = [
         ["the switch is refused", { onSwitch: (request) => request.deny("You are in custody.") }, () => {}, /You are in custody\./, 2],
