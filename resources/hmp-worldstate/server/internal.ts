@@ -47,7 +47,7 @@ export interface WorldStateService<P extends HmpWorldStatePlayer> extends Omit<H
     /** Runs migrations and loads the store once; later calls return the same promise. */
     ready(): Promise<void>;
     forget(player: P): boolean;
-    stop(): void;
+    stop(): Promise<void>;
 }
 
 /** Wire payload of one sync push: every registered system with its `[key, value]` pairs. */

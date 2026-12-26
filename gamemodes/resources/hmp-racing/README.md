@@ -79,6 +79,11 @@ worldstate value holds at most 256 characters, each track is stored as one key p
 live in `racing-records`. Each character's personal bests are in `hmp-core` metadata under
 `hmp-racing:bests`. Editing a track keeps its record, and deleting it deletes its record.
 
+When replacing gates, the editor writes a second set before switching the track metadata. Allow
+temporary space for the new gates. A failed part write leaves the previous track playable.
+Existing tracks load without conversion. Export edited tracks before downgrading to a version
+that only reads the original gate keys.
+
 ## Configuration
 
 The defaults live in `server/config.ts`. A server can override them with `data/hmp-racing.json`, or with

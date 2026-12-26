@@ -9,6 +9,55 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 - `hmp-racing` and `hmp-expeditions` no longer close a new run's HUD or release its countdown
   hold when a previous run ends after a disconnect and the player number has been reused.
+- In-game edits to a race or expedition keep the previous course playable until every new gate
+  or stage is saved. An interrupted edit no longer mixes old and new positions.
+- The `/business` console keeps what its forms do not show. Saving a counter erased its description, and changing an
+  offer's price erased its label and, with buybacks off, its buyback share.
+- `hmp-business` creates a business from `data/hmp-business.json` whole or not at all. One item with a typo, or from a
+  resource that starts later, left it without the counters and offers after that item, for good: a business that
+  exists is never created again, even once the file is right. It now waits for its items as other resources start.
+- An item's `use` handler and `hmp:inventory:using` listeners can cancel a use again: the context has `cancel()` and
+  `setConsume(consume)`. Setting `context.cancelled`, as the README showed, never worked from another resource, which
+  gets a copy of the context, so a refused tonic was still used up. **An item handler has to call
+  `context.cancel()` instead.** The listeners are now asked before the handler runs, not after: a refusal would otherwise
+  leave the player both the effect and the item.
+- `hmp-spells` runs the loadout changes of one character one after another. Slots filled together with
+  `loadouts.setSlot` all answered `true` and only the last was kept, and a slow older save could replace a newer one.
+- `hmp-spells` saves the loadouts a client sends at most once a second, always with the last of them. A modified client
+  could write to the database as often as it liked.
+- `hmp-spells` keeps the slots a player just filled when a policy refresh crosses them. The client showed the older slots
+  the refresh had read, and filling one more slot saved those over the new ones.
+- `hmp-spells` logs a policy refresh that fails after a rule, provider or definition changed. It was an unhandled
+  rejection, which the server charges to the resource.
+- `hmp:spells:lesson` names the character the lesson was offered to. When the player had switched by the time it
+  ended, it named the new one.
+- `hmp-progression` sends only the newest of a player's syncs. A slow older one finished after a reward's and put the
+  game back on the XP from before it.
+- `hmp-beasts` waits for every pending save before it loads a bag. After a relog during a save the database refused,
+  the bag could load with the refused change in it.
+- `hmp-gauntlet` records a run whose last fighter leaves the server: the leaderboard, their personal best and
+  `hmp-gauntlet:complete`. All three were lost, so a disconnect cost a solo player the whole run. A run ended by
+  `/activities cancel` or by stopping the resource now raises the event too, as cancelled.
+- `hmp-housewars` keeps `housePointsCooldownSeconds` on every database time zone. It compared the ledger's dates, which
+  are text in the database's time zone, with the server's clock: with the database on UTC and a server east of it, the
+  same fighters were paid for every match, and west of it nobody was for hours after the cooldown.
+- `/activities start` no longer starts the activity of a called Quidditch match, which closed it to players without
+  starting the match. It points to `/quidditch start`.
+- `hmp-quidditch` tells the players of a match with short sides so. The message went out before anyone was seated and
+  reached nobody.
+- `hmp-quidditch` no longer joins a player to the match's activity who left while it was being created.
+- `hmp-banking` really refuses a character switch while the player's money moves. It set `allow = false` on its copy of
+  the request, which `hmp-characters` never saw. It now calls `request.deny`, and for at most 10 seconds, so a cash
+  movement the game never answers cannot keep the player on their character.
+- `hmp:character:may-switch` requests have a `deny(reason)` that refuses the switch. Setting `allow = false`, as the
+  README said to, never worked from another resource: its listener gets a copy of the request, so every switch
+  went through. **A policy resource has to call `request.deny(reason)` instead.**
+- `hmp-characters` gives the active character its own look back when a new character does not take over: the switch to
+  it is refused, it cannot be saved, or its look never arrives. The player kept the body made in the creator.
+- `hmp-worldstate` applies overlapping writes in order within each system. Breaking a recently
+  repaired object again, deleting a new entry or clearing the system now takes effect even while
+  the previous change is still being saved. Writes stay in order across re-registration, and
+  the resource finishes pending writes before it stops.
 
 ## [0.16.0] - 2026-12-25
 

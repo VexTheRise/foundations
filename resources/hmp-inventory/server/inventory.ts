@@ -254,7 +254,7 @@ function createInventory(options: {
         using.set(id, lock);
         const drop = () => { if (using.get(id) === lock) using.delete(id); };
         const timer = setTimeout(drop, useTimeoutMs);
-        try { return await useTarget(player, character, target); }
+        try { return await useTarget(player, character, target, () => using.get(id) === lock); }
         finally { clearTimeout(timer); drop(); }
     }
 
@@ -263,7 +263,9 @@ function createInventory(options: {
         for (const [id, lock] of using) if (lock.playerId === player.id) using.delete(id);
     }
 
-    async function useTarget(player: Player, character: Character, target: number | HmpInventoryUseTarget): Promise<boolean> {
+    // Listeners are asked before the effect: a refusal after it would leave both the effect and the item. Their answer can
+    // take a while, so what the use began with is checked again: its hold on the character, and that the item is still there.
+    async function useTarget(player: Player, character: Character, target: number | HmpInventoryUseTarget, held: () => boolean): Promise<boolean> {
         if (target && typeof target === "object" && target.source === "native") {
             const itemId = String(target.itemId || "").trim();
             const definition = registry.fromNative(itemId);
@@ -276,9 +278,10 @@ function createInventory(options: {
                 variation: String(target.variation || ""),
                 source: "native" as const,
                 cancelled: false,
+                cancel() { context.cancelled = true; },
             };
             await events.emit("hmp:inventory:using", context);
-            if (context.cancelled) return false;
+            if (context.cancelled || !held()) return false;
             await native.use(player, definition, { variation: context.variation });
             await notify("hmp:inventory:used", context);
             return true;
@@ -297,9 +300,12 @@ function createInventory(options: {
             metadata: { ...row.metadata },
             cancelled: false,
             consume: definition.consumable,
+            cancel() { context.cancelled = true; },
+            setConsume(consume) { context.consume = consume === true; },
         };
-        if (definition.use) await definition.use(context);
         await events.emit("hmp:inventory:using", context);
+        if (context.cancelled || !await count(Number(character.id), definition.name, { metadata: row.metadata }) || !held()) return false;
+        if (definition.use) await definition.use(context);
         if (context.cancelled) return false;
         // The handler may have taken long enough for the player to change character or leave; the item is still this one's.
         const owner = Number(core.characters.active(player)?.id) === Number(character.id) ? player : Number(character.id);
