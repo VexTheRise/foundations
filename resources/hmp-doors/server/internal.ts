@@ -73,6 +73,7 @@ export interface DoorUnlockRequest {
 }
 
 export interface DoorService<P extends HmpDoorPlayer> extends HmpDoorsServer<P> {
+    disconnect(player: P): void;
     /** Answers a request on a pickable lock this resource holds with `Doors.allowUnlock`; true once allowed. */
     unlockRequested(player: P, door: DoorUnlockRequest): Promise<boolean>;
     /** Holds a solved Arithmancy door open for everyone when `arithmancy.share` allows it; true once held. */
