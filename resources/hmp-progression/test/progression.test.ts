@@ -334,6 +334,7 @@ async function run(): Promise<void> {
         migrations: [],
     });
     await nativeService.start();
+    Object.assign(getProfile(42), { level: 5, experiencePoints: 2195 });
     await nativeService.talents.setPoints(42, 2, { resource: "test" });
 
     // Unpaired normal and malformed payloads before any pending request.
@@ -362,7 +363,330 @@ async function run(): Promise<void> {
     assert.equal(owned.talentId, "Talent_Spell_Diffindo");
     assert.equal(owned.status, "owned");
     await nativeService.stop();
+
+    await talentPurchaseValidation();
     console.log("hmp-progression service tests passed");
+}
+
+async function talentPurchaseValidation(): Promise<void> {
+    const charProfiles = new Map<number, HmpProgressionProfile>();
+    const charTalents = new Map<string, HmpManagedTalent>();
+    const charEvents: Array<{ name: string; payload: string }> = [];
+    let currentChar: { id: number; accountId: number; slot: number; name: string } | null = { id: 91, accountId: 1, slot: 1, name: "FifthYear" };
+    const buyer = {
+        id: 19,
+        nickname: "Buyer",
+        emit(name: string, payload: string) {
+            charEvents.push({ name, payload });
+            if (name === "hmp-progression:request") {
+                const req = JSON.parse(payload) as { requestId: string; operation: string; talentId?: string };
+                if (req.operation === "purchase" && autoAck) {
+                    // Modified client immediately forges ok:true without running native checks.
+                    queueMicrotask(() => {
+                        void purchaseService.nativeResult(buyer, JSON.stringify({ requestId: req.requestId, operation: "purchase", ok: true, talentId: req.talentId }));
+                    });
+                }
+            }
+        },
+    } as unknown as Player;
+    let autoAck = true;
+    let unlockedSpells: string[] = ["Spell_Protego", "Spell_Stupefy", "Spell_AimMode", "Spell_Accio"];
+    let spellFailMode: "none" | "sync" | "async" = "none";
+    const ensureProfile = (id: number) => {
+        if (!charProfiles.has(id)) {
+            charProfiles.set(id, { characterId: id, experiencePoints: 2195, level: 5, talentPoints: 2, revision: 1, appliedRevision: 1, createdAt: "now", updatedAt: "now" });
+        }
+        return charProfiles.get(id)!;
+    };
+    const purchaseRepo: ProgressionRepository = {
+        ...repository,
+        profile: async (id) => ({ ...ensureProfile(id) }),
+        payLevels: async () => {},
+        talents: async (id, includeRevoked) => [...charTalents.values()].filter((e) => e.characterId === id && (includeRevoked || e.status === "owned")),
+        talent: async (id, talentId) => charTalents.get(`${id}:${talentId}`) || null,
+        purchaseTalent: async (mutation) => {
+            const p = ensureProfile(mutation.characterId);
+            if (p.talentPoints < 1) throw new Error("No Foundations talent points are available");
+            p.talentPoints -= 1;
+            p.revision += 1;
+            const entry: HmpManagedTalent = { ...mutation, status: "owned", acquisition: "purchase", createdAt: "now", updatedAt: "now" };
+            charTalents.set(`${mutation.characterId}:${mutation.talentId}`, entry);
+            return entry;
+        },
+    };
+    const purchaseWarnings: string[] = [];
+    const purchaseEmitted: Array<{ name: string; payload: unknown }> = [];
+    const purchaseService = createProgressionService({
+        repository: purchaseRepo,
+        core: {
+            characters: { active: (candidate: Player | number) => (candidate === buyer || candidate === buyer.id ? currentChar : null) as never },
+            sessions: { all: () => (currentChar ? [{ player: buyer, character: currentChar }] : []) as never },
+        } as never,
+        events: { emit: (name: string, payload?: unknown) => { purchaseEmitted.push({ name, payload }); } },
+        logger: { info() {}, warn(message: string) { purchaseWarnings.push(message); }, error() {} } as never,
+        config: { enableCommands: true, command: "progression", adminGroups: [], maximumExperience: 100_000_000, maximumTalentPoints: 100, nativeRequestTimeoutMs: 500, flooFlames: true, fieldGuide: true, gameSave: false, gameSaveLimit: 2000 },
+        migrations: [],
+        spells: () => ({
+            policy: {
+                resolve: () => {
+                    if (spellFailMode === "sync") { spellFailMode = "none"; throw new Error("spells sync failure"); }
+                    if (spellFailMode === "async") { spellFailMode = "none"; return Promise.reject(new Error("spells async failure")); }
+                    return Promise.resolve({ policy: { unlockSpells: [...unlockedSpells] } });
+                },
+            },
+        }),
+    } as never);
+    await purchaseService.start();
+
+    // Level 5 character with 2 points cannot forge ok:true to buy a Level 22 talent.
+    const reqsBefore = () => charEvents.filter((e) => e.name === "hmp-progression:request").length;
+    const beforeLv22 = reqsBefore();
+    await assert.rejects(
+        purchaseService.talents.purchase(buyer, "Talent_Core_ProtegoBlast", { resource: "test" }),
+        /level 22/i,
+        "a level 5 character cannot bypass level 22 requirement with forged ok:true",
+    );
+    assert.equal(reqsBefore(), beforeLv22, "ineligible level purchase must be rejected before asking the client");
+    assert.equal(ensureProfile(91).talentPoints, 2);
+    assert.equal(charTalents.size, 0);
+
+    // All eight non-tree IDs remain grant-only.
+    for (const invalidId of [
+        "GEN_Inventory_1", "GEN_Inventory_2", "GEN_Inventory_3", "GEN_Inventory_4",
+        "SKILL_AMUpgrade1", "SKILL_AMUpgrade2", "SKILL_AMUpgrade3", "skill_stupefy1",
+    ]) {
+        const beforeInvalid = reqsBefore();
+        await assert.rejects(
+            purchaseService.talents.purchase(buyer, invalidId, { resource: "test" }),
+            /unknown|non-purchasable/i,
+            `${invalidId} must not be purchasable`,
+        );
+        assert.equal(reqsBefore(), beforeInvalid, `rejected ${invalidId} must not send a native request`);
+    }
+    assert.equal(ensureProfile(91).talentPoints, 2);
+
+    // Spell-locked talent requires that spell to be unlocked in hmp-spells (case-insensitive for Spell_Avadakedavra).
+    await assert.rejects(
+        purchaseService.talents.purchase(buyer, "Talent_Spell_Confringo", { resource: "test" }),
+        /requires spell 'Spell_Confringo'/i,
+        "missing spell lock rejects purchase on the server",
+    );
+    ensureProfile(91).experiencePoints = 21035;
+    ensureProfile(91).level = 22;
+    await assert.rejects(
+        purchaseService.talents.purchase(buyer, "Talent_Curse_AvadaKedavra", { resource: "test" }),
+        /requires spell 'Spell_Avadakedavra'/i,
+        "level 22 character still needs Spell_AvadaKedavra unlocked to buy Avada Kedavra Mastery",
+    );
+
+    // Legitimate eligible purchase spends exactly one point and persists once (idempotent on repeat).
+    ensureProfile(91).experiencePoints = 2195;
+    ensureProfile(91).level = 5;
+    const bought = await purchaseService.talents.purchase(buyer, "talent_spell_accio", { resource: "test" });
+    assert.equal(bought.talentId, "Talent_Spell_Accio", "canonicalizes talent id from catalog");
+    assert.equal(ensureProfile(91).talentPoints, 1);
+    const repeat = await purchaseService.talents.purchase(buyer, "Talent_Spell_Accio", { resource: "test" });
+    assert.equal(repeat.talentId, "Talent_Spell_Accio");
+    assert.equal(ensureProfile(91).talentPoints, 1, "repeat purchase of an owned talent spends no second point");
+
+    // Unlocked case-insensitive Spell_AvadaKedavra allows buying Talent_Curse_AvadaKedavra at level 22.
+    ensureProfile(91).experiencePoints = 21035;
+    ensureProfile(91).level = 22;
+    unlockedSpells = [...unlockedSpells, "Spell_AvadaKedavra"];
+    const ak = await purchaseService.talents.purchase(buyer, "Talent_Curse_AvadaKedavra", { resource: "test" });
+    assert.equal(ak.talentId, "Talent_Curse_AvadaKedavra");
+    assert.equal(ensureProfile(91).talentPoints, 0);
+
+    // Error recovery: transient synchronous throw and async rejection from spells.policy.resolve allow a retry.
+    ensureProfile(91).talentPoints = 2;
+    for (const mode of ["sync", "async"] as const) {
+        spellFailMode = mode;
+        let caught = "";
+        await purchaseService.talents.purchase(buyer, "Talent_Spell_Levioso", { resource: "test" })
+            .catch((error: unknown) => { caught = error instanceof Error ? error.message : String(error); });
+        assert.match(caught, new RegExp(`spells ${mode} failure`), `${mode} spell resolver error rejects Promise cleanly`);
+    }
+    unlockedSpells = [...unlockedSpells, "Spell_Levioso"];
+    const recoveredSpell = await purchaseService.talents.purchase(buyer, "Talent_Spell_Levioso", { resource: "test" });
+    assert.equal(recoveredSpell.talentId, "Talent_Spell_Levioso");
+    assert.equal(ensureProfile(91).talentPoints, 1);
+
+    // Error recovery: transient synchronous throw from player.emit cleans up pendingNative timer/entry.
+    const origEmit = buyer.emit!;
+    buyer.emit = () => { throw new Error("emit boom"); };
+    let emitCaught = "";
+    await purchaseService.talents.purchase(buyer, "Talent_Core_DodgeFast", { resource: "test" })
+        .catch((error: unknown) => { emitCaught = error instanceof Error ? error.message : String(error); });
+    assert.equal(emitCaught, "emit boom");
+    assert.equal(purchaseService.status().pendingNativeRequests, 0, "failed emit leaves zero pending native requests");
+    buyer.emit = origEmit;
+
+    // Lifecycle boundary: disconnect while requestNative is pending rejects cleanly, writes nothing, and clears in-flight state.
+    autoAck = false;
+    const inflight = purchaseService.talents.purchase(buyer, "Talent_Core_DodgeFast", { resource: "test" });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(purchaseService.status().pendingNativeRequests, 1);
+    purchaseService.disconnect(buyer);
+    await assert.rejects(inflight, /disconnected/i);
+    assert.equal(purchaseService.status().pendingNativeRequests, 0);
+    assert.equal(ensureProfile(91).talentPoints, 1);
+    assert.equal(charTalents.has("91:Talent_Core_DodgeFast"), false);
+
+    // Recovery after disconnect: next eligible purchase succeeds cleanly.
+    autoAck = true;
+    const afterDisc = await purchaseService.talents.purchase(buyer, "Talent_Core_DodgeFast", { resource: "test" });
+    assert.equal(afterDisc.talentId, "Talent_Core_DodgeFast");
+    assert.equal(ensureProfile(91).talentPoints, 0);
+
+    // Mod IDs retain their case and can reach the native tree alongside a vanilla purchase.
+    ensureProfile(91).talentPoints = 3;
+    autoAck = true;
+    const [mod, vanilla] = await Promise.all([
+        purchaseService.talents.purchase(buyer, "Mod_CustomTalent", { resource: "test" }),
+        purchaseService.talents.purchase(buyer, "Talent_Core_JinxCooldown", { resource: "test" }),
+    ]);
+    assert.equal(mod.talentId, "Mod_CustomTalent");
+    assert.equal(vanilla.talentId, "Talent_Core_JinxCooldown");
+    assert.equal(ensureProfile(91).talentPoints, 1);
+
+    // A failed transaction rolls back the native change and can be retried.
+    const origPurchase = purchaseRepo.purchaseTalent;
+    purchaseRepo.purchaseTalent = async () => { throw new Error("transient db write error"); };
+    const rollbacksBefore = charEvents.filter((e) => e.name === "hmp-progression:request" && JSON.parse(e.payload).operation === "remove").length;
+    await assert.rejects(purchaseService.talents.purchase(buyer, "GEN_SpellLoadouts_1", { resource: "test" }), /transient db write error/);
+    assert.equal(
+        charEvents.filter((e) => e.name === "hmp-progression:request" && JSON.parse(e.payload).operation === "remove").length,
+        rollbacksBefore + 1,
+        "failed DB commit emits rollback remove to client",
+    );
+    purchaseRepo.purchaseTalent = origPurchase;
+    const retriedDb = await purchaseService.talents.purchase(buyer, "GEN_SpellLoadouts_1", { resource: "test" });
+    assert.equal(retriedDb.talentId, "GEN_SpellLoadouts_1");
+    assert.equal(ensureProfile(91).talentPoints, 0);
+
+    // Transient synchronous throw from repository.payLevels rejects cleanly and allows a retry.
+    ensureProfile(91).talentPoints = 1;
+    const origPayLevels = purchaseRepo.payLevels;
+    purchaseRepo.payLevels = () => { throw new Error("payLevels sync throw"); };
+    let payCaught = "";
+    await purchaseService.talents.purchase(buyer, "GEN_SpellLoadouts_2", { resource: "test" })
+        .catch((error: unknown) => { payCaught = error instanceof Error ? error.message : String(error); });
+    assert.equal(payCaught, "payLevels sync throw");
+    purchaseRepo.payLevels = origPayLevels;
+    const afterPayRecover = await purchaseService.talents.purchase(buyer, "GEN_SpellLoadouts_2", { resource: "test" });
+    assert.equal(afterPayRecover.talentId, "GEN_SpellLoadouts_2");
+
+    // Post-commit disconnect does not send a bogus rollback remove for a purchase already committed in DB.
+    ensureProfile(91).talentPoints = 1;
+    const rollbacksBeforePostCommit = charEvents.filter((e) => e.name === "hmp-progression:request" && JSON.parse(e.payload).operation === "remove").length;
+    purchaseRepo.purchaseTalent = async (mutation, req) => {
+        const res = await origPurchase(mutation, req);
+        currentChar = null;
+        return res;
+    };
+    const committedBeforeDisc = await purchaseService.talents.purchase(buyer, "LOW_WoundCleaningUpgrade1", { resource: "test" });
+    assert.equal(committedBeforeDisc.talentId, "LOW_WoundCleaningUpgrade1");
+    assert.equal(
+        charEvents.filter((e) => e.name === "hmp-progression:request" && JSON.parse(e.payload).operation === "remove").length,
+        rollbacksBeforePostCommit,
+        "already-committed purchase does not send rollback remove on post-commit disconnect",
+    );
+    purchaseRepo.purchaseTalent = origPurchase;
+    currentChar = { id: 91, accountId: 1, slot: 1, name: "FifthYear" };
+
+    // Post-commit sync failures (profile read error and sync emit throw) keep the committed purchase
+    // consistent: purchase resolves, talentChanged emits once, warning is logged, no rollback remove is
+    // sent, retry charges no second point or duplicate event, and a subsequent sync succeeds.
+    for (const scenario of [
+        { name: "profile-read", talent: "Talent_Core_JinxAM", level: 16, xp: 12025 },
+        { name: "sync-emit", talent: "Talent_Core_DodgeAM", level: 16, xp: 12025 },
+    ] as const) {
+        ensureProfile(91).experiencePoints = scenario.xp;
+        ensureProfile(91).level = scenario.level;
+        ensureProfile(91).talentPoints = 2;
+        purchaseWarnings.length = 0;
+        const eventsBefore = purchaseEmitted.filter((e) => e.name === "hmp:progression:talentChanged").length;
+        const rollbacksStart = charEvents.filter((e) => e.name === "hmp-progression:request" && JSON.parse(e.payload).operation === "remove").length;
+
+        const savedProfileFn = purchaseRepo.profile;
+        const savedEmitFn = buyer.emit!;
+        let committed = false;
+        purchaseRepo.purchaseTalent = async (mutation, req) => {
+            const res = await origPurchase(mutation, req);
+            committed = true;
+            return res;
+        };
+        if (scenario.name === "profile-read") {
+            purchaseRepo.profile = async (id) => {
+                if (committed) throw new Error("post-commit profile read failed");
+                return savedProfileFn(id);
+            };
+        } else {
+            buyer.emit = (name: string, payload: string) => {
+                if (committed && name === "hmp-progression:sync") throw new Error("post-commit sync emit failed");
+                savedEmitFn(name, payload);
+            };
+        }
+
+        const purchased = await purchaseService.talents.purchase(buyer, scenario.talent, { resource: "test" });
+        assert.equal(purchased.talentId, scenario.talent, `${scenario.name}: committed purchase resolves`);
+        assert.equal(ensureProfile(91).talentPoints, 1, `${scenario.name}: spends exactly one point`);
+        assert.equal(
+            purchaseEmitted.filter((e) => e.name === "hmp:progression:talentChanged").length,
+            eventsBefore + 1,
+            `${scenario.name}: talentChanged emits exactly once`,
+        );
+        assert.equal(purchaseWarnings.length, 1, `${scenario.name}: sync failure stays visibly logged`);
+        assert.match(purchaseWarnings[0], /synchronization failed/i);
+        assert.equal(
+            charEvents.filter((e) => e.name === "hmp-progression:request" && JSON.parse(e.payload).operation === "remove").length,
+            rollbacksStart,
+            `${scenario.name}: no rollback remove for committed purchase`,
+        );
+
+        purchaseRepo.purchaseTalent = origPurchase;
+        purchaseRepo.profile = savedProfileFn;
+        buyer.emit = savedEmitFn;
+
+        // Retrying the already-committed purchase charges no second point and emits no duplicate talentChanged.
+        const retried = await purchaseService.talents.purchase(buyer, scenario.talent, { resource: "test" });
+        assert.equal(retried.talentId, scenario.talent);
+        assert.equal(ensureProfile(91).talentPoints, 1, `${scenario.name}: retry charges no second point`);
+        assert.equal(
+            purchaseEmitted.filter((e) => e.name === "hmp:progression:talentChanged").length,
+            eventsBefore + 1,
+            `${scenario.name}: retry emits no duplicate talentChanged`,
+        );
+
+        // Subsequent progression.sync succeeds and delivers the committed talent.
+        const syncsBefore = charEvents.filter((e) => e.name === "hmp-progression:sync").length;
+        await purchaseService.progression.sync(buyer);
+        assert.equal(charEvents.filter((e) => e.name === "hmp-progression:sync").length, syncsBefore + 1);
+        const latestSync = JSON.parse(charEvents.filter((e) => e.name === "hmp-progression:sync").at(-1)!.payload) as { talents: Array<{ id: string; status: string }> };
+        assert.ok(latestSync.talents.some((t) => t.id === scenario.talent && t.status === "owned"), `${scenario.name}: re-sync includes committed talent`);
+    }
+
+    // Repository transaction re-checks the level requirement atomically under FOR UPDATE.
+    const txProfile = { character_id: 91, experience_points: 2195, native_level: 5, talent_points: 2, revision: 1, applied_revision: 1, created_at: "now", updated_at: "now" };
+    const txClient = {
+        update: async () => 1,
+        single: async (sql: string) => {
+            if (sql.includes("FROM hmp_progression_profiles")) return { ...txProfile };
+            return null;
+        },
+    };
+    const txRepo = repositoryModule.createRepository({
+        ...txClient,
+        transaction: (work: (client: typeof txClient) => Promise<unknown>) => work(txClient),
+    } as never);
+    await assert.rejects(
+        txRepo.purchaseTalent(
+            { characterId: 91, talentId: "Talent_Core_ProtegoBlast", level: 1, status: "owned", acquisition: "purchase", actorCharacterId: null, resource: "test", reason: "" },
+            22,
+        ),
+        /requires level 22/i,
+    );
+    await purchaseService.stop();
 }
 
 void run();

@@ -163,11 +163,14 @@ function createRepository(database: Database): ProgressionRepository {
             return (await talent(mutation.characterId, mutation.talentId, tx, true))!;
         });
     }
-    async function purchaseTalent(mutation: TalentMutation): Promise<HmpManagedTalent> {
+    async function purchaseTalent(mutation: TalentMutation, levelRequirement?: number): Promise<HmpManagedTalent> {
         return database.transaction(async (tx) => {
             const existing = await talent(mutation.characterId, mutation.talentId, tx, true);
             if (existing?.status === "owned") return existing;
             const current = await profile(mutation.characterId, tx, true);
+            if (levelRequirement !== undefined && current.level < levelRequirement) {
+                throw new Error(`Talent '${mutation.talentId}' requires level ${levelRequirement} (character is level ${current.level})`);
+            }
             if (current.talentPoints < 1) throw new Error("No Foundations talent points are available");
             await writeTalent(tx, { ...mutation, status: "owned", acquisition: "purchase" });
             await tx.update("UPDATE hmp_progression_profiles SET talent_points = talent_points - 1, revision = revision + 1 WHERE character_id = ?", [mutation.characterId]);

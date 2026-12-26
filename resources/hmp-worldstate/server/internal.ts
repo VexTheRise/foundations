@@ -3,12 +3,17 @@ import type { HmpLogger } from "../../hmp-lib/types";
 import type { HmpMySQL, HmpMySQLMigration } from "../../hmp-mysql/types";
 import type { HmpWorldStateEntry, HmpWorldStatePlayer, HmpWorldStateServer } from "../types";
 
+export const DEFAULT_MAX_ENTRIES = 100000;
+
 export interface WorldStateConfig {
     command: string;
     enableCommands: boolean;
     adminGroups: Array<{ key: string; minimumGrade?: number }>;
     breakables: {
         enabled: boolean;
+        requireCharacter: boolean;
+        /** Client reports can update existing objects after this size is reached. */
+        maxEntries: number;
         /** Client reports accepted per player inside `windowMs`; a flood past it is dropped. */
         reportLimit: { limit: number; windowMs: number };
     };
@@ -46,6 +51,7 @@ export interface WorldStateDependencies<P extends HmpWorldStatePlayer> {
 export interface WorldStateService<P extends HmpWorldStatePlayer> extends Omit<HmpWorldStateServer<P>, "commonRooms"> {
     /** Runs migrations and loads the store once; later calls return the same promise. */
     ready(): Promise<void>;
+    entryCount(name: string): number;
     forget(player: P): boolean;
     stop(): Promise<void>;
 }

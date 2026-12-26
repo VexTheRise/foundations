@@ -1,6 +1,6 @@
 import type { HmpLibServer } from "../../hmp-lib/types";
 import type { HmpWorldStatePlayer } from "../types";
-import type { WorldStateConfig } from "./internal";
+import { DEFAULT_MAX_ENTRIES, type WorldStateConfig } from "./internal";
 
 function cleanId(value: unknown, label: string): string {
     const result = String(value || "").trim();
@@ -21,7 +21,10 @@ function loadConfig(Hmp: HmpLibServer<HmpWorldStatePlayer>, options: { env?: Nod
         command: "worldstate",
         enableCommands: true,
         adminGroups: [{ key: "admin", minimumGrade: 1 }],
-        breakables: { enabled: true, reportLimit: { limit: 20, windowMs: 10000 } },
+        breakables: {
+            enabled: true, requireCharacter: true, maxEntries: DEFAULT_MAX_ENTRIES,
+            reportLimit: { limit: 20, windowMs: 10000 },
+        },
         commonRooms: { enabled: true },
     };
     const loaded = Hmp.config.load<WorldStateConfig & Record<string, unknown>>(env.HMP_WORLDSTATE_CONFIG || "data/hmp-worldstate.json", {
@@ -39,11 +42,14 @@ function loadConfig(Hmp: HmpLibServer<HmpWorldStatePlayer>, options: { env?: Nod
     const rawLimit = rawBreakables.reportLimit && typeof rawBreakables.reportLimit === "object" ? rawBreakables.reportLimit : defaults.breakables.reportLimit;
     const breakables = {
         enabled: rawBreakables.enabled !== false,
+        requireCharacter: rawBreakables.requireCharacter !== false,
+        maxEntries: positiveInt(rawBreakables.maxEntries, defaults.breakables.maxEntries, "breakables.maxEntries"),
         reportLimit: {
             limit: positiveInt(rawLimit.limit, defaults.breakables.reportLimit.limit, "breakables.reportLimit.limit"),
             windowMs: positiveInt(rawLimit.windowMs, defaults.breakables.reportLimit.windowMs, "breakables.reportLimit.windowMs"),
         },
     };
+    if (breakables.maxEntries > DEFAULT_MAX_ENTRIES) throw new TypeError(`breakables.maxEntries exceeds the system limit of ${DEFAULT_MAX_ENTRIES}`);
     const rawCommonRooms = loaded.commonRooms && typeof loaded.commonRooms === "object" ? loaded.commonRooms : defaults.commonRooms;
     const commonRooms = { enabled: rawCommonRooms.enabled !== false };
     return { command, enableCommands, adminGroups, breakables, commonRooms };

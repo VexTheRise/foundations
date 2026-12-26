@@ -165,7 +165,9 @@ needs, and the server logs one warning.
 - `status()`
 
 Runtime registrations require a `resource` owner and are removed when that resource stops. Database
-overrides intentionally remain because they represent server-owner curation.
+overrides intentionally remain because they represent server-owner curation. Client synchronization
+requests (`hmp-emotes:ready`, `aliases-request`, and `favorites-request`) are rate-limited per player
+(6 per 10 seconds, reset on disconnect and session end). Server-initiated updates are unaffected.
 
 ## Replaceable UI
 

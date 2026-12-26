@@ -51,14 +51,23 @@ Copy `examples/config/data/hmp-worldstate.json` to `<server-root>/data/hmp-world
   "adminGroups": [{ "key": "admin", "minimumGrade": 1 }],
   "breakables": {
     "enabled": true,
+    "requireCharacter": true,
     "reportLimit": { "limit": 20, "windowMs": 10000 }
   },
   "commonRooms": { "enabled": true }
 }
 ```
 
-`reportLimit` caps how many repair/break reports one player may send inside `windowMs`; a flood past it is
-dropped. `HMP_WORLDSTATE_CONFIG`, `HMP_WORLDSTATE_COMMAND` and `HMP_WORLDSTATE_COMMANDS` override the file
+Client reports require a ready core session and, by default, an active character. Servers that play
+without character selection can set `requireCharacter` to `false`. Joining players still receive the snapshot.
+
+- `reportLimit` covers all reports per player.
+- `maxEntries` is optional and defaults to the system ceiling of 100000. Once stored objects and
+  pending additions reach this limit, the server logs a warning on the first refused addition.
+  Existing objects can still change. Lowering the limit keeps stored rows. Server writes retain
+  the system ceiling.
+
+`HMP_WORLDSTATE_CONFIG`, `HMP_WORLDSTATE_COMMAND` and `HMP_WORLDSTATE_COMMANDS` override the file
 path, command name and command enablement.
 
 ## Commands
@@ -131,6 +140,9 @@ primary key `(system_name, state_key)`, created by migration on first start.
 
 ## Known limits
 
+- The game client observes repairs and breaks. The server stores and distributes accepted reports
+  but cannot independently confirm the object or the action. Set `breakables.enabled` to `false`
+  to ignore client reports while keeping server-side writes available.
 - Only objects the game marks repairable are tracked.
 - A repair is attributed through the object's own repair record (its instigator), a break through a recent
   local spell; objects broken by NPCs or physics stay client-local.
