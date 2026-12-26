@@ -10,14 +10,33 @@ const webHandlers = new Map();
 const emittedToServer = [];
 const commands = new Map();
 const logger = { info() {}, warn() {}, error() {}, debug() {} };
+const businessRows = new Map();
+const auditRows = new Map();
+let nextAuditId = 1;
 const database = {
     transaction: async (work) => typeof work === "function" ? work(database) : [],
     migrate: async () => ({ applied: [], skipped: [1], currentVersion: 1 }),
-    update: async () => 1,
+    update: async (sql, params = []) => {
+        if (String(sql).includes("INSERT IGNORE INTO hmp_business")) {
+            businessRows.set(params[0], { id: params[0], job_id: params[1], label: params[2], currency_id: params[3], enabled: params[4], created_at: new Date(0), updated_at: new Date(0) });
+        }
+        return 1;
+    },
     query: async () => [],
-    single: async () => null,
+    single: async (sql, params = []) => {
+        if (String(sql).includes("FROM hmp_business WHERE id = ?")) return businessRows.get(params[0]) || null;
+        if (String(sql).includes("FROM hmp_business_audit WHERE id = ?")) return auditRows.get(params[0]) || null;
+        return null;
+    },
     scalar: async () => null,
-    insert: async () => 1,
+    insert: async (sql, params = []) => {
+        if (String(sql).includes("INTO hmp_business_audit")) {
+            const id = nextAuditId++;
+            auditRows.set(id, { id, business_id: params[0], shop_id: params[1], offer_id: params[2], action: params[3], actor_character_id: params[4], before_json: params[5], after_json: params[6], reason: params[7], created_at: new Date(0) });
+            return id;
+        }
+        return 1;
+    },
 };
 global.Exports = { register: (name, value) => exportsSeen.set(name, value) };
 global.Imports = { get: (name) => {
@@ -31,15 +50,43 @@ global.Imports = { get: (name) => {
         input: { controls: { acquire: () => ({ release: () => true }) } },
     };
     if (name === "hmp-mysql") return database;
-    if (name === "hmp-core") return { characters: { active: () => ({ id: 1 }) }, groups: { has: async () => true, staff: async () => true } };
-    if (name === "hmp-inventory") return { items: { get: () => null, list: () => [] }, inventory: { count: async () => 0, has: async () => false, add: async (_p, _n, amount) => amount, remove: async (_p, _n, amount) => amount } };
+    if (name === "hmp-core") return { characters: { active: () => ({ id: activeChar }) }, groups: { has: async () => true, staff: async () => true } };
+    if (name === "hmp-inventory") return {
+        items: { get: (id) => id === "custom:tonic" ? { name: id, label: "Tonic", native: false } : null, list: () => [] },
+        inventory: {
+            count: async () => 0,
+            has: async () => false,
+            add: async (target, _n, amount) => {
+                const charId = typeof target === "number" ? target : activeChar;
+                inventoryAdds.push({ charId, amount });
+                return amount;
+            },
+            remove: async (_p, _n, amount) => amount,
+        },
+    };
     if (name === "hmp-interact") return { register: () => () => true };
     if (name === "hmp-ui") return { notify: () => true, context: async () => null, input: async () => null, alert: async () => null, close: () => true };
     if (name === "hmp-banking") return { accounts: { personal: async () => ({ id: 1, balance: 0 }), organization: async () => null }, organizations: { register: () => () => true, get: () => null }, currencies: { get: () => ({ id: "galleons", label: "Galleons" }), list: () => [] }, transactions: { transfer: async () => ({ status: "completed" }) } };
-    if (name === "hmp-shops") return { shops: { register: () => () => true }, currencies: { register: () => () => true }, stock: { get: async () => 0, set: async (_s, _o, q) => q, adjust: async () => 0 } };
-    if (name === "hmp-jobs") return { jobs: { get: () => null, list: () => [] }, permissions: { has: async () => false }, duty: { list: () => [], toggle: async () => null }, employment: { employees: async () => [] } };
+    if (name === "hmp-shops") return {
+        shops: { register: () => () => true },
+        currencies: { register: () => () => true },
+        stock: {
+            get: async () => shelfStock,
+            set: async (_s, _o, q) => { shelfStock = q; return q; },
+            adjust: async (_s, _o, delta) => {
+                if (onStockAdjust) await onStockAdjust(delta);
+                shelfStock += delta;
+                return shelfStock;
+            },
+        },
+    };
+    if (name === "hmp-jobs") return { jobs: { get: (id) => id === "pippins" ? { id: "pippins", group: "job:pippins", grades: [], banking: null } : null, list: () => [] }, permissions: { has: async (target) => (typeof target === "number" ? target : activeChar) === 1 }, duty: { list: () => [], toggle: async () => null }, employment: { employees: async () => [] } };
     throw new Error(`Unexpected import ${name}`);
 } };
+let activeChar = 1;
+let shelfStock = 5;
+let onStockAdjust = null;
+const inventoryAdds = [];
 global.Events = { on: (name, handler) => handlers.set(name, handler), onClient: (name, handler) => clientHandlers.set(name, handler), emit() {} };
 global.PlayerManager = { getById: () => null };
 
@@ -48,6 +95,7 @@ assert.deepStrictEqual([...exportsSeen.keys()], ["businesses", "shops", "offers"
 assert.ok(handlers.has("hmp:jobs:duty"));
 assert.ok(handlers.has("hmp:shop:purchased"));
 assert.ok(handlers.has("playerDisconnect"));
+assert.ok(handlers.has("hmp:character:may-switch"));
 assert.ok(handlers.has("resourceStop"));
 assert.ok(handlers.has("chatCommand"));
 assert.ok(clientHandlers.has("hmp-business:action"));
@@ -55,6 +103,37 @@ assert.strictEqual(exportsSeen.get("status")().state, "starting");
 const manager = { id: 5, sent: [], emit(name, payload) { this.sent.push({ name, payload }); } };
 // A rejection nothing handles stops the resource on the host, and fails this test: Node ends the process with an error.
 const screenAction = commands.get("business")({ player: manager, args: [], reply() {} }).then(async () => {
+    // Positive control: a normal withdraw increments inventoryAdds for char 1 and decrements shelf stock.
+    await exportsSeen.get("businesses").create({ id: "pippins", jobId: "pippins", label: "Pippins" });
+    await exportsSeen.get("shops").add("pippins", { id: "hogsmeade", position: { x: 0, y: 0, z: 0 } });
+    await exportsSeen.get("offers").set("pippins", "hogsmeade", { id: "tonic", item: "custom:tonic", buyPrice: 20, stock: 5 });
+    activeChar = 1;
+    shelfStock = 5;
+    inventoryAdds.length = 0;
+    assert.strictEqual(await exportsSeen.get("stock").withdraw(manager, "pippins", "hogsmeade", "tonic", 1), 4);
+    assert.deepStrictEqual(inventoryAdds, [{ charId: 1, amount: 1 }], "positive control must record inventory add");
+    const withdrawAudits = () => [...auditRows.values()].filter((row) => row.action === "stock.withdraw");
+    assert.strictEqual(withdrawAudits().length, 1, "positive control must record stock.withdraw audit");
+
+    // Switching characters while withdraw waits must be denied by may-switch and abort without delivering to char 2.
+    let releaseAdjust;
+    const atAdjust = new Promise((resolve) => {
+        onStockAdjust = (delta) => delta < 0 ? (resolve(), new Promise((done) => { releaseAdjust = done; })) : undefined;
+    });
+    const pending = exportsSeen.get("stock").withdraw(manager, "pippins", "hogsmeade", "tonic", 2);
+    await atAdjust;
+    const denied = [];
+    handlers.get("hmp:character:may-switch")({ player: manager, deny: (reason) => denied.push(reason) });
+    assert.strictEqual(denied.length, 1, "hmp:character:may-switch must deny while stock movement is active");
+    activeChar = 2;
+    releaseAdjust();
+    await assert.rejects(pending, (error) => error?.code === "HMP_BUSINESS_CHARACTER");
+    assert.strictEqual(inventoryAdds.filter((entry) => entry.charId === 2).length, 0, "switched character must not receive items");
+    assert.strictEqual(shelfStock, 4, "aborted withdraw must restore shelf stock");
+    assert.strictEqual(withdrawAudits().length, 1, "aborted withdraw must not write a stock.withdraw audit");
+    onStockAdjust = null;
+    activeChar = 1;
+
     manager.sent.length = 0;
     clientHandlers.get("hmp-business:action")(manager, JSON.stringify({ action: { toString: null } }));
     await new Promise((resolve) => setImmediate(resolve));

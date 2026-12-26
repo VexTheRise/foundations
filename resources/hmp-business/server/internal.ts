@@ -145,6 +145,13 @@ export interface ShopTradeEvent {
     transaction: { reference: string; totalPrice: number; direction: "buy" | "sell" };
 }
 
+/** The `hmp:character:may-switch` request from `hmp-characters`. */
+export interface SwitchRequest {
+    player: Player;
+    /** Missing in Foundations 0.16 and older, whose `hmp-characters` cannot be refused from another resource. */
+    deny?(reason?: string): void;
+}
+
 export interface BusinessService extends HmpBusinesses<Player> {
     start(): Promise<void>;
     /** Insert data-declared businesses that do not exist yet. Resolves to how many were created. */
@@ -155,6 +162,7 @@ export interface BusinessService extends HmpBusinesses<Player> {
     onPurchased(event: ShopTradeEvent): Promise<void>;
     onSold(event: ShopTradeEvent): void;
     onResourceStart(name?: string): void;
+    maySwitch(request: SwitchRequest): boolean;
     disconnect(player: Player): boolean;
     stop(): Promise<void>;
 }
