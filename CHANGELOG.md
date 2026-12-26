@@ -7,6 +7,9 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-doors` limits client ready requests to three per player every ten seconds and drops the
+  player's sync state on disconnect. `hmp-emotes` shares a six-request budget across ready, alias
+  and favourite requests in the same interval. Server-initiated updates remain independent.
 - `hmp-shops` cancels a trade if a player opens the menu at a counter and leaves its range before
   the transaction starts. Commands, quests and NPCs can still open the same shop remotely.
 ### Changed
