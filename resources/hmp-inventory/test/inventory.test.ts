@@ -952,7 +952,7 @@ test("a write that failed may still have landed, so the rows before it are writt
     assert.deepStrictEqual(stored, [potion(3)]);
 });
 
-test("a character loaded again before its last write lands has its rows written behind that write", async () => {
+test("a relog restores the newest queued inventory and saves later changes behind it", async () => {
     const gates: Array<() => void> = [];
     const writes: number[] = [];
     const { bridge, inventory, player, setLoad } = changedReportHarness({
@@ -962,21 +962,58 @@ test("a character loaded again before its last write lands has its rows written 
     setLoad(async () => [potion(3)]);
     await bridge.attach(player, { id: 9 });
     inventory.rows = [potion(2)];
-    const unloading = bridge.save(player, { id: 9 });
+    const first = bridge.save(player, { id: 9 });
+    await new Promise((resolve) => setImmediate(resolve));
+    inventory.rows = [potion(5)];
+    const latest = bridge.save(player, { id: 9 });
     bridge.detach(player);
-    // The load reads the database before the unload's write reaches it.
+    await bridge.attach(player, { id: 10 });
+    assert.deepStrictEqual(inventory.rows, [potion(3)], "another character still loads its own rows");
+    bridge.detach(player);
     await bridge.attach(player, { id: 9 });
+    assert.deepStrictEqual(inventory.rows, [potion(5)], "the database still holds the old count");
+    inventory.rows = [potion(6)];
     const saving = bridge.save(player, { id: 9 });
+    let flushed = false;
+    const draining = bridge.flush().then(() => { flushed = true; });
     await new Promise((resolve) => setImmediate(resolve));
     gates.shift()!();
-    await unloading;
+    await first;
     await new Promise((resolve) => setImmediate(resolve));
+    assert.strictEqual(flushed, false, "flush still waits for the newest rows");
     gates.shift()!();
-    await saving;
-    assert.deepStrictEqual(writes, [2, 3], "the rows now in play end up in the database");
+    await Promise.all([latest, saving, draining]);
+    assert.deepStrictEqual(writes, [2, 6], "the rows now in play end up in the database");
+    assert.strictEqual(bridge.status().pendingWrites, 0);
 });
 
-test("a relog cannot mark old rows as stored when an unload commits but loses its reply", async () => {
+test("a relog retries the restored rows after a failed write", async () => {
+    const potion = (count: number) => ({ itemId: "WoundCleaning", holder: "HealthPotionStorage", count, kind: "item" as const });
+    for (const sync of [true, false]) {
+        let calls = 0;
+        const { bridge, inventory, player, release } = changedReportHarness({
+            saveNative: (_id, rows) => {
+                if (++calls > 1) return Promise.resolve(rows);
+                if (sync) throw new Error("write refused");
+                return Promise.reject(new Error("write refused"));
+            },
+        });
+        release([potion(2)]);
+        await bridge.attach(player, { id: 9 });
+        inventory.rows = [potion(5)];
+        const failed = assert.rejects(bridge.save(player), /write refused/);
+        bridge.detach(player);
+        await bridge.attach(player, { id: 9 });
+        await failed;
+        assert.strictEqual(bridge.status().pendingWrites, 0);
+        assert.deepStrictEqual(inventory.rows, [potion(5)]);
+        await bridge.save(player);
+        await bridge.save(player);
+        assert.strictEqual(calls, 2, "retry once, then skip the unchanged rows");
+    }
+});
+
+test("a relog cannot mark pending rows as stored when an unload commits but loses its reply", async () => {
     const potion = (count: number) => ({ itemId: "WoundCleaning", holder: "HealthPotionStorage", count, kind: "item" as const });
     for (const failDuringLoad of [true, false]) {
         let stored: HmpNativeInventoryRow[] = [potion(3)];
@@ -999,20 +1036,43 @@ test("a relog cannot mark old rows as stored when an unload commits but loses it
         const failed = assert.rejects(bridge.save(player, { id: 9 }), /lost commit reply/);
         bridge.detach(player);
         await new Promise((resolve) => setImmediate(resolve));
-        setLoad(async () => {
-            const rows = stored;
-            if (failDuringLoad) { commit(); await failed; }
-            return rows;
-        });
-        await bridge.attach(player, { id: 9 });
+        const attaching = bridge.attach(player, { id: 9 });
+        if (failDuringLoad) { commit(); await failed; }
+        await attaching;
         if (!failDuringLoad) { commit(); await failed; }
         assert.deepStrictEqual(stored, [potion(2)]);
-        assert.deepStrictEqual(inventory.rows, [potion(3)]);
+        assert.deepStrictEqual(inventory.rows, [potion(2)]);
         await bridge.save(player, { id: 9 });
         assert.deepStrictEqual(stored, inventory.rows);
         await bridge.save(player, { id: 9 });
         assert.strictEqual(writes, 2);
     }
+});
+
+test("a relog during a save does not carry the old connection's revision into the new one", async () => {
+    const potion = (count: number) => ({ itemId: "WoundCleaning", holder: "HealthPotionStorage", count, kind: "item" as const });
+    const writes: number[] = [];
+    let finish!: () => void;
+    const { bridge, inventory, player, release, setRevision } = changedReportHarness({
+        saveNative: async (_id, rows) => {
+            if (!writes.length) await new Promise<void>((resolve) => { finish = resolve; });
+            writes.push(rows[0].count);
+            return rows;
+        },
+    });
+    release([potion(2)]);
+    await bridge.attach(player, { id: 9 });
+    inventory.rows = [potion(5)];
+    const unloading = bridge.save(player);
+    bridge.detach(player);
+    await new Promise((resolve) => setImmediate(resolve));
+    setRevision(0);
+    await bridge.attach(player, { id: 9 });
+    finish();
+    await unloading;
+    inventory.rows = [potion(6)]; // revision 2 again, this time on the new connection
+    await bridge.save(player);
+    assert.deepStrictEqual(writes, [5, 6]);
 });
 
 test("nothing is kept for a character that unloaded, though its last write lands after", async () => {

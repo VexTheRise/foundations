@@ -110,9 +110,11 @@ function createNativeBridge(options: { repository: Repository; core: Core; logge
     let warnedGearCapacity = false;
     const active = new Map<number, number>();
     const loading = new Set<number>();
-    const writes = new Map<number, Promise<HmpNativeInventoryRow[]>>();
-    // A save still waiting its turn is the last in its chain, so it takes newer rows instead of queueing another.
-    const waiting = new Map<number, { rows: NativeRowInternal[]; revision?: unknown }>();
+    // Keep the newest snapshot until its write settles. A relog can reach the character before MySQL does.
+    const writes = new Map<number, {
+        snapshot: { rows: NativeRowInternal[]; revision?: unknown; started: boolean };
+        done: Promise<HmpNativeInventoryRow[]>;
+    }>();
     // Players whose live rows may not be their character's: set by an attach until its replace lands, so a failed
     // load or replace never saves the previous character's (or the pre-join) rows. The value says whether we warned.
     const unattached = new Map<number, boolean>();
@@ -138,32 +140,31 @@ function createNativeBridge(options: { repository: Repository; core: Core; logge
     }
 
     function queueSave(characterId: number, rows: unknown, revision?: unknown): Promise<HmpNativeInventoryRow[]> {
-        const queued = waiting.get(characterId);
         const tail = writes.get(characterId);
-        if (queued && tail) {
-            queued.rows = sanitizeRows(rows);
-            queued.revision = revision;
-            return tail;
+        if (tail && !tail.snapshot.started) {
+            tail.snapshot.rows = sanitizeRows(rows);
+            tail.snapshot.revision = revision;
+            return tail.done;
         }
-        const pending = { rows: sanitizeRows(rows), revision };
+        const pending = { rows: sanitizeRows(rows), revision, started: false };
         const held = stored.get(characterId);
         if (!tail && held?.digest === digest(pending.rows)) {
             held.revision = revision;
             return Promise.resolve(pending.rows);
         }
-        const next: Promise<HmpNativeInventoryRow[]> = (tail || Promise.resolve()).catch(() => {}).then(async () => {
-            waiting.delete(characterId);
+        const next: Promise<HmpNativeInventoryRow[]> = (tail?.done || Promise.resolve()).catch(() => {}).then(async () => {
+            pending.started = true;
             stored.delete(characterId);
             const saved = await repository.saveNative(characterId, pending.rows);
-            if (attached(characterId)) stored.set(characterId, { digest: digest(pending.rows), revision: pending.revision });
+            if (writes.get(characterId)?.snapshot === pending && attached(characterId)) {
+                stored.set(characterId, { digest: digest(pending.rows), revision: pending.revision });
+            }
             return saved;
         });
-        waiting.set(characterId, pending);
-        writes.set(characterId, next);
-        next.then(
-            () => { if (writes.get(characterId) === next) writes.delete(characterId); },
-            () => { if (writes.get(characterId) === next) writes.delete(characterId); },
-        );
+        const entry = { snapshot: pending, done: next };
+        writes.set(characterId, entry);
+        const cleanup = () => { if (writes.get(characterId) === entry) writes.delete(characterId); };
+        next.then(cleanup, cleanup);
         return next;
     }
 
@@ -197,8 +198,10 @@ function createNativeBridge(options: { repository: Repository; core: Core; logge
         unattached.set(player.id, false);
         try {
             const id = Number(character.id);
-            const writing = writes.has(id);
-            const rows = sanitizeRows(await repository.loadNative(character.id));
+            const writing = writes.get(id);
+            // Revisions belong to a connection. The next one can reuse a revision for different rows.
+            if (writing) writing.snapshot.revision = undefined;
+            const rows = sanitizeRows(writing?.snapshot.rows ?? await repository.loadNative(character.id));
             applyGearCapacity(player);
             const replaced = await callbackCall(player, "replace", rows);
             // The authoritative rows are this character's from here, whether or not the client confirms them.
@@ -280,7 +283,7 @@ function createNativeBridge(options: { repository: Repository; core: Core; logge
     }
 
     async function flush(): Promise<void> {
-        await Promise.allSettled([...writes.values()]);
+        await Promise.allSettled([...writes.values()].map((entry) => entry.done));
     }
 
     return Object.freeze({ list, attach, save, onUpdated, onChanged, detach, give, remove, use, setGearCapacity, gearCapacity, flush, sanitizeRows, status: () => ({ active: active.size, pendingWrites: writes.size }) });

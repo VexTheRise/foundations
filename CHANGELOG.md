@@ -20,6 +20,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
   `maxEntries` cap applies to new objects and logs a warning once when it blocks an addition.
 ### Fixed
 
+- `hmp-inventory` restores the latest native inventory when a character rejoins during a save.
+  A quick reconnect could load older rows and save them back over items the player just earned.
 - `hmp-quidditch` clears a player's last position and Snitch hold when the position cannot be read
   or a coordinate is not finite. Throwing the Quaffle resumes with the next valid position.
 - `hmp-progression` checks level and available spell unlocks for built-in talent purchases and
