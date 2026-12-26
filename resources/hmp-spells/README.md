@@ -239,7 +239,8 @@ Events.on("hmp:spells:lesson", (outcome) => { /* outcome.status, outcome.failure
 completed lesson grants the spell through `grants.grant` with the offer's context, so
 `hmp:spells:granted` follows, as long as the player is still on the character it was offered to.
 `hmp:spells:lesson` reports every outcome: `completed`, `cancelled` (the player closed it, or
-`lessons.cancel` withdrew it), or `failed`. Disconnecting drops a pending offer.
+`lessons.cancel` withdrew it), or `failed`. Its `character` is the one the lesson was offered to, also when the
+player has switched since. Disconnecting drops a pending offer.
 
 The host tells only the client that a lesson was completed, so a modified client can skip the lesson
 itself. It still learns only what the server offered: the server decides what can be learned, and

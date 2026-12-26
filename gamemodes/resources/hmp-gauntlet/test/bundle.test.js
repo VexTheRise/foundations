@@ -46,15 +46,16 @@ let npcsStopped = false;
 const definitions = [];
 const lifecycle = [];
 let session = null;
+const member = (player) => ({ playerId: player.id, nickname: player.nickname, characterId: player.id * 10, characterName: `Character ${player.id}` });
 const activities = {
     definitions: { register: (definition) => { definitions.push(definition); return async () => 1; } },
     sessions: {
         create: async (player, activityId, input) => {
-            session = { id: `session-${lifecycle.length}`, activityId, leaderPlayerId: player.id, participants: [{ playerId: player.id }], input };
+            session = { id: `session-${lifecycle.length}`, activityId, leaderPlayerId: player.id, participants: [member(player)], input };
             lifecycle.push({ type: "create", id: session.id });
             return session;
         },
-        join: async (player, id) => { session.participants.push({ playerId: player.id }); lifecycle.push({ type: "join", id }); return session; },
+        join: async (player, id) => { session.participants.push(member(player)); lifecycle.push({ type: "join", id }); return session; },
         start: async (id) => { lifecycle.push({ type: "start", id }); return session; },
         complete: async (id, result) => { lifecycle.push({ type: "complete", id, result }); return session; },
         cancel: async (id, context) => { lifecycle.push({ type: "cancel", id, reason: context.reason }); return session; },
@@ -63,6 +64,7 @@ const activities = {
 };
 
 let nameFails = false;
+let boardFails = false;
 const board = new Map();
 const bests = new Map();
 const services = {
@@ -82,7 +84,7 @@ const services = {
     "hmp-interact": { register: () => { throw new Error("the altar is disabled by default"); } },
     "hmp-worldstate": {
         systems: { register: (name) => { assert.strictEqual(name, "gauntlet-board"); return () => true; } },
-        state: { get: (_system, key) => board.get(key) ?? null, set: async (_system, key, value) => { board.set(key, value); return true; } },
+        state: { get: (_system, key) => { if (boardFails) throw new Error("hmp-worldstate is stopped"); return board.get(key) ?? null; }, set: async (_system, key, value) => { board.set(key, value); return true; } },
     },
     "hmp-npcs": npcs,
 };
@@ -213,7 +215,7 @@ async function runServer() {
     const before = completions();
     serverHandlers.get("playerDied")(guest, null);
     assert.strictEqual(completions(), before, "one fighter is still up");
-    session.participants = [{ playerId: guest.id }];
+    session.participants = [member(guest)];
     serverHandlers.get("hmp:activities:left")({ session });
     await tick();
     assert.strictEqual(completions(), before + 1, "the run went on with nobody up");
@@ -286,6 +288,60 @@ async function runServer() {
     assert.deepStrictEqual([lifecycle.at(-1).type, lifecycle.at(-1).result], ["complete", { won: false, score: 1, wave: 1 }]);
     assert.deepStrictEqual(host.sent.at(-1), { event: "hmp-gauntlet:hud", payload: { active: false } });
     assert.strictEqual(intervals.size, 0);
+
+    // The last fighter leaves the server. hmp-activities cancels the session it empties, and the player can no longer be
+    // named to another resource; the run counts all the same, for the character that fought it.
+    const cancelledBy = async (participants) => { serverHandlers.get("hmp:activities:cancelled")({ session: { ...session, participants }, reason: "disconnected" }); await tick(); };
+    from = spawned.length;
+    await solo();
+    bests.clear();
+    ended = completions();
+    for (const npc of spawned.slice(from, from + 3)) serverHandlers.get("npcDied")(npc.id);
+    let calls = lifecycle.length;
+    nameFails = true;
+    await cancelledBy([]);
+    nameFails = false;
+    assert.strictEqual(completions(), ended + 1, "a run nobody is left in never ended");
+    const deserted = emitted.at(-1).payload;
+    assert.deepStrictEqual([deserted.won, deserted.cancelled, deserted.score, deserted.host, deserted.participants, deserted.participantCount], [false, false, 3, "Player 1", [], 1]);
+    assert.deepStrictEqual([JSON.parse(board.get("normal:solo")).score, JSON.parse(board.get("normal:solo")).name], [3, "Player 1"]);
+    assert.deepStrictEqual(bests.get("10:hmp-gauntlet:bests"), { "normal:solo": { score: 3, wave: 1 } });
+    assert.strictEqual(lifecycle.length, calls, "an activity that has ended is not ended again");
+    assert.deepStrictEqual(spawned.slice(from).filter((npc) => !destroyed.some((entry) => entry.id === npc.id)), [], "enemies stayed behind");
+    assert.deepStrictEqual([intervals.size, host.sent.at(-1).payload], [0, { active: false }]);
+
+    // The host's /activities cancel is a stop: announced, not scored.
+    from = spawned.length;
+    await solo();
+    bests.clear();
+    ended = completions();
+    serverHandlers.get("npcDied")(spawned[from].id);
+    await cancelledBy(session.participants);
+    assert.strictEqual(completions(), ended + 1);
+    assert.deepStrictEqual([emitted.at(-1).payload.cancelled, emitted.at(-1).payload.score, board.size, bests.size], [true, 1, 0, 0]);
+
+    // A lobby was no run yet.
+    await gauntlet({ player: host, args: ["start"] });
+    await cancelledBy(session.participants);
+    assert.strictEqual(completions(), ended + 1);
+    await gauntlet({ player: host, args: ["status"] });
+    assert.strictEqual(host.messages.at(-1), "[GAUNTLET] idle");
+
+    // A leaderboard that cannot be read costs the record, not the resource: an unhandled rejection would stop it.
+    from = spawned.length;
+    await solo();
+    serverHandlers.get("npcDied")(spawned[from].id);
+    boardFails = true;
+    await cancelledBy([]);
+    boardFails = false;
+    assert.strictEqual(completions(), ended + 2);
+
+    // Stopping the resource ends the run it carries.
+    await solo();
+    calls = lifecycle.length;
+    serverHandlers.get("resourceStop")("hmp-gauntlet");
+    await tick();
+    assert.deepStrictEqual([completions(), emitted.at(-1).payload.cancelled, lifecycle.length, intervals.size], [ended + 3, true, calls, 0]);
 }
 
 function runClient() {

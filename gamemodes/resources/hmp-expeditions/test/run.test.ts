@@ -127,6 +127,36 @@ test("stores an in-game expedition one key per stage, and keeps the fastest clea
     assert.deepStrictEqual([store.get("cave"), kv.data.has(`${RECORDS_SYSTEM}/cave`)], [null, false]);
 });
 
+test("a party sees the last complete expedition until the editor publishes every stage", async () => {
+    const kv = memoryStore();
+    const store = createExpeditionStore({ store: kv, configured: [] });
+    const original = await store.save(ruins());
+    const edited = { ...original, experience: 400, stages: original.stages.map((stage) => ({ ...stage, y: 1500 })) };
+    const set = kv.set;
+    let resume!: () => void, reached!: () => void;
+    const blocked = new Promise<void>((resolve) => { resume = resolve; });
+    const started = new Promise<void>((resolve) => { reached = resolve; });
+    let writes = 0;
+    kv.set = async (...args) => {
+        if (++writes === 2) { reached(); await blocked; }
+        return set(...args);
+    };
+    const saving = store.save(edited);
+    await started;
+    const visible = store.get(original.id);
+    await assert.rejects(store.save(original), /try again/);
+    await assert.rejects(store.remove(original.id), /try again/);
+    await store.save({ ...ruins(), id: "other" });
+    assert.strictEqual(await store.remove("other"), true);
+    resume();
+    await saving;
+    assert.deepStrictEqual(visible, original);
+    assert.deepStrictEqual(store.get(original.id), edited);
+    assert.strictEqual(kv.data.size, edited.stages.length + 1);
+    assert.strictEqual(await store.remove(original.id), true);
+    assert.strictEqual(kv.data.size, 0);
+});
+
 test("overlapping finishes keep the fastest party and only announce improvements", async () => {
     const kv = memoryStore();
     const write = kv.set;

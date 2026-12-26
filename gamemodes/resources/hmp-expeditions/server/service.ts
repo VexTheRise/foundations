@@ -116,7 +116,8 @@ export function createExpeditionService(dependencies: ExpeditionDependencies) {
     }
 
     function inRun(party: Party): number[] {
-        return party.run ? [...party.run.party] : party.members.map((member) => member.playerId);
+        const ids = party.run ? [...party.run.party] : party.members.map((member) => member.playerId);
+        return ids.filter((id) => byPlayer.get(id) === party.sessionId);
     }
 
     function everyone(party: Party, message: string): void {
@@ -205,7 +206,10 @@ export function createExpeditionService(dependencies: ExpeditionDependencies) {
         party.timers.clear();
         clearNpcs(party);
         party.phase = "done";
-        for (const id of new Set([...party.members.map((member) => member.playerId), ...party.previousWorld.keys()])) letGo(party, id);
+        // Departed fighters were released on departure. Their player number may be in another run.
+        for (const id of new Set([...party.members.map((member) => member.playerId), ...party.previousWorld.keys()])) {
+            if (byPlayer.get(id) === party.sessionId) letGo(party, id);
+        }
         for (const [playerId, sessionId] of [...byPlayer]) if (sessionId === party.sessionId) byPlayer.delete(playerId);
         parties.delete(party.sessionId);
     }

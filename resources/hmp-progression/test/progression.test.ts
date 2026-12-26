@@ -253,8 +253,9 @@ async function run(): Promise<void> {
     let answer = () => {};
     let slowRead = Promise.resolve();
     const holdReads = () => { slowRead = new Promise<void>((resolve) => { answer = resolve; }); };
+    const stored = new Map([[1, 100], [2, 200]]);
     const switching = createProgressionService({
-        repository: { ...repository, profile: async (id: number) => { await slowRead; return { ...freshProfile(id), experiencePoints: id * 100 }; } },
+        repository: { ...repository, profile: async (id: number) => { const experiencePoints = stored.get(id)!; await slowRead; return { ...freshProfile(id), experiencePoints }; } },
         core: { characters: { active: hostActive }, sessions: { all: () => playing ? [{ player: switcher, character: playing }] : [] } } as never,
         events: { emit: () => undefined },
         logger: { info() {}, warn(message: string) { warnings.push(message); }, error() {} } as never,
@@ -275,6 +276,18 @@ async function run(): Promise<void> {
     await slowSync;
     assert.deepEqual(sent.map((entry) => [entry.characterId, entry.experiencePoints]), [[2, 200]], "the earlier character's progression reached the new one");
     assert.deepEqual(warnings, []);
+
+    // Two syncs of the same character: an older one that answers last does not bring the old experience back.
+    holdReads();
+    const olderSync = switching.characterLoaded(switcher);
+    await new Promise((resolve) => setImmediate(resolve));
+    stored.set(2, 250);
+    const answerOlder = answer;
+    slowRead = Promise.resolve();
+    await switching.characterLoaded(switcher);
+    answerOlder();
+    await olderSync;
+    assert.deepEqual(sent.splice(1).map((entry) => entry.experiencePoints), [250], "an older sync sent the experience from before a reward");
 
     // The same when they leave the server instead: the reward is stored, and nothing fails.
     holdReads();

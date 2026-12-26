@@ -95,26 +95,35 @@ function createProgressionService(dependencies: ProgressionDependencies): Progre
     function resource(value: unknown): string { return clean(value, "source resource", 64); }
     function reason(value: unknown): string { return String(value || "").trim().slice(0, 191); }
 
+    // The game applies whatever arrives last, so of a player's syncs under way only the newest is sent: an older, slower
+    // one has the experience from before a reward.
+    const syncing = new Map<number, symbol>();
     async function sync(player: Player) {
         await start();
         const id = playerId(player);
         const character = activeCharacter(player);
-        await repository.payLevels(character.id, config.maximumTalentPoints);
-        const profile = await repository.profile(character.id);
-        const talents = await repository.talents(character.id, true);
-        // The game applies whatever arrives last, so a slow read must not follow the player onto their next character.
-        // Asked by id: the player may be gone by now, and one who left cannot be passed to another resource.
-        if (core.characters.active(id)?.id !== character.id) return profile;
-        player.emit!("hmp-progression:sync", JSON.stringify({
-            characterId: character.id,
-            revision: profile.revision,
-            experiencePoints: profile.experiencePoints,
-            talentPoints: profile.talentPoints,
-            preserveTalentPoints: profile.appliedRevision >= profile.revision,
-            talents: talents.map((entry) => ({ id: entry.talentId, level: entry.level, status: entry.status })),
-        }));
-        syncedPlayers.add(id);
-        return profile;
+        const turn = Symbol();
+        syncing.set(id, turn);
+        try {
+            await repository.payLevels(character.id, config.maximumTalentPoints);
+            const profile = await repository.profile(character.id);
+            const talents = await repository.talents(character.id, true);
+            // Nor may a slow read follow the player onto their next character. Asked by id: the player may be gone by
+            // now, and one who left cannot be passed to another resource.
+            if (syncing.get(id) !== turn || core.characters.active(id)?.id !== character.id) return profile;
+            player.emit!("hmp-progression:sync", JSON.stringify({
+                characterId: character.id,
+                revision: profile.revision,
+                experiencePoints: profile.experiencePoints,
+                talentPoints: profile.talentPoints,
+                preserveTalentPoints: profile.appliedRevision >= profile.revision,
+                talents: talents.map((entry) => ({ id: entry.talentId, level: entry.level, status: entry.status })),
+            }));
+            syncedPlayers.add(id);
+            return profile;
+        } finally {
+            if (syncing.get(id) === turn) syncing.delete(id);
+        }
     }
 
     function draft(target: Player | number, operation: "add" | "set", rawAmount: number, options: HmpProgressionMutationOptions<Player>): RewardDraft {

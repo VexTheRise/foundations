@@ -163,8 +163,8 @@ MySQL can leave a pending row for an administrator to reconcile. The row records
 movement was applied, making that state observable instead of hiding it.
 
 Character switching is refused while a player-bound banking movement or native-cash exchange is
-active. An idle banking menu closes cleanly when the character changes, preventing one character's
-account context from leaking into the next session.
+active, for at most 10 seconds if the game never answers. An idle banking menu closes cleanly when the
+character changes, preventing one character's account context from leaking into the next session.
 
 Trusted administration code can inspect and explicitly resolve that evidence:
 

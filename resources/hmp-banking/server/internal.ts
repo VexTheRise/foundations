@@ -72,10 +72,17 @@ export interface BankingDependencies {
     now?: () => number;
 }
 
+/** The `hmp:character:may-switch` request from `hmp-characters`. */
+export interface SwitchRequest {
+    player: Player;
+    /** Missing in Foundations 0.16 and older, whose `hmp-characters` cannot be refused from another resource. */
+    deny?(reason?: string): void;
+}
+
 export interface BankingService extends HmpBanking<Player> {
     start(): Promise<void>;
     removeForResource(resource: string): number;
-    maySwitch(request: { player: Player; allow: boolean; reason?: string }): boolean;
+    maySwitch(request: SwitchRequest): boolean;
     disconnect(player: Player): boolean;
     stop(): Promise<void>;
 }

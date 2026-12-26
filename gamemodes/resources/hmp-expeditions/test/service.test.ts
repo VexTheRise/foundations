@@ -290,6 +290,31 @@ test("runs each party in a virtual world of its own, and gives the old one back"
     await shared.service.stop();
 });
 
+test("ending an expedition leaves a returning fighter's new countdown alone", async () => {
+    const { time, players, activities, service, finished } = setup({ instanced: true });
+    const [host, guest] = players;
+    await service.host(host, "ruins");
+    await service.join(guest);
+    await service.start(host);
+    time.advance(3000);
+    await activities.disconnect(guest);
+
+    const next = players[1] = { ...guest, sent: [], said: [], holds: [] };
+    const session = await service.host(next, "ruins");
+    await service.start(next);
+    const before = [next.virtualWorld, next.sent.length, next.holds.length];
+    await service.cancel(host);
+    await tick();
+    assert.strictEqual(finished.length, 1);
+    assert.deepStrictEqual([next.virtualWorld, next.sent.length, next.holds.length], before);
+    assert.strictEqual(activities.sessions.get(session.id)?.state, "running");
+    time.advance(3000);
+    await service.cancel(next);
+    assert.strictEqual(next.virtualWorld, 0);
+    assert.strictEqual(time.pending(), 0);
+    await service.stop(); await activities.stop();
+});
+
 test("a fighter who leaves is out; the last one leaving abandons the run", async () => {
     const context = setup();
     const { time, players: [p1, p2], service, finished } = context;
