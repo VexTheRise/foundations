@@ -33,7 +33,9 @@ const breakables = breakablesModule.attach(service);
 const commonRooms = config.commonRooms.enabled
     ? commonRoomsModule.attach(service, commonRoomsModule.nativeOf(typeof World === "undefined" ? null : World), logger)
     : commonRoomsModule.disabled<HmpWorldStatePlayer>();
-const reports = Hmp.rateLimit.create<number>({ limit: config.breakables.reportLimit.limit, windowMs: config.breakables.reportLimit.windowMs });
+const reports = Hmp.rateLimit.create<number>(config.breakables.reportLimit);
+let warnedFull = false;
+let pendingAdditions = 0;
 
 Exports.register("state", service.state);
 Exports.register("systems", service.systems);
@@ -64,18 +66,45 @@ Events.on("playerDisconnect", (player: HmpWorldStatePlayer) => {
     service.forget(player);
 });
 Events.on("hmp:character:loaded", (payload: unknown) => { const player = playerFromCharacterPayload(payload); if (player) safeSync(player); });
-Events.onClient("hmp-worldstate:breakable", (player: HmpWorldStatePlayer, raw: unknown) => {
-    if (!config.breakables.enabled) return;
+
+async function reportBreakable(player: HmpWorldStatePlayer, raw: unknown): Promise<void> {
+    const policy = config.breakables;
+    if (!policy.enabled || player.connected === false) return;
+    const session = core.sessions.get(player);
+    if (!session || (policy.requireCharacter && !session.character)) return;
     const report = breakablesModule.parseReport(raw);
     if (!report) { logger.warn(`Dropped malformed breakable report from #${player.id}`); return; }
     if (!reports.allow(Number(player.id))) return;
-    const id = player.id, name = player.nickname || `#${id}`;
-    breakables.set(report.uid, report.state, { actor: player })
-        .then((changed) => { if (changed) logger.info(`${name} ${report.state} object ${report.uid}${report.cls ? ` [${report.cls}]` : ""}`); })
-        .catch((error) => logger.warn(`Breakable report from #${id} rejected: ${messageOf(error)}`));
+
+    const name = player.nickname || `#${player.id}`;
+    const adding = breakables.get(report.uid) === null;
+    if (adding) {
+        // Reserve space before starting the write. The store counts only committed entries.
+        if (service.entryCount(breakablesModule.SYSTEM) + pendingAdditions >= policy.maxEntries) {
+            if (!warnedFull) {
+                warnedFull = true;
+                logger.warn(`breakables.maxEntries (${policy.maxEntries}) reached. New objects will not be recorded until space is available.`);
+            }
+            return;
+        }
+        pendingAdditions++;
+    }
+    try {
+        const changed = await breakables.set(report.uid, report.state, { actor: player });
+        if (changed) logger.info(`${name} ${report.state} object ${report.uid}${report.cls ? ` [${report.cls}]` : ""}`);
+    } finally {
+        if (adding) pendingAdditions--;
+    }
+}
+
+Events.onClient("hmp-worldstate:breakable", (player: HmpWorldStatePlayer, raw: unknown) => {
+    const id = player.id;
+    reportBreakable(player, raw).catch((error) => logger.warn(`Breakable report from #${id} rejected: ${messageOf(error)}`));
 });
 Events.on("resourceStop", async (name?: string) => {
     if (name && name !== "hmp-worldstate") return;
+    reports.clear();
+    readies.clear();
     await service.stop();
     commonRooms.release();
 });
