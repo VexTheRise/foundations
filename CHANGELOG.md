@@ -5,15 +5,26 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
-### Fixed
+## [0.17.0] - 2026-12-26
 
-- `hmp-shops` now raises finite shop stock on a sale only after removing the item and paying the seller,
-  keeps buys, sells, compensations, built-in Galleons and shop menus bound to the character that started
-  them, and waits up to 10 seconds for a running trade on `hmp:character:unloading`. Previously, a sale
-  whose payment was refused, or whose seller switched characters, could expose credited stock to a
-  concurrent buyer before it failed, duplicating the item.
+**Update as soon as you can: this release closes several ways to abuse a server.** Thanks to VexTheRise for
+reporting them.
+
+### Security
+
+- `hmp-progression` could be stopped for the whole server by a malformed event from any connected client, and
+  `hmp-business` by one from a player with the console open. Such events are ignored or refused now, and
+  `hmp-quidditch` catches the same case in its match controls.
+- Selling to a shop with limited stock could duplicate the item, and a server whose `identityOrder` leaves out
+  `accountId` could open another player's account. Both are described below.
+- A player who left while a resource was still waiting on the database could stop that resource, as the error
+  handler or the chat reply used the player again, which the host refuses. This affected most resources with
+  commands or client events, and the `hmp-lib` command router.
+
 ### Changed
 
+- Set the pack, all thirty resources, all five gamemodes, and internal dependency pins to lockstep version
+  `0.17.0`.
 - `hmp-core` now always uses the host's proven `player.accountId` whenever the host supplies it,
   even if a custom `identityOrder` (such as an older `data/hmp-core.json` or `HMP_CORE_IDENTITY_ORDER`)
   omits `accountId`. Before, such a server picked the account by client-reported IDs, so a modified client
@@ -23,12 +34,19 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
   characters and groups, staff groups included, until you move them over; see
   [Accounts made before the proven account ID](resources/hmp-core/README.md#accounts-made-before-the-proven-account-id).
   `hmp-core` logs a warning at startup on these servers. The default order is not affected.
+
 ### Fixed
 
+- `hmp-shops` now raises finite shop stock on a sale only after removing the item and paying the seller,
+  keeps buys, sells, compensations, built-in Galleons and shop menus bound to the character that started
+  them, and waits up to 10 seconds for a running trade on `hmp:character:unloading`. Previously, a sale
+  whose payment was refused, or whose seller switched characters, could expose credited stock to a
+  concurrent buyer before it failed, duplicating the item.
 - `hmp-racing` and `hmp-expeditions` no longer close a new run's HUD or release its countdown
   hold when a previous run ends after a disconnect and the player number has been reused.
 - In-game edits to a race or expedition keep the previous course playable until every new gate
-  or stage is saved. An interrupted edit no longer mixes old and new positions.
+  or stage is saved. An interrupted edit no longer mixes old and new positions. Export edited courses before
+  you go back to `0.16.0` or older, which cannot read them.
 - The `/business` console keeps what its forms do not show. Saving a counter erased its description, and changing an
   offer's price erased its label and, with buybacks off, its buyback share.
 - `hmp-business` creates a business from `data/hmp-business.json` whole or not at all. One item with a typo, or from a
@@ -1902,6 +1920,7 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 - The initial admin resource focuses on moderation and corrective operations; spectate, noclip, and
   god mode are not included.
 
+[0.17.0]: https://github.com/arcane-mp/foundations/releases/tag/v0.17.0
 [0.16.0]: https://github.com/arcane-mp/foundations/releases/tag/v0.16.0
 [0.15.0]: https://github.com/arcane-mp/foundations/releases/tag/v0.15.0
 [0.14.0]: https://github.com/arcane-mp/foundations/releases/tag/v0.14.0
