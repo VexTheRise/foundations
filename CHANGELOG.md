@@ -7,6 +7,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- In-game edits to a race or expedition keep the previous course playable until every new gate
+  or stage is saved. An interrupted edit no longer mixes old and new positions.
 - The `/business` console keeps what its forms do not show. Saving a counter erased its description, and changing an
   offer's price erased its label and, with buybacks off, its buyback share.
 - `hmp-business` creates a business from `data/hmp-business.json` whole or not at all. One item with a typo, or from a

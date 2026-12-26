@@ -220,6 +220,52 @@ test("stores an in-game track one key per gate within hmp-worldstate's limits", 
     assert.match(warnings[0], /torn is unreadable/);
 });
 
+test("a failed edit leaves every old gate in place, even after reloading the track", async () => {
+    const store = memoryStore();
+    const tracks = createTrackStore({ store, configTracks: [] });
+    const original = await tracks.save(track());
+    const edited = { ...original, laps: 2, checkpoints: original.checkpoints.map((gate) => ({ ...gate, y: 5000 })) };
+    const set = store.set;
+    for (const failure of ["gate", "metadata"]) {
+        let writes = 0;
+        store.set = (system, key, value) => {
+            if (failure === "gate" && ++writes === 2) throw new Error("gate write failed");
+            if (failure === "metadata" && key.endsWith(":meta")) return Promise.reject(new Error("metadata write failed"));
+            return set(system, key, value);
+        };
+        await assert.rejects(tracks.save(edited), /write failed/);
+        assert.deepStrictEqual(createTrackStore({ store, configTracks: [] }).get(original.id), original);
+    }
+    store.set = set;
+    await tracks.save(edited);
+    assert.deepStrictEqual(tracks.get(original.id), edited);
+    await tracks.save(original);
+    assert.deepStrictEqual(tracks.get(original.id), original);
+    assert.strictEqual(store.data.size, original.checkpoints.length + 1);
+});
+
+test("unused gate cleanup can fail without losing a published track", async () => {
+    const store = memoryStore();
+    const warnings: string[] = [];
+    const tracks = createTrackStore({ store, configTracks: [], warn: (message) => warnings.push(message) });
+    const original = await tracks.save(track());
+    const remove = store.delete;
+    store.delete = () => { throw new Error("storage unavailable"); };
+    const changed = await tracks.save({ ...original, checkpoints: original.checkpoints.slice().reverse() });
+    assert.deepStrictEqual(tracks.get(original.id), changed);
+    assert.ok(warnings.some((line) => line.includes("storage unavailable")));
+    store.delete = remove;
+    // A metadata-only edit reclaims leftovers without rewriting any checkpoint.
+    const set = store.set;
+    store.set = (system, key, value) => {
+        assert.ok(key.endsWith(":meta"));
+        return set(system, key, value);
+    };
+    await tracks.save({ ...changed, laps: 3 });
+    assert.deepStrictEqual(tracks.get(original.id), { ...changed, laps: 3 });
+    assert.strictEqual(store.data.size, changed.checkpoints.length + 1);
+});
+
 test("serializes record writes per track so a slower time cannot overwrite a faster one", async () => {
     const store = memoryStore();
     let release!: () => void;
