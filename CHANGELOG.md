@@ -5,6 +5,10 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-racing` saves a racer's personal best even if the track record cannot be saved.
+
 ## [0.18.0] - 2026-12-27
 
 ### Changed
