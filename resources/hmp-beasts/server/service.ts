@@ -432,6 +432,9 @@ function createBeastService<P extends HmpBeastPlayer>(deps: BeastsDependencies<P
             if (characterId !== null) {
                 const beasts = await stored(characterId);
                 const mapped = bag?.entries.get(released.id);
+                // A loaded bag maps each game entry once. The menu may already have claimed it.
+                // Matching by appearance here could take a different beast with the same traits.
+                if (bag && !mapped) return;
                 bag?.entries.delete(released.id);
                 const index = mapped
                     ? beasts.findIndex((entry) => entry.uid === mapped)
@@ -442,7 +445,7 @@ function createBeastService<P extends HmpBeastPlayer>(deps: BeastsDependencies<P
                     await persist(characterId, beasts).catch(() => undefined);
                 }
             }
-            // The game already let it go, so it comes back whether or not the bag knew it.
+            // Before a bag loads, the game can still release a beast without a stored record.
             const respawnedBeastId = respawn(player, { ...released, name: released.name || "" }, at);
             if (characterId === null) return;
             const record = beast ?? { uid: "", species: released.species, color: released.color, gender: released.gender, name: released.name || "", caughtAt: 0 };

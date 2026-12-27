@@ -257,6 +257,29 @@ async function run(): Promise<void> {
         assert.deepStrictEqual(native.native.bagOf(hank), []);
     }
 
+    // Both release paths use the same game entry. A lookalike still belongs to the bag.
+    for (const first of ["menu", "guide"]) {
+        const at = { x: 1, y: 2, z: 3, yaw: 0 };
+        const ivy = { id: 9, nickname: "Ivy", characterId: 90, position: at };
+        const { service, native, repo, emitted } = setup({ players: [ivy], seed: { 90: [beast("a", "Niffler"), beast("b", "Niffler")] } });
+        await service.ready();
+        const [entry, other] = native.native.bagOf(ivy);
+        const guide = () => service.released(ivy, entry, at);
+        const menu = () => service.bag.release(ivy, "a");
+        if (first === "menu") await Promise.all([menu(), guide()]);
+        else {
+            native.releaseFrom(ivy, entry.id);
+            await guide();
+            assert.strictEqual(await menu(), null);
+        }
+        assert.strictEqual(native.spawned.length, 1);
+        assert.strictEqual(emitted.filter((e) => e.eventName === "hmp:beasts:released").length, 1);
+        assert.deepStrictEqual(repo.stored(90).map((b) => b.uid), ["b"]);
+        await service.released(ivy, native.releaseFrom(ivy, other.id), at);
+        assert.strictEqual(native.spawned.length, 2);
+        assert.deepStrictEqual(repo.stored(90), []);
+    }
+
     // bag.release lets a beast go in front of the player, facing them, as the Field Guide would.
     {
         const ivy: FakePlayer = { id: 9, nickname: "Ivy", characterId: 90, position: { x: 1000, y: 2000, z: 300, yaw: 90 } };

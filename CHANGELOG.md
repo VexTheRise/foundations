@@ -5,6 +5,10 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- Release a beast only once when the beast menu and Field Guide overlap, keeping identical beasts in the bag.
+
 ## [0.18.0] - 2026-12-27
 
 ### Changed

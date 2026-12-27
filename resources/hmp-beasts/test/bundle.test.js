@@ -2,10 +2,10 @@ const assert = require("node:assert");
 const path = require("node:path");
 
 const exportsMap = new Map(), handlers = new Map(), emitted = [], commands = [];
-const player = { id: 1, nickname: "Smoke" };
+const player = { id: 1, nickname: "Smoke", position: { x: 1, y: 2, z: 3 } };
 const rows = new Map();
 const bag = new Map();
-let nextEntry = 1;
+let nextEntry = 1, spawns = 0;
 global.Exports = { register: (name, value) => exportsMap.set(name, value) };
 global.Imports = { get: (name) => {
   if (name === "hmp-lib") return {
@@ -28,7 +28,7 @@ global.Beast = {
   bagOf: () => [...bag.values()],
   giveCaptured: (_player, beast) => { const entry = { id: nextEntry++, color: "Default", gender: "male", name: "", ...beast }; bag.set(entry.id, entry); return entry; },
   takeCaptured: (_player, id) => bag.delete(id),
-  create: (species) => ({ id: 99, species, capturable: false }),
+  create: (species) => ({ id: ++spawns, species, capturable: false }),
 };
 require(path.resolve(__dirname, "..", "dist", "server.js"));
 assert.deepStrictEqual([...exportsMap.keys()], ["bag", "menu", "status"]);
@@ -47,6 +47,14 @@ setTimeout(async () => {
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.strictEqual(JSON.parse(rows.get(7)).length, 1);
   assert.ok(emitted.some((entry) => entry.name === "hmp:beasts:captured"));
+  const [{ uid }] = JSON.parse(rows.get(7));
+  const released = exportsMap.get("bag").release(player, uid);
+  handlers.get("beastReleased")(player, caught, player.position);
+  await released;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.strictEqual(spawns, 1);
+  assert.strictEqual(emitted.filter((event) => event.name === "hmp:beasts:released").length, 1);
+  assert.deepStrictEqual(JSON.parse(rows.get(7)), []);
   handlers.get("resourceStop")("hmp-beasts");
   console.log("hmp-beasts bundle contract passed");
 }, 20);
