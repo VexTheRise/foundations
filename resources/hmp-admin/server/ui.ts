@@ -445,13 +445,17 @@ function createAdminUi(options: { admin: AdminService; ui: Ui; banking: Banking;
         } catch (error) { notifyError(player, error); }
     }
 
-    async function playerMenu(player: Player, playerId: number, capabilities: HmpAdminCapability[]): Promise<void> {
+    async function playerMenu(player: Player, selected: HmpAdminPlayerSummary, capabilities: HmpAdminCapability[]): Promise<void> {
+        const { playerId } = selected;
         let shown: HmpAdminPlayerSummary | undefined;
         while (openMenus.has(player.id)) {
             let target: HmpAdminPlayerSummary;
             try { target = await admin.players.get(player, playerId); }
             catch (error) { notifyError(player, error); return; }
-            if (shown && !sameIdentity(shown, target)) { notifyError(player, new Error(`#${playerId} is no longer ${shown.nickname}. Reopen the player list.`)); return; }
+            if (shown ? !sameIdentity(shown, target) : selected.account.id !== target.account.id) {
+                notifyError(player, new Error(`#${playerId} is no longer ${(shown ?? selected).nickname}. Reopen the player list.`));
+                return;
+            }
             shown = target;
             const actions: HmpUiContextOption[] = [{ id: "details", title: `${target.nickname} · #${target.playerId}`, description: target.frozen ? "Currently frozen by hmp-admin" : "Connected", disabled: true, metadata: playerMetadata(target) }];
             if (allowed(capabilities, "admin.teleport")) actions.push({ id: "goto", title: "Go to player", description: "Stream your character near this player." }, { id: "bring", title: "Bring player", description: "Stream this player near your character." }, { id: "travel", title: "Send to a map", description: "Load another map or an intro place on this player's client; pick yourself to go there." });
@@ -504,7 +508,10 @@ function createAdminUi(options: { admin: AdminService; ui: Ui; banking: Banking;
             });
             let choice = await choose(0);
             while (choice?.startsWith("page:")) choice = await choose(Number(choice.slice(5)));
-            if (choice?.startsWith("player:")) await playerMenu(player, Number(choice.slice(7)), capabilities);
+            if (choice?.startsWith("player:")) {
+                const selected = players.find((entry) => entry.playerId === Number(choice.slice(7)));
+                if (selected) await playerMenu(player, selected, capabilities);
+            }
         } catch (error) { notifyError(player, error); }
     }
 

@@ -992,21 +992,23 @@ test("refuses an action once the player id belongs to someone else", async () =>
         playerId: 5, nickname, ping: 20, account: { id: accountId }, character: { id: accountId * 10, name: nickname },
         principal: { trust: "verified" }, groups: [], position: { x: 0, y: 0, z: 0 }, location: null, virtualWorld: 0, frozen: false, moving: null,
     });
-    let current = summary(50, "Shown");
+    const current = summary(50, "Shown");
     const bans: number[] = [];
     const notices: Array<{ description?: string; tone?: string }> = [];
     const answers: Array<string | null> = ["players", "player:5", "ban", null];
+    const titles: string[] = [];
+    let next = current;
     const staff = { id: 1 } as never;
     const adminUi = createAdminUi({
         admin: {
             permissions: { has: async () => true, capabilities: async () => ["admin.view", "admin.ban"] },
-            players: { list: async () => [current], get: async () => current },
+            players: { list: async () => [current], get: async () => next },
             moderation: { ban: async (_actor: unknown, target: number) => { bans.push(target); return {}; } },
             status: () => ({ bootstrapEnabled: false }),
         } as never,
         ui: {
-            context: async () => answers.shift() ?? null,
-            input: async () => { current = summary(60, "Newcomer"); return { hours: 0, reason: "griefing" }; },
+            context: async (_actor: unknown, menu: { title: string }) => { titles.push(menu.title); return answers.shift() ?? null; },
+            input: async () => { next = summary(60, "Newcomer"); return { hours: 0, reason: "griefing" }; },
             notify: (_player: unknown, notice: { description?: string; tone?: string }) => { notices.push(notice); return true; },
             close: () => true,
         } as never,
@@ -1015,6 +1017,20 @@ test("refuses an action once the player id belongs to someone else", async () =>
     await adminUi.open(staff);
     assert.deepStrictEqual(bans, [], "the ban reached whoever holds the id now");
     assert.match(notices.at(-1)?.description ?? "", /no longer Shown/);
+    assert.ok(titles.includes("Player administration"), "the original selection reached its menu");
+
+    titles.length = notices.length = 0;
+    answers.push("players", "player:5", null);
+    await adminUi.open(staff);
+    assert.ok(!titles.includes("Player administration"), "a different account took the id before the menu opened");
+    assert.match(notices.at(-1)?.description ?? "", /no longer Shown/);
+
+    next = { ...current, character: { id: 501, name: "Other" } };
+    titles.length = notices.length = 0;
+    answers.push("players", "player:5", null);
+    await adminUi.open(staff);
+    assert.ok(titles.includes("Player administration"), "the listed account selected another character");
+    assert.deepStrictEqual(notices, []);
 });
 
 test("pages the player list so every connected player can be chosen", () => {
