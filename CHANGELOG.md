@@ -9,6 +9,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 - `hmp-spawn` skips ended sessions during autosave and logs failures on hosts that reject reads
   from departed players. That rejection was not observed on ArcaneMP 1.20.0.
+- `hmp-admin` checks the account selected in the player list before opening its details, while
+  allowing that player to choose a character while the list is open.
 - `hmp-quidditch` keeps the score, players and duration shown at the final whistle when reporting
   results to `hmp-activities`. A stopped match can no longer cut the next celebration short.
 - `hmp-duels` closes a pending duel or wand clash when the invited player disconnects, so the
