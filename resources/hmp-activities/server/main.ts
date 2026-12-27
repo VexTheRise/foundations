@@ -1,6 +1,6 @@
 import configModule = require("./config");
 import serviceModule = require("./service");
-import type { HmpCore } from "../../hmp-core/types";
+import type { HmpCore, HmpCoreSession } from "../../hmp-core/types";
 import type { HmpLibServer } from "../../hmp-lib/types";
 import type { HmpActivityPlayer, HmpActivitySession } from "../types";
 
@@ -48,9 +48,22 @@ function resolveSession(query: string, player: HmpActivityPlayer, joining = fals
     return candidates.length === 1 ? candidates[0] : null;
 }
 
-Events.on("playerDisconnect", (player: HmpActivityPlayer) => {
+function cleanupPlayer(player: HmpActivityPlayer, characterId?: number) {
     const id = player.id;
-    activities.disconnect(player).catch((error) => logger.warn(`Disconnect cleanup failed for #${id}: ${error instanceof Error ? error.message : String(error)}`));
+    return activities.disconnect(player, characterId).catch((error) => logger.warn(`Activity cleanup failed for #${id}: ${error instanceof Error ? error.message : String(error)}`));
+}
+
+function current(session: HmpCoreSession<HmpActivityPlayer>) {
+    const active = core.sessions.get(session.playerId);
+    return !active?.sessionId || !session.sessionId || active.sessionId === session.sessionId;
+}
+
+Events.on("playerDisconnect", (player: HmpActivityPlayer) => cleanupPlayer(player));
+Events.on("hmp:session:ended", (session: HmpCoreSession<HmpActivityPlayer>) => {
+    if (current(session)) return cleanupPlayer(session.player);
+});
+Events.on("hmp:character:unloaded", ({ session, character }: { session: HmpCoreSession<HmpActivityPlayer>; character: { id: number } }) => {
+    if (current(session)) return cleanupPlayer(session.player, character.id);
 });
 
 // Not unref'd: each resource runs its own event loop, and libuv skips the timers of a loop with nothing referenced.

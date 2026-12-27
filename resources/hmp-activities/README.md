@@ -93,6 +93,10 @@ An activity may use one flat role list, or teams with optional role lists. It ca
 roles fit dungeon parties; teams fit Quidditch and structured duels. Minimums determine whether a
 session is `startable`, while maximums prevent joins and role changes from overfilling a slot.
 
+Ending a core session clears activity memberships and invitations. Changing character leaves activities
+that require a character or use `canJoin` or `canCreate`. Rejoin with the new character to run admission
+checks again. Running sessions use the same disconnect policy as a departure.
+
 Definitions default to requiring an active character, requiring every participant to ready up, and
 being exclusive with any other exclusive activity. Each behavior is configurable per definition.
 `public` sessions appear in discovery; `unlisted` and `private` sessions remain addressable by trusted

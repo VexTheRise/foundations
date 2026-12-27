@@ -10,7 +10,7 @@ global.Imports = { get: (name) => {
         logger: { create: () => ({ info() {}, warn() {}, error() {}, debug() {} }) },
         config: { load: (_path, options) => options.defaults, env: { boolean: (_value, fallback) => fallback } },
     };
-    if (name === "hmp-core") return { characters: { active: () => ({ id: 1, name: "Smoke" }) } };
+    if (name === "hmp-core") return { sessions: { get: () => ({ sessionId: "current" }) }, characters: { active: () => ({ id: 1, name: "Smoke" }) } };
     throw new Error(`Unexpected import ${name}`);
 } };
 global.Events = { on: (name, handler) => handlers.set(name, handler), emit() {} };
@@ -40,6 +40,29 @@ assert.strictEqual(exported.get("status")().state, "ready");
     assert.ok(replies.every((message) => !message.includes(hidden.title) || message.includes("not found")), "a private session's details are not shown");
     await command("join", open.id);
     assert.deepStrictEqual(sessions.forPlayer(guest).map((session) => session.id), [open.id], "a public session is still joined from chat");
+    const session = { player: guest, playerId: guest.id, sessionId: "current" };
+    const unload = handlers.get("hmp:character:unloaded");
+    const end = handlers.get("hmp:session:ended");
+    assert.ok(unload && end, "both character and session teardown must reach the service");
+    await unload({ session, character: { id: 1 } });
+    assert.deepStrictEqual(sessions.forPlayer(guest), []);
+    await sessions.join(guest, open.id);
+    await end({ ...session, sessionId: "previous" });
+    assert.strictEqual(sessions.forPlayer(guest).length, 1);
+    const invitations = exported.get("invitations");
+    const invite = await invitations.invite(hidden.id, guest, {}, { actor: owner });
+    assert.ok(invitations.get(invite.id));
+    await end(session);
+    assert.deepStrictEqual(sessions.forPlayer(guest), []);
+    assert.strictEqual(invitations.get(invite.id), null);
+    await handlers.get("playerDisconnect")(guest);
+    await sessions.join(guest, open.id);
+    assert.strictEqual(sessions.get(open.id).participants.length, 2);
+    const independent = { id: "smoke:free", resource: "smoke", label: "Free", minimumPlayers: 1, maximumPlayers: 4, requiresCharacter: false, exclusive: false };
+    exported.get("definitions").register(independent);
+    const free = await sessions.create(guest, independent.id);
+    await unload({ session, character: { id: 1 } });
+    assert.deepStrictEqual(sessions.forPlayer(guest).map(({ id }) => id), [free.id]);
     handlers.get("resourceStop")("hmp-activities");
     console.log("hmp-activities bundle contract passed");
 })().catch((error) => { console.error(error); process.exit(1); });

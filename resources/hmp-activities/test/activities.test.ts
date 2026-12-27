@@ -109,6 +109,39 @@ async function run(): Promise<void> {
     await service.sessions.cancel(ranked.id, { resource: "hmp-ranked", reason: "test over" });
     await disposeGated();
 
+    for (const requiresCharacter of [true, false]) {
+        const unregister = service.definitions.register({
+            id: "test:change", resource: "test", label: "Party", minimumPlayers: 2, maximumPlayers: 2,
+            requireReady: false, requiresCharacter, canJoin: ({ character }) => character?.id === 20,
+        });
+        const party = await service.sessions.create(leader, "test:change");
+        await service.sessions.join(caster, party.id);
+        const original = characters.get(caster.id)!;
+        characters.set(caster.id, { ...original, id: 21 });
+        await assert.rejects(service.sessions.start(party.id, { actor: leader }), /character changed/i);
+        assert.strictEqual(service.sessions.get(party.id)?.state, "forming");
+        assert.deepStrictEqual(service.sessions.forPlayer(caster), []);
+        await assert.rejects(service.sessions.join(caster, party.id), /cannot join/);
+        characters.set(caster.id, original);
+        await service.sessions.join(caster, party.id);
+        assert.strictEqual((await service.sessions.start(party.id, { actor: leader })).state, "running");
+        await service.disconnect(caster);
+        assert.strictEqual(service.sessions.get(party.id), null);
+        await unregister();
+    }
+
+    const late = service.definitions.register({
+        id: "test:unload", resource: "test", label: "Switch", minimumPlayers: 2, maximumPlayers: 2,
+        requireReady: false, canStart: async () => { characters.delete(caster.id); return true; },
+    });
+    const switching = await service.sessions.create(leader, "test:unload");
+    await service.sessions.join(caster, switching.id);
+    const saved = characters.get(caster.id)!;
+    await assert.rejects(service.sessions.start(switching.id, { actor: leader }), /character changed/i);
+    assert.deepStrictEqual(service.sessions.forPlayer(caster), []);
+    characters.set(caster.id, saved);
+    await late();
+
     const disposeTeams = service.definitions.register({
         id: "team:match", resource: "hmp-match", label: "Match", minimumPlayers: 2, maximumPlayers: 4,
         teams: ["red", "blue"].map((id) => ({ id, label: id, max: 2, roles: [

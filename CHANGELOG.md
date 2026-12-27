@@ -5,6 +5,10 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- Clear activity memberships and invitations on session end. A new character must rejoin character-bound activities.
+
 ## [0.18.0] - 2026-12-27
 
 ### Changed

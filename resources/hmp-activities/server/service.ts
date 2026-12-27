@@ -324,6 +324,10 @@ function createActivityService<P extends HmpActivityPlayer>(dependencies: Activi
         });
     }
 
+    function characterBound(definition: NormalizedDefinition<P>): boolean {
+        return definition.requiresCharacter || !!definition.canJoin || !!definition.canCreate;
+    }
+
     async function start(sessionId: string, context: HmpActivityOwnerContext<P>): Promise<HmpActivitySession> {
         return serialized(async () => {
             ensureReady();
@@ -334,6 +338,12 @@ function createActivityService<P extends HmpActivityPlayer>(dependencies: Activi
                 const player = context.actor || record.participants.find((entry) => entry.playerId === record.leaderPlayerId)?.player || record.participants[0]?.player;
                 if (!player) fail("HMP_ACTIVITY_NOT_STARTABLE", "The activity has no leader to start it");
                 await gate(definition.canStart({ player, character: core.characters.active(player), session: snapshot(record), team: null, role: null, resource: context.resource }), "You cannot start this activity");
+            }
+            // An unload can be queued behind a pending canStart. Do not start with the old admission.
+            if (characterBound(definition)) {
+                const changed = record.participants.filter((entry) => (core.characters.active(entry.playerId)?.id ?? null) !== entry.characterId);
+                for (const entry of changed) leaveInternal(record, entry, "character changed");
+                if (changed.length) fail("HMP_ACTIVITY_NOT_STARTABLE", "A participant's character changed. Rejoin before starting.");
             }
             record.state = "running"; record.startedAt = new Date(now()).toISOString(); record.expiresAt = null; touch(record);
             const current = snapshot(record);
@@ -530,22 +540,27 @@ function createActivityService<P extends HmpActivityPlayer>(dependencies: Activi
 
     async function cleanup(resource: string): Promise<number> { return clear(String(resource || "").toLowerCase()); }
 
-    async function disconnect(player: P): Promise<void> {
+    async function disconnect(player: P, characterId?: number): Promise<void> {
+        const id = Number(player.id);
         await serialized(() => {
-            for (const invitation of [...invitationRecords.values()]) if (invitation.toPlayerId === Number(player.id) || invitation.fromPlayerId === Number(player.id)) settleInvitation(invitation, "cancelled", "player disconnected");
-        });
-        for (const record of [...records.values()].filter((entry) => participant(entry, Number(player.id)))) {
-            await serialized(() => {
-                const current = records.get(record.id); const target = current && participant(current, Number(player.id));
-                if (!current || !target) return;
-                if (current.state === "running" && definitions.get(current.activityId)!.disconnectPolicy === "cancel") {
-                    const definition = definitions.get(current.activityId)!;
-                    const final = removeTerminal(current, "cancelled", "participant disconnected");
+            if (characterId === undefined) {
+                for (const invitation of [...invitationRecords.values()]) {
+                    if (invitation.toPlayerId === id || invitation.fromPlayerId === id) settleInvitation(invitation, "cancelled", "player disconnected");
+                }
+            }
+            for (const current of [...records.values()]) {
+                const target = participant(current, id);
+                if (!target) continue;
+                const definition = definitions.get(current.activityId)!;
+                if (characterId !== undefined && (target.characterId !== characterId || !characterBound(definition))) continue;
+                const reason = characterId === undefined ? "disconnected" : "character changed";
+                if (current.state === "running" && definition.disconnectPolicy === "cancel") {
+                    const final = removeTerminal(current, "cancelled", `participant ${reason}`);
                     emit("hmp:activities:cancelled", final, { player, reason: final.endReason });
                     safeHook(`${definition.id}.onCancelled`, () => definition.onCancelled?.({ session: final, player, reason: final.endReason || undefined }));
-                } else leaveInternal(current, target, "disconnected");
-            });
-        }
+                } else leaveInternal(current, target, reason);
+            }
+        });
     }
 
     async function sweep(): Promise<number> {

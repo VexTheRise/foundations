@@ -50,7 +50,7 @@ export interface NormalizedDefinition<P extends HmpActivityPlayer> extends Requi
 
 export interface ActivityService<P extends HmpActivityPlayer> extends HmpActivities<P> {
     cleanup(resource: string): Promise<number>;
-    disconnect(player: P): Promise<void>;
+    disconnect(player: P, characterId?: number): Promise<void>;
     sweep(): Promise<number>;
     stop(): Promise<void>;
 }
