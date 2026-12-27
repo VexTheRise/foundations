@@ -91,7 +91,11 @@ const intervals = [];
 const realSetInterval = global.setInterval;
 const realSetTimeout = global.setTimeout;
 global.setInterval = (fn, ms) => { intervals.push({ fn, ms }); return { unref() {} }; };
-global.setTimeout = (fn, ms) => (ms > 1000 ? { unref() {} } : realSetTimeout(fn, ms));
+let finishCelebration;
+global.setTimeout = (fn, ms) => {
+    if (ms === CONFIG.scoring.celebrateMs) finishCelebration = fn;
+    return ms > 1000 ? { unref() {} } : realSetTimeout(fn, ms);
+};
 
 require(path.resolve(__dirname, "..", "server", "main.js"));
 const tickMs = Math.max(20, Math.floor(1000 / (CONFIG.scoring.tickHz || 20)));
@@ -350,12 +354,16 @@ const chat = (player, ...args) => handlers.get("chatCommand")(player, `/quidditc
     tick();
     assert.deepStrictEqual(emitted(guest, "quidditch:snitchCaught"), [{ by: admin.id }], "a second seeker reset the first one's hold");
     assert.deepStrictEqual([admin, guest].map((p) => emitted(p, "quidditch:catching").length), [1, 1], "a held catch was announced again");
+    const previousCelebration = finishCelebration;
     stop("test");
     await flush();
     admin.position = guest.position = { x: 0, y: 0, z: 0 };
 
     // A missed sample breaks the hold immediately. A fresh position starts a full new hold.
+    chat(admin, "bludgers", "0"); // Keep a random knock from interrupting either shot.
+    await flush();
     start(admin, "snitchHunt", true);
+    chat(admin, "bludgers", String(CONFIG.bludgers.count));
     await flush();
     const target = [...objects.values()].find((o) => o.model === SNITCH).position;
     admin.events = [];
@@ -369,17 +377,56 @@ const chat = (player, ...args) => handlers.get("chatCommand")(player, `/quidditc
         assert.deepStrictEqual(emitted(admin, "quidditch:catching").map(event => event.on), [true, false]);
         admin.events = [];
     }
-    admin.position = { ...target };
-    for (let i = 0; i < holdTicks; i++) tick();
-    assert.deepStrictEqual(emitted(admin, "quidditch:snitchCaught"), []);
+    // The same shot counts before the catch, but not once the catch has decided the match.
+    chat(guest, "role", "chaser");
+    const matchBall = objects.get("quidditch:quaffle");
+    const hoop = [...objects.values()].find((o) => o.model === RING).position;
+    const shoot = () => {
+        handlers.get("client:quidditch:pickup")(guest);
+        const from = guest.position;
+        handlers.get("client:quidditch:throw")(guest, { x: hoop.x - from.x, y: hoop.y - from.y, z: hoop.z - from.z });
+        matchBall.position = { ...hoop };
+        tick();
+    };
+    guest.position = { ...matchBall.position };
     tick();
+    shoot();
+    assert.strictEqual(emitted(admin, "quidditch:goal").length, 1);
+    guest.position = { x: 0, y: 0, z: 0 };
+    admin.position = { ...target };
+    for (let i = 0; i < holdTicks - 1; i++) tick();
+    guest.position = { ...matchBall.position };
+    tick();
+    assert.deepStrictEqual(emitted(admin, "quidditch:snitchCaught"), []);
+    shoot();
     assert.deepStrictEqual(emitted(admin, "quidditch:snitchCaught"), [{ by: admin.id }]);
-    stop("test");
+    assert.strictEqual(emitted(admin, "quidditch:ballThrow").length, 2);
+    assert.strictEqual(emitted(admin, "quidditch:goal").length, 1, "a goal landed after the final score");
+
+    // The first match was stopped during its celebration. Its timer cannot close the next one.
+    const completed = [];
+    const sessions = services["hmp-activities"].sessions;
+    sessions.complete = async (id, result) => { completed.push({ id, result }); };
+    previousCelebration();
+    assert.strictEqual(exportsMap.get("status")().state, "ending", "the old timer ended the new match");
+
+    // Losing a seat after the catch cannot change the results already shown to both players.
+    const shown = emitted(admin, "quidditch:results").at(-1);
+    assert.strictEqual(shown.players[0].name, admin.nickname);
+    assert.strictEqual(shown.players[0].snitch, 1);
+    assert.strictEqual(shown.players[1].goals, 1);
+    handlers.get("playerDisconnect")(admin);
+    assert.strictEqual(exportsMap.get("status")().players, 1);
+    chat(guest, "results");
     await flush();
-    admin.position = { x: 0, y: 0, z: 0 };
+    assert.deepStrictEqual(emitted(guest, "quidditch:results").at(-1), { ...shown, afterMs: 200 });
+    finishCelebration();
+    await flush();
+    assert.deepStrictEqual(completed, [{ id: "activity-1", result: shown }]);
+    assert.strictEqual(exportsMap.get("status")().state, "idle");
+    admin.position = guest.position = { x: 0, y: 0, z: 0 };
 
     // The activity queue can still be creating the first match when the next one takes the pitch.
-    const sessions = services["hmp-activities"].sessions;
     const calls = [];
     let release;
     sessions.create = async () => {

@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-quidditch` keeps the score, players and duration shown at the final whistle when reporting
+  results to `hmp-activities`. A stopped match can no longer cut the next celebration short.
+
 ## [0.18.0] - 2026-12-27
 
 ### Changed

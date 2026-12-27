@@ -2042,19 +2042,22 @@ function startSession(mode, starter, solo, roster, fixture, activitySessionId) {
  * The world stays up during the window and only scoring stops — see the tick.
  */
 function finishSession(reason, delayMs) {
-    if (!S || S.ending) return;
+    if (!S || S.finalResult) return;
     if (!delayMs) { endSession(reason); return; }
-    S.ending = true;
+    // The lineup and the clock can change while the results are on screen.
+    const result = resultsPayload(reason);
+    S.finalResult = result;
     // A catch has already cheered a beat ago; anything else ending has not, and a match that just
     // runs out of clock deserves the same crowd as one that is won outright.
     if (reason !== "snitch") sfxAll(SFX.victory);
     sfxAll(SFX.finish);
-    broadcast("quidditch:results", resultsPayload(reason));
-    setTimeout(() => { if (S && S.ending) endSession(reason); }, delayMs);
+    broadcast("quidditch:results", result);
+    setTimeout(() => { if (S?.finalResult === result) endSession(reason); }, delayMs);
 }
 
 /** Final score plus who did what. Career totals live in the store; these are this match only. */
 function resultsPayload(reason) {
+    if (S.finalResult) return S.finalResult;
     const goalPts = CONFIG.scoring.goal, snitchPts = CONFIG.snitch.points;
     const players = seats().map((s) => {
         const st = s.stats || { goals: 0, snitch: 0 };
@@ -2280,7 +2283,7 @@ setInterval(() => {
 
     // Celebration window: the pitch stays exactly as it is and the HUD keeps showing the final
     // score, but nothing can score again — a goal landing during the snitch banner would be absurd.
-    if (S.ending) {
+    if (S.finalResult) {
         if (++hudBeat % 10 === 0) { for (const seat of seats()) pushHud(seat); }
         return;
     }
@@ -2293,7 +2296,7 @@ setInterval(() => {
         if (!S.snitch.releasedAt && S.snitch.releaseAt && now >= S.snitch.releaseAt) releaseSnitch();
         if (S.snitch.releasedAt) { stepSnitch(now); if (!S) return; pushCatchBar(); }
     }
-    if (!S) return;
+    if (!S || S.finalResult) return;
     stepBall();
     if (!S) return;
     stepBludgers(now);
@@ -2940,8 +2943,8 @@ async function runCommand(player, args) {
                 { name: "Crabbe", team: "slytherin", role: "beater", goals: 0, snitch: 0, points: 0 },
             ],
         };
-        d.afterMs = 200;   // no banner to wait behind when previewing
-        try { player.emit("quidditch:results", JSON.stringify(d)); } catch (_) {}
+        // No banner to wait behind when previewing. Keep the delay off the activity result.
+        try { player.emit("quidditch:results", JSON.stringify({ ...d, afterMs: 200 })); } catch (_) {}
         player.sendChat(S ? "Results panel (live session)." : "Results panel (sample data).");
         return;
     }
@@ -3089,7 +3092,7 @@ const unregisterPitch = Interact.register({
 
 function status() {
     return {
-        state: S ? (S.ending ? "ending" : "running") : (LOBBY ? "forming" : "idle"),
+        state: S ? (S.finalResult ? "ending" : "running") : (LOBBY ? "forming" : "idle"),
         mode: S ? S.mode : (LOBBY ? LOBBY.mode : null),
         players: S ? S.players.size : (LOBBY ? LOBBY.picks.size : 0),
         activitySessionId: S ? S.activitySessionId : (LOBBY ? LOBBY.activitySessionId : null),
