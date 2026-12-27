@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-duels` closes a pending duel or wand clash when the invited player disconnects, so the
+  challenger can join another activity without waiting for the lobby to expire.
+
 ## [0.18.0] - 2026-12-27
 
 ### Changed
