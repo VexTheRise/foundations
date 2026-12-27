@@ -283,6 +283,34 @@ void (async () => {
   await settle();
   assert.deepStrictEqual(answers, ["accept"], "the closed prompt declined the challenge being accepted");
 
+  // Activities drops a departing target's invitation, but only the challenger belongs to the lobby.
+  const lobbies = new Map();
+  const closed = [];
+  typedActivities.sessions.get = (id) => lobbies.get(id) || null;
+  typedActivities.sessions.cancel = async (id, context) => {
+    assert.strictEqual(context.resource, "hmp-duels");
+    closed.push(id);
+    lobbies.delete(id);
+  };
+  const cancelled = (sessionId, activityId, reason = "player disconnected") =>
+    typedHandlers.get("hmp:activities:invitation:cancelled")?.({ invitation: { ...typedInvitation, sessionId, activityId, state: "cancelled" }, reason });
+  const lobby = { state: "forming", participants: [session.participants[0]] };
+  for (const activityId of ["duel:standard", "duel:clash"]) {
+    lobbies.set(activityId, { ...lobby, id: activityId, activityId });
+    await cancelled(activityId, activityId);
+    await cancelled(activityId, activityId); // late delivery after cleanup
+  }
+  assert.deepStrictEqual(closed, ["duel:standard", "duel:clash"], "release both challengers' exclusive lobbies");
+  lobbies.set("other", { ...lobby, id: "other", activityId: "other" });
+  lobbies.set("live", { ...typedSession, id: "live", activityId: "duel:standard", state: "running" });
+  lobbies.set("next", { ...lobby, id: "next", activityId: "duel:clash" });
+  await cancelled("other", "other");
+  await cancelled("live", "duel:standard");
+  await cancelled("next", "duel:clash", "clash withdrawn");
+  openInvitations = [{ ...typedInvitation, sessionId: "next", activityId: "duel:clash" }];
+  await cancelled("next", "duel:clash");
+  assert.deepStrictEqual([...lobbies.keys()], ["other", "live", "next"]);
+
   // The host hands the client's key report over already parsed; the strip shows that key, or none.
   const clashHandlers = new Map(), strips = [];
   const clashers = [1, 2].map((id) => ({ id, nickname: `Player ${id}`, connected: true, position: { x: id * 500, y: 0, z: 0 }, emit() {}, sendChat() {} }));
