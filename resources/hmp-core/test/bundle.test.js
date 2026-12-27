@@ -22,7 +22,7 @@ global.Imports = {
         if (name === "hmp-mysql") return database;
         if (name === "hmp-lib") return {
             logger: { create: () => logger },
-            config: { load: (_path, options) => ({ ...options.defaults }), env: { number: Number, boolean: (value) => value === "true" } },
+            config: { load: (_path, options) => ({ ...options.defaults, duplicateSession: "replace-old" }), env: { number: Number, boolean: (value) => value === "true" } },
             player: { format: (player) => `#${player.id}` },
         };
         throw new Error(`Unexpected import ${name}`);
@@ -71,5 +71,25 @@ void (async () => {
     assert.deepStrictEqual(tickets.get(8), { redeemer: "website", result: { accountId: 9 }, repeat: false });
     handlers.get("playerDisconnect")({ id: 8, nickname: "Linked" });
     assert.strictEqual(tickets.get(8), null);
+    await handlers.get("resourceStart")("hmp-core");
+    const sessions = exportsSeen.get("sessions");
+    database.single = async () => ({ id: 50, display_name: "Test" });
+    const connect = async (id) => {
+        handlers.get("playerConnect")({ id, nickname: "Test", steamId: "100", kick() {} });
+        await new Promise((resolve) => setImmediate(resolve));
+    };
+    await connect(10);
+    assert.ok(sessions.get(10));
+    let release;
+    global.Events.emit = async (name) => {
+        if (name === "hmp:session:ended") await new Promise((resolve) => { release = resolve; });
+    };
+    await connect(11);
+    assert.strictEqual(typeof release, "function");
+    await connect(12);
+    assert.ok(sessions.get(12));
+    release();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepStrictEqual(sessions.all().map((session) => session.playerId), [12]);
     console.log("hmp-core bundle contract passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

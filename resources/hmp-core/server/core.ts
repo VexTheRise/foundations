@@ -292,12 +292,20 @@ function createCore(options: CoreOptions) {
                 : await repository.findOrCreateAccount(principal, displayName);
             if (attempts.get(id) !== token) return null;
 
-            const existing = [...sessionsByPlayer.values()].filter((session) => session.account.id === account.id && session.playerId !== id);
+            const sameAccount = (session: HmpCoreSession<Player>) => session.account.id === account.id && session.playerId !== id;
+            const existing = [...sessionsByPlayer.values()].filter(sameAccount);
             if (existing.length) {
                 if (config.duplicateSession === "replace-old") {
                     for (const session of existing) {
                         await disconnect(session.player);
                         if (config.kickDuplicateSession && typeof session.player?.kick === "function") session.player.kick("Your account connected from another session.");
+                    }
+                    // Another replacement may have become ready while teardown was waiting.
+                    // Keep that session and retire this older attempt before it announces itself.
+                    if (attempts.get(id) !== token) return null;
+                    if ([...sessionsByPlayer.values()].some(sameAccount)) {
+                        if (config.kickDuplicateSession) player.kick?.("Your account connected from another session.");
+                        return null;
                     }
                 } else if (!await accountAllowsDuplicateSessions(account.id)) {
                     if (config.kickDuplicateSession && typeof player.kick === "function") player.kick("This account is already connected.");

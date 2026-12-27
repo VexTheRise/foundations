@@ -5,6 +5,10 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep one live session under `replace-old` when another connection finishes during teardown.
+
 ## [0.18.0] - 2026-12-27
 
 ### Changed

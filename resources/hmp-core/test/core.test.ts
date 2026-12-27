@@ -568,6 +568,27 @@ test("raises each unload event once when the player disconnects during the previ
     assert.ok(!loadedWanted, "a load began for an ended session");
 });
 
+test("a delayed replacement cannot publish over a session already ready for the account", async () => {
+    const g = gate();
+    const { core, emitted } = setup({ duplicateSession: "replace-old" }, g.onEmit);
+    await core.start();
+    const first = player(1, "First", { steamId: "100" });
+    const second = player(2, "Second", { steamId: "100" });
+    const third = player(3, "Third", { steamId: "100" });
+    assert.ok(await core.connect(first));
+    g.held.add("hmp:session:ended");
+    const pending = core.connect(second);
+    await until(() => g.pending.length === 1, "first session teardown");
+    assert.ok(await core.connect(third));
+    g.held.clear();
+    g.release();
+    assert.strictEqual(await pending, null);
+    assert.deepStrictEqual(core.sessions.all().map((entry) => entry.playerId), [3]);
+    assert.strictEqual(emitted.filter((event) => event.name === "hmp:session:ready").length, 2);
+    assert.ok(await core.connect(second));
+    assert.deepStrictEqual(core.sessions.all().map((entry) => entry.playerId), [2]);
+});
+
 test("a player who leaves while the duplicate check yields gets no session", async () => {
     let onEnded: (() => Promise<void>) | null = null;
     const { core, emitted } = setup({ duplicateSession: "replace-old" }, (name) => (name === "hmp:session:ended" && onEnded ? onEnded() : undefined));
