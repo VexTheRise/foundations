@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-spells` now reports saved spell and loadout changes and completes the lesson that granted a
+  spell even if refreshing the player's policy fails.
+
 ## [0.18.0] - 2026-12-27
 
 ### Changed
