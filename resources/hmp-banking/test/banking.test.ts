@@ -96,7 +96,7 @@ function setup() {
     const failAdds = new Map<string, number>();
     const player = { id: 7, nickname: "Harry", position: { x: 0, y: 0, z: 0 }, emit() {}, teleport: () => 1 };
     const character = { id: 42, name: "Harry Potter" };
-    const live = { character, left: false };
+    const live = { character, left: false, afterCount: () => {} };
 
     const cloneAccount = (account: HmpBankAccount): HmpBankAccount => ({ ...account });
     const cloneTransaction = (transaction: HmpBankTransaction): HmpBankTransaction => ({ ...transaction, metadata: { ...transaction.metadata } });
@@ -215,14 +215,18 @@ function setup() {
     const service = createBankingService({
         repository: repository as never,
         core: {
-            characters: { active: (target: unknown) => target === player && !live.left ? live.character : null },
+            characters: { active: (target: unknown) => (target === player || target === player.id) && !live.left ? live.character : null },
             groups: { has: async (_target: unknown, key: string, minimum = 0) => (groups.get(key) ?? -Infinity) >= minimum },
         } as never,
         inventory: {
             items: { get: (name: string) => name === "native:galleons" ? { name, label: "Galleons" } : null },
             inventory: {
                 count: async (_target: unknown, name: string) => counts.get(name) || 0,
-                has: async (_target: unknown, name: string, requested: number) => (counts.get(name) || 0) >= requested,
+                async has(_target: unknown, name: string, requested: number) {
+                    const enough = (counts.get(name) || 0) >= requested;
+                    live.afterCount();
+                    return enough;
+                },
                 async add(_target: unknown, name: string, requested: number) {
                     const failures = failAdds.get(name) || 0;
                     if (failures > 0) { failAdds.set(name, failures - 1); throw new Error(`failed to add ${name}`); }
@@ -515,4 +519,127 @@ test("refuses a character switch through the request while money moves, but not 
     assert.strictEqual(ask().length, 1);
     state.advance(1);
     assert.deepStrictEqual(ask(), [], "a cash movement the game never answered kept the player on their character");
+});
+
+test("the ten-second switch limit does not redirect either cash movement", async () => {
+    const s = setup();
+    const account = await s.service.accounts.personal(s.player);
+    await s.service.transactions.credit(account, 50, { resource: "test" });
+    const change = () => {
+        s.advance(10_000);
+        assert.ok(s.service.maySwitch({ player: s.player }));
+        s.live.character = { id: 43, name: "Next" };
+    };
+    const apply = s.repository.apply;
+    s.repository.apply = async (...args) => {
+        const result = await apply(...args);
+        change();
+        return result;
+    };
+    await assert.rejects(s.service.cash.withdraw(s.player, account, 10, { reference: "old-out" }), /character changed/i);
+    assert.strictEqual(s.transactions.get("old-out")?.status, "compensated");
+    assert.strictEqual(s.accounts.get(account.id)?.balance, 50);
+    s.repository.apply = apply;
+    s.live.character = s.character;
+    s.live.afterCount = change;
+    await assert.rejects(s.service.cash.deposit(s.player, account, 10, { reference: "old-in" }), /character changed/i);
+    assert.strictEqual(s.counts.get("native:galleons"), 100);
+    s.live.afterCount = () => {};
+    s.live.character = s.character;
+    await s.service.cash.deposit(s.player, account, 5);
+    assert.strictEqual(s.counts.get("native:galleons"), 95);
+    await s.service.cash.withdraw(s.player, account, 2);
+    assert.strictEqual(s.counts.get("native:galleons"), 97);
+});
+
+test("a disconnected owner cannot release a newer operation even on the same character", async () => {
+    const s = setup();
+    const account = await s.service.accounts.personal(s.player);
+    const read = s.repository.getAccount;
+    const resume: Array<() => void> = [];
+    s.repository.getAccount = async (id) => {
+        await new Promise<void>((resolve) => resume.push(resolve));
+        return read(id);
+    };
+    const deposit = (reference: string) => s.service.cash.deposit(s.player, account, 7, { reference });
+    const old = deposit("first");
+    s.service.disconnect(s.player);
+    const current = deposit("second");
+    resume.shift()!();
+    await assert.rejects(old, /character changed/i);
+    assert.strictEqual(s.service.status().activeOperations, 1);
+    await assert.rejects(deposit("third"), /in progress/);
+    resume.shift()!();
+    await current;
+    assert.strictEqual(s.counts.get("native:galleons"), 93);
+    assert.strictEqual(s.service.status().activeOperations, 0);
+    const pending = deposit("stop");
+    await s.service.stop();
+    resume.shift()!();
+    await assert.rejects(pending, /character changed/i);
+    assert.strictEqual(s.service.status().activeOperations, 0);
+});
+
+test("late ledger cleanup cannot unlock a new cash exchange for the same player id", async () => {
+    const s = setup();
+    const account = await s.service.accounts.personal(s.player);
+    const apply = s.repository.apply;
+    let resume!: () => void;
+    s.repository.apply = async (...args) => {
+        await new Promise<void>((resolve) => { resume = resolve; });
+        return apply(...args);
+    };
+    const old = s.service.transactions.credit(account, 5, { actor: s.player, resource: "test" });
+    await new Promise((resolve) => setImmediate(resolve));
+    s.service.disconnect(s.player);
+    s.repository.apply = apply;
+    const read = s.repository.getAccount;
+    let proceed!: () => void;
+    s.repository.getAccount = async (id) => {
+        await new Promise<void>((resolve) => { proceed = resolve; });
+        return read(id);
+    };
+    const current = s.service.cash.deposit(s.player, account, 5);
+    resume();
+    await old;
+    assert.strictEqual(s.service.status().activeOperations, 1);
+    await assert.rejects(s.service.cash.withdraw(s.player, account, 1), /in progress/);
+    proceed();
+    await current;
+    assert.strictEqual(s.accounts.get(account.id)?.balance, 10);
+    assert.strictEqual(s.service.status().activeOperations, 0);
+});
+
+test("cash recovery never compensates a different character", async () => {
+    for (const withdrawal of [false, true]) {
+        const s = setup();
+        const account = await s.service.accounts.personal(s.player);
+        await s.service.transactions.credit(account, 50, { resource: "test" });
+        const fail = () => {
+            s.live.character = { id: 43, name: "Next" };
+            throw new Error("ledger unavailable");
+        };
+        const move = withdrawal ? s.service.cash.withdraw : s.service.cash.deposit;
+        if (withdrawal) s.repository.finish = fail;
+        else s.repository.apply = fail;
+        await assert.rejects(move(s.player, account, 10, { reference: "partial" }), /ledger unavailable/);
+        assert.strictEqual(s.counts.get("native:galleons"), withdrawal ? 110 : 90);
+        assert.strictEqual(s.transactions.get("partial")?.status, "pending");
+    }
+});
+
+test("cash access failures release the hold and allow immediate retry", async () => {
+    for (const asyncFailure of [false, true]) {
+        const s = setup();
+        const account = await s.service.accounts.personal(s.player);
+        const read = s.repository.getAccount;
+        s.repository.getAccount = () => {
+            if (asyncFailure) return Promise.reject(new Error("read failed"));
+            throw new Error("read failed");
+        };
+        assert.strictEqual(await s.service.cash.deposit(s.player, account, 2).catch((e) => e.message), "read failed");
+        s.repository.getAccount = read;
+        await s.service.cash.deposit(s.player, account, 2);
+        assert.strictEqual(s.counts.get("native:galleons"), 98);
+    }
 });
