@@ -74,7 +74,7 @@ export interface LootRepository {
     start(migrations: HmpMySQLMigration[]): Promise<void>;
     loadAll(): Promise<HmpLootRecord[]>;
     put(record: HmpLootRecord): Promise<void>;
-    remove(key: string, characterId: number | null): Promise<void>;
+    remove(key: string, characterId: number | null, takenAt: number, respawnAt: number | null): Promise<void>;
 }
 
 export interface LootDependencies<P extends HmpLootPlayer> {

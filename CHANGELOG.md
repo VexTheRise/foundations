@@ -5,6 +5,10 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep a newer loot take on restart when an earlier reset or respawn finishes deleting its row late.
+
 ## [0.18.0] - 2026-12-27
 
 ### Changed

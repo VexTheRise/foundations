@@ -14,7 +14,7 @@ const emitted = [];
 const clientHandlers = new Map();
 const database = {
     ready: async () => true, migrate: async () => ({}), update: async () => 1,
-    query: async () => [{ lootable_key: "courtyard-chest", character_id: 0, account_id: null, taken_at: Date.now(), respawn_at: Date.now() + 60000 }],
+    query: async () => [{ lootable_key: "courtyard-chest", character_id: 0, account_id: null, taken_at: Date.now(), respawn_at: null }],
 };
 const core = { accounts: { getByPlayer: () => ({ id: 1 }) }, characters: { active: () => ({ id: 7 }) }, groups: { has: async () => true, staff: async () => true } };
 const lootables = [
@@ -81,6 +81,18 @@ assert.ok(clientHandlers.has("hmp-loot:ready"), "the client asks which of the ga
     serverHandlers.get("lootableTaken")(player, 2, [{ itemId: "AshwinderEggs", count: 1 }]);
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.ok(serverExports.get("lootables").record("courtyard-eggs", 7));
+    const api = serverExports.get("lootables");
+    const take = api.record("courtyard-eggs", 7);
+    const deletes = [];
+    database.update = async (sql, args) => { deletes.push({ sql, args }); return 1; };
+    assert.strictEqual(await api.reset("courtyard-eggs", 7), 1);
+    assert.strictEqual(api.record("courtyard-eggs", 7), null);
+    assert.deepStrictEqual(deletes[0].args, ["courtyard-eggs", 7, take.takenAt, take.respawnAt]);
+    assert.match(deletes[0].sql, /taken_at = \? AND respawn_at <=> \?/);
+    const shared = api.record("courtyard-chest", null);
+    assert.strictEqual(shared.respawnAt, null);
+    await api.reset("courtyard-chest");
+    assert.deepStrictEqual(deletes[1].args, ["courtyard-chest", 0, shared.takenAt, shared.respawnAt]);
     await serverHandlers.get("chatCommand")(player, "/loot list", "loot", ["list"]);
     serverHandlers.get("lootSpotTaken")(player, "12_34:Horklump_7", [{ itemId: "Horklump", count: 1 }]);
     assert.deepStrictEqual(emitted.map(([name, take]) => [name, take.characterId, take.spotId, take.kind]), [["hmp:loot:spotTaken", 7, "12_34:Horklump_7", null]], "a host without LootSpots names no kind");

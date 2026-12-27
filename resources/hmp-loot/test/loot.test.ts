@@ -23,7 +23,12 @@ function fakeRepository(seed: HmpLootRecord[] = []) {
         async start() { calls.push("start"); },
         async loadAll() { return [...rows.values()]; },
         async put(record) { calls.push(`put ${record.key}/${record.characterId ?? 0}`); rows.set(`${record.key}/${record.characterId ?? 0}`, record); },
-        async remove(key, characterId) { calls.push(`remove ${key}/${characterId ?? 0}`); rows.delete(`${key}/${characterId ?? 0}`); },
+        async remove(key, characterId, takenAt?: number, respawnAt?: number | null) {
+            calls.push(`remove ${key}/${characterId ?? 0}`);
+            const id = `${key}/${characterId ?? 0}`;
+            const row = rows.get(id);
+            if (takenAt === undefined || (row?.takenAt === takenAt && row.respawnAt === respawnAt)) rows.delete(id);
+        },
     };
     return { repository, rows, calls };
 }
@@ -438,9 +443,9 @@ async function overlappingSweeps(): Promise<void> {
     const remove = repository.remove;
     let resume: () => void = () => {};
     let held = false;
-    repository.remove = async (key, characterId) => {
+    repository.remove = async (...args) => {
         if (!held) { held = true; await new Promise<void>((resolve) => { resume = resolve; }); }
-        return remove(key, characterId);
+        return remove(...args);
     };
     const native = fakeNative();
     const bob: FakePlayer = { id: 2, nickname: "Bob", characterId: 8 };
@@ -464,8 +469,13 @@ async function overlappingSweeps(): Promise<void> {
     sweep();
     await settle();
     await service.taken(bob, eggs, EGGS);
+    const alice = { ...bob, id: 1, characterId: 7 };
+    await service.taken(alice, eggs, EGGS);
     resume();
     await settle();
+    assert.strictEqual(rows.get("eggs/7")?.takenAt, clock, "the outstanding delete must spare the next take of the same key");
+    await service.lootables.reset("eggs", 7);
+    assert.ok(!rows.has("eggs/7"), "reset still removes the matching take");
     assert.ok(service.lootables.record("eggs", 8), "bob's new take is still in effect");
     assert.ok(rows.has("eggs/8"), "bob's new take is still stored");
 }
