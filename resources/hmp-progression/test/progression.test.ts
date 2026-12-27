@@ -543,6 +543,29 @@ async function talentPurchaseValidation(): Promise<void> {
     assert.equal(ensureProfile(91).talentPoints, 1);
     assert.equal(charTalents.has("91:Talent_Core_DodgeFast"), false);
 
+    // A missing reply leaves the database untouched. Reconcile only the outstanding native purchase.
+    charEvents.length = 0;
+    await assert.rejects(purchaseService.talents.purchase(buyer, "Talent_Core_DodgeFast", { resource: "test" }), /timed out/);
+    await new Promise((resolve) => setImmediate(resolve));
+    const requests = charEvents.filter((e) => e.name === "hmp-progression:request").map((e) => JSON.parse(e.payload));
+    assert.deepStrictEqual(requests.map((req) => req.operation), ["purchase", "cancelPurchase"]);
+    assert.equal(requests[1].requestId, requests[0].requestId);
+    assert.equal(requests[1].talentId, "Talent_Core_DodgeFast");
+    assert.equal(purchaseService.status().pendingNativeRequests, 0);
+    await purchaseService.nativeResult(buyer, { ...requests[0], ok: true });
+    assert.equal(ensureProfile(91).talentPoints, 1);
+    assert.equal(charTalents.has("91:Talent_Core_DodgeFast"), false);
+    assert.equal(JSON.parse(charEvents.at(-1)!.payload).talentPoints, 1);
+
+    charEvents.length = 0;
+    const delayed = purchaseService.talents.purchase(buyer, "Talent_Core_DodgeFast", { resource: "test" });
+    await new Promise((resolve) => setImmediate(resolve));
+    const original = currentChar;
+    currentChar = { ...original, id: 92 };
+    await assert.rejects(delayed, /timed out/);
+    assert.equal(charEvents.length, 1, "nothing is sent to the next character");
+    currentChar = original;
+
     // Recovery after disconnect: next eligible purchase succeeds cleanly.
     autoAck = true;
     const afterDisc = await purchaseService.talents.purchase(buyer, "Talent_Core_DodgeFast", { resource: "test" });

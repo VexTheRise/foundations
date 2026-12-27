@@ -11,6 +11,10 @@ interface ClientStatus {
 
 const status: ClientStatus = { state: "waiting", revision: 0, lastError: "" };
 
+// Only a purchase that changed the native tree can be undone on a lost reply.
+const purchases = new Map<string, string>();
+let syncedCharacter: number | undefined;
+
 function object(payload: unknown): Record<string, unknown> | null {
     if (typeof payload === "string") {
         try { payload = JSON.parse(payload); } catch { return null; }
@@ -26,10 +30,15 @@ function applySync(rawPayload: unknown): void {
     const payload = object(rawPayload);
     if (!payload) return;
     const characterId = Number(payload.characterId);
+    if (characterId !== syncedCharacter) {
+        purchases.clear();
+        syncedCharacter = characterId;
+    }
     const revision = Number(payload.revision);
     const targetPoints = Number(payload.experiencePoints);
     const targetTalentPoints = Number(payload.talentPoints);
     const talents = Array.isArray(payload.talents) ? payload.talents as SyncTalent[] : [];
+    for (const talent of talents) purchases.delete(talent.id);
     try {
         const progression = Progression.setPoints(targetPoints, {
             preserveTalentPoints: payload.preserveTalentPoints !== false,
@@ -72,11 +81,15 @@ function handleRequest(rawPayload: unknown): void {
         if (operation === "purchase") {
             if (!Talents.available()) throw new Error("the talent tree is not ready");
             const id = String(payload.talentId || "");
-            ok = Talents.has(id) || Talents.purchase(id);
+            const owned = Talents.has(id);
+            ok = owned || Talents.purchase(id);
+            if (ok && !owned) purchases.set(id, requestId);
             detail = ok ? (Talents.has(id) ? "purchased" : "accepted") : `refused (${Talents.getState(id) || "unknown"})`;
             extra = { talentId: id, talentPoints: Talents.getPoints(), talentLevel: Talents.getLevel(id) };
-        } else if (operation === "remove") {
+        } else if (operation === "remove" || operation === "cancelPurchase") {
             const id = String(payload.talentId || "");
+            if (operation === "cancelPurchase" && purchases.get(id) !== requestId) return;
+            purchases.delete(id);
             ok = !Talents.has(id) || Talents.remove(id);
             extra = { talentId: id };
         } else {
@@ -106,6 +119,7 @@ Events.on("fieldGuideChallengeChanged", () => fieldGuide.changed());
 Events.on("resourceStop", (name?: string) => {
     if (name && name !== "hmp-progression") return;
     status.state = "stopped";
+    purchases.clear();
     fieldGuide.stop();
 });
 

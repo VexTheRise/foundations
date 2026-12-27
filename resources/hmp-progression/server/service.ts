@@ -174,13 +174,15 @@ function createProgressionService(dependencies: ProgressionDependencies): Progre
         return transaction;
     }
 
-    function requestNative(player: Player, operation: string, data: Record<string, unknown>): Promise<Record<string, unknown>> {
+    function requestNative(player: Player, operation: string, data: Record<string, unknown>, timedOut: (requestId: string) => void): Promise<Record<string, unknown>> {
         return new Promise((resolve, reject) => {
             const pid = playerId(player);
             const id = `${pid.toString(36)}:${now().toString(36)}:${(++requestSequence).toString(36)}`;
             const timer = setTimer(() => {
-                pendingNative.delete(id);
+                if (!pendingNative.delete(id)) return;
                 reject(new Error(`Native ${operation} request timed out`));
+                try { timedOut(id); }
+                catch (error) { logger.warn(`Native ${operation} recovery failed: ${messageOf(error)}`); }
             }, config.nativeRequestTimeoutMs);
             pendingNative.set(id, {
                 playerId: pid,
@@ -279,7 +281,12 @@ function createProgressionService(dependencies: ProgressionDependencies): Progre
         }
         if (current.talentPoints < 1) throw new Error("No Foundations talent points are available");
         if (definition) await assertSpellUnlocked(player, definition);
-        const native = await requestNative(player, "purchase", { talentId: mutation.talentId });
+        const native = await requestNative(player, "purchase", { talentId: mutation.talentId }, (requestId) => {
+            if (core.characters.active(pid)?.id !== mutation.characterId) return;
+            // A lost reply does not tell us whether the game already owned this talent.
+            player.emit!("hmp-progression:request", JSON.stringify({ requestId, operation: "cancelPurchase", talentId: mutation.talentId }));
+            void sync(player).catch((error) => logger.warn(`Could not restore talent points after timeout: ${messageOf(error)}`));
+        });
         if (native.ok !== true) {
             const detail = typeof native.detail === "string" && native.detail.trim() ? native.detail.trim() : "The game refused the talent purchase";
             throw new Error(detail);

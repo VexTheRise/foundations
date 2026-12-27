@@ -22,7 +22,7 @@ global.Exports = { register: (name, value) => exportsMap.set(name, value) };
 global.Imports = { get: (name) => {
     if (name === "hmp-lib") return {
         logger: { create: () => logger },
-        config: { load: (_path, options) => options.defaults, env: { boolean: (_value, fallback) => fallback } },
+        config: { load: (_path, options) => ({ ...options.defaults, nativeRequestTimeoutMs: 1000 }), env: { boolean: (_value, fallback) => fallback } },
         player: { find: (name, player) => name === "me" ? player : null },
     };
     if (name === "hmp-mysql") return database;
@@ -219,6 +219,46 @@ async function commandFailures() {
     await flush();
     assert.match(replies.at(-1), /requires spell 'Spell_Confringo'/i, "missing hmp-spells lock rejects purchase");
     assert.strictEqual(savedProfile.talent_points, 1);
+
+    // Exercise both bundles, keeping the native reply local instead of forwarding it to the server.
+    const game = loadClient(null);
+    const local = new Set(["Mod_AlreadyKnown"]);
+    let points = 1;
+    global.Talents = {
+        available: () => true, has: (id) => local.has(id), getPoints: () => points, getLevel: () => 1,
+        purchase(id) { points--; local.add(id); return true; },
+        remove: (id) => local.delete(id),
+        addPoints(delta) { points += delta; return true; },
+    };
+    global.Progression = { setPoints: () => ({ accepted: true }), getPoints: () => 2195, getLevel: () => 5 };
+    const emit = buyer.emit;
+    buyer.emit = (name, payload) => game.handlers.get(name)?.(payload);
+    for (const talent of ["Talent_Core_DodgeFast", "Mod_AlreadyKnown"]) {
+        const pending = exportsMap.get("talents").purchase(buyer, talent, { resource: "test" });
+        await flush();
+        assert.ok(local.has(talent));
+        await assert.rejects(pending, /timed out/);
+        await flush();
+        assert.deepStrictEqual([...local], ["Mod_AlreadyKnown"]);
+        assert.strictEqual(points, 1);
+        assert.strictEqual(savedProfile.talent_points, 1);
+        assert.strictEqual(ownedTalents.size, 0);
+    }
+    // The game may have accepted a newer purchase or already synchronized its durable grant.
+    const native = game.handlers.get("hmp-progression:request");
+    const purchase = { operation: "purchase", talentId: "Mod_Pending", requestId: "current" };
+    native(purchase);
+    native({ ...purchase, operation: "cancelPurchase", requestId: "earlier" });
+    assert.ok(local.has(purchase.talentId));
+    game.handlers.get("hmp-progression:sync")({
+        characterId: 42, revision: 2, experiencePoints: 2195, talentPoints: 0,
+        talents: [{ id: purchase.talentId, status: "owned", level: 1 }],
+    });
+    native({ ...purchase, operation: "cancelPurchase" });
+    assert.ok(local.has(purchase.talentId));
+    buyer.emit = emit;
+    delete global.Talents;
+    delete global.Progression;
 
     handlers.get("chatCommand")(buyer, "", "progression", ["buy", "Talent_Core_DodgeFast"]);
     await flush();

@@ -59,6 +59,9 @@ running, the required spell. The game handles Room of Requirement tool-wheel loc
 by mods. The eight built-in General and ChallengeReward entries are unavailable for purchase.
 The transaction checks level where applicable and spends one point. A later sync failure is logged
 and the purchase stands. `talents.grant` remains available to administrators without spending a point.
+A purchase that times out spends no server point. The server requests a point sync and asks the
+client to undo only the native purchase made by that request. Recovery depends on the client
+receiving the cancellation and the game accepting the removal.
 Revocations are retained as tombstones so a talent cannot return from the local save on reconnect.
 
 ## Floo flames
