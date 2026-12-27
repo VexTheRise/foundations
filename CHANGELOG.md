@@ -5,6 +5,11 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- `hmp-expeditions` checks every fighter's distance when the last enemy falls, so moving away while
+  a teammate's XP is being saved no longer costs a fighter their reward.
+
 ## [0.18.0] - 2026-12-27
 
 ### Changed
