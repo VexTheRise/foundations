@@ -1,6 +1,6 @@
 import type { HmpMySQLMigration, HmpMySQLTransaction } from "../../hmp-mysql/types";
 import type { HmpEmployment, HmpJobAuditEntry } from "../types";
-import type { AuditDraft, Database, EmploymentMutation, JobsRepository } from "./internal";
+import type { AuditDraft, Database, EmploymentMutation, JobsRepository, RankCheck } from "./internal";
 
 interface EmploymentRow {
     character_id: number | string;
@@ -152,20 +152,32 @@ function createRepository(database: Database): JobsRepository {
         });
     }
 
-    async function fire(mutation: EmploymentMutation): Promise<HmpEmployment> {
+    async function lockEmployment(tx: HmpMySQLTransaction, mutation: EmploymentMutation, check: RankCheck | undefined) {
+        const { actorCharacterId: actorId, characterId: targetId, jobId } = mutation;
+        // Lock both rows in character order, including when two employees manage each other.
+        const read = (id: number) => getWith(tx, id, jobId, true);
+        const first = check && actorId !== null && actorId < targetId ? await read(actorId) : null;
+        const target = await read(targetId);
+        if (!target || target.status !== "employed") throw new Error("active employment was not found");
+        if (!check || actorId === null) return target;
+        const actor = actorId < targetId ? first : actorId === targetId ? target : await read(actorId);
+        return check(actor, target) ?? target;
+    }
+
+    async function fire(mutation: EmploymentMutation, check: RankCheck | undefined) {
         return database.transaction(async (tx) => {
-            const existing = await getWith(tx, mutation.characterId, mutation.jobId, true);
-            if (!existing || existing.status !== "employed") throw new Error("active employment was not found");
+            const existing = await lockEmployment(tx, mutation, check);
+            if ("message" in existing) return existing;
             await tx.update("UPDATE hmp_job_employments SET status = 'terminated', is_active = 0, terminated_at = CURRENT_TIMESTAMP WHERE character_id = ? AND job_id = ?", [mutation.characterId, mutation.jobId]);
             await insertAudit(tx, { ...mutation, action: "fired", fromGrade: existing.grade, toGrade: null });
             return (await getWith(tx, mutation.characterId, mutation.jobId, true))!;
         });
     }
 
-    async function setGrade(mutation: EmploymentMutation): Promise<HmpEmployment> {
+    async function setGrade(mutation: EmploymentMutation, check: RankCheck | undefined) {
         return database.transaction(async (tx) => {
-            const existing = await getWith(tx, mutation.characterId, mutation.jobId, true);
-            if (!existing || existing.status !== "employed") throw new Error("active employment was not found");
+            const existing = await lockEmployment(tx, mutation, check);
+            if ("message" in existing) return existing;
             await tx.update("UPDATE hmp_job_employments SET grade = ? WHERE character_id = ? AND job_id = ?", [mutation.grade!, mutation.characterId, mutation.jobId]);
             await insertAudit(tx, { ...mutation, action: "grade", fromGrade: existing.grade, toGrade: mutation.grade! });
             return (await getWith(tx, mutation.characterId, mutation.jobId, true))!;

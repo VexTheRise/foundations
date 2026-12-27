@@ -5,6 +5,10 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ## [Unreleased]
 
+### Fixed
+
+- Check both employees' current grades under the same database locks as dismissals and grade changes.
+
 ## [0.18.0] - 2026-12-27
 
 ### Changed

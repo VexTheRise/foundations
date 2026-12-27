@@ -9,7 +9,7 @@ import type {
     HmpJobPayrollOptions,
     HmpJobPayrollResult,
 } from "../types";
-import type { EmploymentMutation, JobsDependencies, JobsService, Player } from "./internal";
+import type { EmploymentMutation, JobsDependencies, JobsService, Player, RankCheck } from "./internal";
 
 const { clean, id, integer, positiveId, normalizeJob, mutation } = normalizeModule;
 const MAX_SAFE = Number.MAX_SAFE_INTEGER;
@@ -128,13 +128,17 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
      * grade, move an employee below them to another grade below them, or dismiss an employee below
      * them. Ties are refused. Mutations without an actor, or owned by hmp-admin, are exempt.
      */
-    async function enforceRank(job: HmpJobDefinition<Player>, action: RankAction, request: EmploymentMutation): Promise<void> {
+    function rankCheck(job: HmpJobDefinition<Player>, action: "fire" | "grade", request: EmploymentMutation): RankCheck | undefined {
         if (request.actorCharacterId === null || request.resource === ADMIN_RESOURCE) return;
-        const actor = employed(await repository.get(request.actorCharacterId, job.id));
-        const target = employed(await repository.get(request.characterId, job.id));
-        if (!actor) return refuse(job, action, request, target, null, `You are not employed by ${job.label}.`);
-        if (action !== "hire" && target && target.grade >= actor.grade) return refuse(job, action, request, target, actor.grade, action === "fire" ? RANK_DISMISS : RANK_MANAGE);
-        if (action !== "fire" && request.grade! >= actor.grade) return refuse(job, action, request, target, actor.grade, RANK_APPOINT);
+        return (current, target) => {
+            const actor = employed(current);
+            if (!actor) return { target, actorGrade: null, message: `You are not employed by ${job.label}.` };
+            if (target.grade >= actor.grade) {
+                return { target, actorGrade: actor.grade, message: action === "fire" ? RANK_DISMISS : RANK_MANAGE };
+            }
+            if (action !== "fire" && request.grade! >= actor.grade) return { target, actorGrade: actor.grade, message: RANK_APPOINT };
+            return null;
+        };
     }
 
     async function syncEmployment(employment: HmpEmployment, job?: HmpJobDefinition<Player>): Promise<void> {
@@ -249,7 +253,12 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
         const job = jobValue(rawJobId);
         const grade = gradeValue(job, rawGrade);
         const request = mutationValue(target, job, grade.level, options);
-        await enforceRank(job, "hire", request);
+        if (request.actorCharacterId !== null && request.resource !== ADMIN_RESOURCE) {
+            const actor = employed(await repository.get(request.actorCharacterId, job.id));
+            const current = employed(await repository.get(request.characterId, job.id));
+            if (!actor) return refuse(job, "hire", request, current, null, `You are not employed by ${job.label}.`);
+            if (grade.level >= actor.grade) return refuse(job, "hire", request, current, actor.grade, RANK_APPOINT);
+        }
         const employment = await repository.hire(request);
         await syncEmployment(employment, job);
         emit("hmp:jobs:hired", { employment, job, actor: options?.actor ?? null });
@@ -261,8 +270,8 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
         const job = jobValue(rawJobId);
         const targetCharacterId = characterId(target);
         const request = mutationValue(targetCharacterId, job, undefined, options);
-        await enforceRank(job, "fire", request);
-        const employment = await repository.fire(request);
+        const employment = await repository.fire(request, rankCheck(job, "fire", request));
+        if ("message" in employment) return refuse(job, "fire", request, employment.target, employment.actorGrade, employment.message);
         await syncEmployment(employment, job);
         for (const [owner, duty] of dutyByPlayer) if (duty.characterId === targetCharacterId && duty.jobId === job.id) {
             dutyByPlayer.delete(owner);
@@ -278,8 +287,8 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
         const job = jobValue(rawJobId);
         const grade = gradeValue(job, rawGrade);
         const request = mutationValue(target, job, grade.level, options);
-        await enforceRank(job, "grade", request);
-        const employment = await repository.setGrade(request);
+        const employment = await repository.setGrade(request, rankCheck(job, "grade", request));
+        if ("message" in employment) return refuse(job, "grade", request, employment.target, employment.actorGrade, employment.message);
         await syncEmployment(employment, job);
         emit("hmp:jobs:grade", { employment, job, actor: options?.actor ?? null });
         return employment;
@@ -548,7 +557,7 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
         if (!(await hasPermission(player, "employees.manage", job.id))) throw jobsError("HMP_JOBS_ACCESS", `You cannot manage ${job.label}.`);
         const manager = employed(await repository.get(characterId(player), job.id));
         if (!manager) throw jobsError("HMP_JOBS_ACCESS", `You cannot manage ${job.label}.`);
-        // Mirror enforceRank so the cap is visible in the menu instead of a surprise on submit.
+        // Mirror rankCheck so the cap is visible in the menu instead of a surprise on submit.
         const appointable = job.grades.filter((grade) => grade.level < manager.grade);
         const gradeOptions = appointable.map((grade) => ({ label: grade.label, value: String(grade.level) }));
         const outranked = (employment: HmpEmployment) => employment.grade >= manager.grade;

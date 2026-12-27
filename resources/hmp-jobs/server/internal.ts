@@ -36,6 +36,14 @@ export interface AuditDraft {
     metadata?: Record<string, unknown>;
 }
 
+export interface RankRefusal {
+    message: string;
+    actorGrade: number | null;
+    target: HmpEmployment;
+}
+
+export type RankCheck = (actor: HmpEmployment | null, target: HmpEmployment) => RankRefusal | null;
+
 export interface JobsRepository {
     migrate(migrations: HmpMySQLMigration[]): Promise<unknown>;
     get(characterId: number, jobId: string): Promise<HmpEmployment | null>;
@@ -44,8 +52,8 @@ export interface JobsRepository {
     list(characterId: number): Promise<HmpEmployment[]>;
     employees(jobId: string, includeTerminated?: boolean): Promise<HmpEmployment[]>;
     hire(mutation: EmploymentMutation): Promise<HmpEmployment>;
-    fire(mutation: EmploymentMutation): Promise<HmpEmployment>;
-    setGrade(mutation: EmploymentMutation): Promise<HmpEmployment>;
+    fire(mutation: EmploymentMutation, check: RankCheck | undefined): Promise<HmpEmployment | RankRefusal>;
+    setGrade(mutation: EmploymentMutation, check: RankCheck | undefined): Promise<HmpEmployment | RankRefusal>;
     setActive(mutation: EmploymentMutation): Promise<HmpEmployment>;
     markPaid(characterId: number, jobId: string, resource: string, metadata?: Record<string, unknown>): Promise<HmpEmployment>;
     audit(draft: AuditDraft): Promise<HmpJobAuditEntry>;

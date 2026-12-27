@@ -86,14 +86,18 @@ function setup() {
             appendAudit({ ...mutation, action: "hired", toGrade: mutation.grade });
             return copy(employment);
         },
-        async fire(mutation) {
+        async fire(mutation, check) {
             const employment = employments.get(key(mutation.characterId, mutation.jobId))!;
+            const refusal = check?.(employments.get(key(mutation.actorCharacterId!, mutation.jobId)) ?? null, employment);
+            if (refusal) return refusal;
             employment.status = "terminated"; employment.active = false; employment.terminatedAt = new Date(clock);
             appendAudit({ ...mutation, action: "fired", fromGrade: employment.grade });
             return copy(employment);
         },
-        async setGrade(mutation) {
+        async setGrade(mutation, check) {
             const employment = employments.get(key(mutation.characterId, mutation.jobId))!;
+            const refusal = check?.(employments.get(key(mutation.actorCharacterId!, mutation.jobId)) ?? null, employment);
+            if (refusal) return refusal;
             const previous = employment.grade; employment.grade = mutation.grade!; employment.updatedAt = new Date(clock);
             appendAudit({ ...mutation, action: "grade", fromGrade: previous, toGrade: mutation.grade });
             return copy(employment);
@@ -438,6 +442,40 @@ test("finds the next payroll attempt after a restart in a few reads", async () =
     const paid = await state.service.payroll.run("professor");
     assert.strictEqual(paid[0]?.transaction.reference, `${base}:r${(1_000).toString(36)}`);
     assert.ok(state.ledgerReads() - before <= 24, `${state.ledgerReads() - before} reads`);
+});
+
+test("rank decisions use the employments at the write and audit the locked grades", async () => {
+    const s = setup();
+    await s.service.start();
+    s.service.jobs.register(managed());
+    const api = s.service.employment;
+    await api.hire(10, "professor", 10, { resource: "test" });
+    await api.hire(20, "professor", 0, { resource: "test" });
+    const manager = s.employments.get("10:professor")!;
+    const target = s.employments.get("20:professor")!;
+    const actor = { resource: "test", actor: 10 };
+    const fire = s.repository.fire;
+    s.repository.fire = (...args) => {
+        target.grade = 10;
+        return fire(...args);
+    };
+    await assert.rejects(api.fire(20, "professor", actor), { code: "HMP_JOBS_RANK" });
+    assert.strictEqual(target.status, "employed");
+    assert.strictEqual(s.audit.at(-1)?.fromGrade, 10);
+    target.grade = 0;
+    const change = s.repository.setGrade;
+    s.repository.setGrade = (...args) => {
+        manager.grade = 5;
+        return change(...args);
+    };
+    await assert.rejects(api.setGrade(20, "professor", 5, actor), /appoint/);
+    assert.strictEqual(target.grade, 0);
+    assert.strictEqual(s.audit.at(-1)?.metadata.actorGrade, 5);
+    s.repository.setGrade = change;
+    manager.grade = 10;
+    assert.strictEqual((await api.setGrade(20, "professor", 5, actor)).grade, 5);
+    s.repository.fire = fire;
+    assert.strictEqual((await api.fire(20, "professor", actor)).status, "terminated");
 });
 
 test("caps hiring, grade changes and dismissal below the actor's own grade", async () => {
