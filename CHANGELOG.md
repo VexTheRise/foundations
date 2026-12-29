@@ -11,6 +11,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
   still works on hosts that reject reads from departed players.
 - `hmp-spawn` skips ended sessions during autosave and logs failures on hosts that reject reads
   from departed players. That rejection was not observed on ArcaneMP 1.20.0.
+- `hmp-progression` reads existing profiles without trying to insert them again. Waiting on
+  the next writer could make a completed XP award report a timeout and miss its change event.
 - `hmp-admin` checks the account selected in the player list before opening its details, while
   allowing that player to choose a character while the list is open.
 - `hmp-quidditch` keeps the score, players and duration shown at the final whistle when reporting
