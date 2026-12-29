@@ -86,8 +86,8 @@ function createRepository(database: Database): ShopsRepository {
         });
     }
 
-    async function setStock(shopId: string, offerId: string, quantity: number): Promise<number> {
-        await database.update(
+    async function setStock(shopId: string, offerId: string, quantity: number, tx: HmpMySQLTransaction = database): Promise<number> {
+        await tx.update(
             `INSERT INTO hmp_shop_stock (shop_id, offer_id, quantity) VALUES (?, ?, ?)
              ON DUPLICATE KEY UPDATE quantity = VALUES(quantity)`,
             [shopId, offerId, quantity],

@@ -720,9 +720,10 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
             if (offer.buybackRatio > buybacks.maxRatio) throw businessError("HMP_BUSINESS_BUYBACK", `The buyback ratio may not exceed ${buybacks.maxRatio}.`);
         }
         if (offer.enabled && !before?.enabled) requireFreeOffer(record, shop.id);
-        await repository.saveOffer(offer);
+        await repository.saveOffer(offer, !before && stock !== null
+            ? (tx) => shops.stock.set(shopKey(record.business.id, shop.id), offer.id, stock, tx)
+            : undefined);
         record.offers.set(offerKey(shop.id, offer.id), offer);
-        if (!before && stock !== null) await shops.stock.set(shopKey(record.business.id, shop.id), offer.id, stock);
         const priceChanged = Boolean(before && (before.buyPrice !== offer.buyPrice || before.sellPrice !== offer.sellPrice || before.buybackRatio !== offer.buybackRatio));
         await audit({
             businessId: record.business.id, shopId: shop.id, offerId: offer.id,

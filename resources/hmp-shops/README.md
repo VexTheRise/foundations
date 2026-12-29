@@ -112,6 +112,9 @@ contains the player, active character, normalized shop and offer, and completed 
 Omitting `stock` or setting it to `null` means unlimited stock. A number establishes the initial
 persistent quantity; restarting or re-registering a shop does not overwrite the current quantity.
 
+`stock.set` accepts an optional fourth argument, the active transaction from `hmp-mysql`.
+Await the call inside the transaction callback when a stock write must commit with another change.
+
 ```ts
 await Shops.stock.get("gladrags", "school-robe");
 await Shops.stock.set("gladrags", "school-robe", 20);

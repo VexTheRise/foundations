@@ -241,6 +241,10 @@ the current local day, in memory; they reset when the resource restarts. The ban
 
 ## Consistency model
 
+When a new finite offer specifies initial stock, the offer and its stock are written in one
+transaction. Retrying a failed creation can still set the initial quantity. Editing an existing
+offer leaves its stock alone.
+
 Stock lives in `hmp-shops`' MySQL table and inventory lives in the game; the two cannot share one
 transaction. Restock removes the items first and returns them when the shelf write fails; withdraw
 reserves the stock first and returns it when the inventory grant fails; transfers debit the source

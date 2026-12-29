@@ -96,6 +96,8 @@ created test transaction after its state has been inspected.
 - Register a job whose top grade carries `shop.manage`, then as an administrator run `/business create`,
   stand at a counter and run `/business shop`, `/business vendor`, `/business offer` and `/business stock`.
   Confirm the counter appears in `hmp-shops` with the vendor body and the seeded stock.
+- Use `Business.offers.set` to add a new finite offer with initial stock, then change its price.
+  Confirm that the first call sets the requested quantity and the edit preserves the current stock.
 - Hire a character at the top grade and open `Business.ui.manage` for them: change a price, restock
   from carried potions, withdraw again, retire and restore an offer, and read the books. Confirm each
   step appears in `/business audit` with the acting character and before/after values.
