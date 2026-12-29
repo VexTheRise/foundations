@@ -180,6 +180,39 @@ test("reading a character's inventory writes nothing once its container exists",
     assert.strictEqual(created, 1);
 });
 
+test("an exact fit does not depend on the order of fractional weights", async () => {
+    const { inventory, registry, config } = setup();
+    config.maxWeight = 60;
+    config.slots = 4;
+    for (const [name, weight] of Object.entries({ copper: 16.1, brass: 16.3, crystal: 27.6, paper: 0.00001 })) {
+        registry.register({ name, label: name, weight, resource: "test" });
+    }
+    for (const [id, order] of [[12, ["copper", "crystal", "brass"]], [13, ["copper", "brass", "crystal"]]] as const) {
+        for (const name of order) await inventory.add(id, name, 1);
+        assert.strictEqual((await inventory.get(id)).weight, 60);
+        await assert.rejects(() => inventory.add(id, "paper", 1), (error) => hasCode(error, "HMP_INVENTORY_OVERWEIGHT"));
+        assert.strictEqual(await inventory.count(id, "paper"), 0);
+    }
+});
+
+test("the last fractional stack fits a full-weight transfer and the next unit stays at its source", async () => {
+    const { transfers, registry, repository, stores } = setup();
+    registry.register({ name: "tonic", label: "Tonic", weight: 0.6, maxStack: 6, resource: "test" });
+    for (const key of ["stash:source", "stash:shelf"]) {
+        await repository.createNamedContainer({ key, label: key, slots: 36, maxWeight: 60, metadata: {} });
+    }
+    const row = (slot: number, amount: number) => ({ slot, name: "tonic", amount, metadata: {} });
+    stores.get("stash:source")!.items.push(row(1, 2));
+    stores.get("stash:shelf")!.items.push(...Array.from({ length: 16 }, (_, i) => row(i + 1, 6)), row(17, 3));
+    const move = () => transfers.move({ from: "stash:source", to: "stash:shelf", fromSlot: 1, amount: 1 });
+    await move();
+    assert.strictEqual(stores.get("stash:shelf")!.items[16].amount, 4);
+    assert.strictEqual(stores.get("stash:source")!.items[0].amount, 1);
+    const full = clone([...stores.entries()]);
+    await assert.rejects(move, (error) => hasCode(error, "HMP_INVENTORY_OVERWEIGHT"));
+    assert.deepStrictEqual([...stores.entries()], full);
+});
+
 test("capacity failures are atomic", async () => {
     const { inventory, registry, player } = setup();
     registry.register({ name: "stone", label: "Heavy Stone", maxStack: 10, weight: 3, resource: "test" });

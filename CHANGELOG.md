@@ -17,6 +17,8 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
   results to `hmp-activities`. A stopped match can no longer cut the next celebration short.
 - `hmp-duels` closes a pending duel or wand clash when the invited player disconnects, so the
   challenger can join another activity without waiting for the lobby to expire.
+- `hmp-inventory` accepts custom items that exactly fill a character inventory or a named
+  container even when adding fractional stack weights in slot order rounds the total up.
 - `hmp-inventory` restores the selected character's native items even when its own start or the custom
   container fails to load. The previous character's items, or an empty inventory after a failed start,
   could overwrite them on the next save.
