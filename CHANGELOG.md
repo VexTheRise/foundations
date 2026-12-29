@@ -7,6 +7,10 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-houses` marks a recovered deduction as failed when it would take the house below zero
+  with `allowNegativePoints: false`. Retrying it after a later award no longer spends those points.
+- `hmp-houses` reports a committed House Cup transaction and updates the hourglasses even
+  if the subsequent pending list or standing read fails. The server logs the read error.
 - `hmp-characters` checks the saved player ID after a creation timeout so the session lookup
   still works on hosts that reject reads from departed players.
 - `hmp-spawn` skips ended sessions during autosave and logs failures on hosts that reject reads
