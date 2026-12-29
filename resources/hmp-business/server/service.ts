@@ -916,14 +916,7 @@ function createBusinessService(dependencies: BusinessDependencies): BusinessServ
         finiteOffer(destination.offer);
         if (source.offer.item !== destination.offer.item) throw businessError("HMP_BUSINESS_OFFER", "Both counters must sell the same item under that offer id.");
         const quantity = quantityValue(rawQuantity);
-        const from = await shops.stock.adjust(source.key, source.offer.id, -quantity);
-        let to: number;
-        try { to = await shops.stock.adjust(destination.key, destination.offer.id, quantity); }
-        catch (error) {
-            try { await shops.stock.adjust(source.key, source.offer.id, quantity); }
-            catch (compensationError) { logger.error(`[hmp-business] transfer compensation failed on '${source.key}/${source.offer.id}'`, compensationError); }
-            throw error;
-        }
+        const { from, to } = await shops.stock.transfer(source.key, destination.key, source.offer.id, quantity);
         await audit({ businessId: source.record.business.id, shopId: source.shop.id, offerId: source.offer.id, action: "stock.transfer", actorCharacterId: actor, before: { from: from + quantity, to: to - quantity }, after: { from, to, quantity, toShopId: destination.shop.id }, reason: options?.reason });
         emit("hmp:business:stock", { business: source.record.business, shop: source.shop, offer: source.offer, action: "transfer", quantity, stock: from, toShop: destination.shop, toStock: to });
         return { from, to };

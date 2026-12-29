@@ -5,6 +5,9 @@ import commandsModule = require("../server/commands");
 import normalizeModule = require("../shared/normalize");
 import serviceModule = require("../server/service");
 import screenModule = require("../server/screen");
+import shopRepository = require("../../hmp-shops/server/repository");
+import shopService = require("../../hmp-shops/server/service");
+import type { HmpMySQLTransaction } from "../../hmp-mysql/types";
 import type { HmpShopCurrencyProvider, HmpShopDefinition } from "../../hmp-shops/types";
 import type { HmpBusiness, HmpBusinessAuditEntry, HmpBusinessOffer, HmpBusinessShop } from "../types";
 import type { AuditDraft, BusinessRepository, BusinessService, CommandConfig, Core, Logger, Player, SeedBusiness } from "../server/internal";
@@ -228,6 +231,7 @@ function setup(overrides: { houseCutPercent?: number; jobRegistered?: boolean; b
         contextChoices, inputChoices, alertChoices, duties, customItems, logs, permissions, shopRows, offerRows,
         failAdd(name: string, times = 1) { failAdds.set(name, times); },
         failAdjustOnce() { failAdjust = 1; },
+        shopStock: shops.stock,
         registerJob(value: boolean) { jobRegistered = value; },
         clockIn(player: Player) { duties.push({ playerId: player.id, characterId: characterOf(player), jobId: "pippins", since: new Date(clock) }); service.onDuty({ player, job: JOB, onDuty: true }); },
         clockOut(player: Player) { const index = duties.findIndex((duty) => duty.playerId === player.id); if (index >= 0) duties.splice(index, 1); service.onDuty({ player, job: JOB, onDuty: false }); },
@@ -470,8 +474,33 @@ test("transfers stock between counters of one business", async () => {
     await pippins(state);
     await state.service.shops.add("pippins", { id: "stall", label: "Courtyard stall", position: { x: 5000, y: 5000, z: 300 } });
     await state.service.offers.set("pippins", "stall", { id: "wiggenweld", item: "native:wiggenweld_potion", buyPrice: 28, stock: 0 }, { actor: state.josh });
+    // Run the shops repository against a private copy of the shelves until each transaction commits.
+    const totals: number[] = [];
+    const repository = shopRepository.createRepository({
+        async transaction(work: (tx: HmpMySQLTransaction) => Promise<unknown>) {
+            const pending = new Map(state.stocks);
+            const result = await work({
+                async update(sql: string, [amount, shop, offer]: [number, string, string]) {
+                    const id = `${shop}:${offer}`;
+                    const stock = pending.get(id);
+                    const delta = sql.includes("quantity -") ? -amount : amount;
+                    if (stock === undefined || stock + delta < 0) return 0;
+                    pending.set(id, stock + delta);
+                    return 1;
+                },
+                async scalar(_sql: string, [shop, offer]: string[]) { return pending.get(`${shop}:${offer}`); },
+            } as never);
+            for (const [id, stock] of pending) state.stocks.set(id, stock);
+            totals.push([...pending.values()].reduce((sum, stock) => sum + stock, 0));
+            return result;
+        },
+    } as never);
+    Object.assign(state.shopStock, shopService.createShopsService({ repository } as never).stock);
     assert.deepStrictEqual(await state.service.stock.transfer("pippins", "hogsmeade", "stall", "wiggenweld", 3, { actor: state.josh }), { from: 2, to: 3 });
+    assert.deepStrictEqual(totals, [5], "no commit may leave items between counters");
     await assert.rejects(state.service.stock.transfer("pippins", "hogsmeade", "stall", "wiggenweld", 5, { actor: state.josh }), /negative/);
+    await assert.rejects(state.service.stock.transfer("pippins", "stall", "hogsmeade", "wiggenweld", 5, { actor: state.josh }), /negative/);
+    assert.deepStrictEqual(totals, [5], "neither direction may commit a partial move");
     assert.strictEqual(state.stocks.get(`${key}:wiggenweld`), 2);
     assert.strictEqual(state.stocks.get(`${shopKey("pippins", "stall")}:wiggenweld`), 3);
     await assert.rejects(state.service.stock.transfer("pippins", "hogsmeade", "hogsmeade", "wiggenweld", 1), /two different counters/);

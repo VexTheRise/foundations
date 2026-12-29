@@ -116,7 +116,12 @@ persistent quantity; restarting or re-registering a shop does not overwrite the 
 await Shops.stock.get("gladrags", "school-robe");
 await Shops.stock.set("gladrags", "school-robe", 20);
 await Shops.stock.adjust("gladrags", "school-robe", 5);
+await Shops.stock.transfer("gladrags", "stall", "school-robe", 2);
 ```
+
+`transfer` moves a positive whole quantity between two existing stock rows for the same offer ID.
+Both changes commit together. It returns `{ from, to }` with the resulting quantities. The caller
+checks that both offers represent the same item.
 
 Buying reserves limited stock before charging. Selling adds the item back to limited stock only after
 removing the item and paying the seller.

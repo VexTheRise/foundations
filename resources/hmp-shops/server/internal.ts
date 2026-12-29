@@ -37,6 +37,7 @@ export interface ShopsRepository {
     ensureStock(shopId: string, offerId: string, quantity: number): Promise<number>;
     getStock(shopId: string, offerId: string): Promise<number | null>;
     reserveStock(shopId: string, offerId: string, quantity: number): Promise<boolean>;
+    transferStock(fromShopId: string, toShopId: string, offerId: string, quantity: number): Promise<{ from: number; to: number }>;
     adjustStock(shopId: string, offerId: string, delta: number): Promise<number>;
     setStock(shopId: string, offerId: string, quantity: number): Promise<number>;
     begin(draft: TransactionDraft): Promise<{ created: boolean; transaction: HmpShopTransaction }>;

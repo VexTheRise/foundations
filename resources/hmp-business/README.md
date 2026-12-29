@@ -243,8 +243,9 @@ the current local day, in memory; they reset when the resource restarts. The ban
 
 Stock lives in `hmp-shops`' MySQL table and inventory lives in the game; the two cannot share one
 transaction. Restock removes the items first and returns them when the shelf write fails; withdraw
-reserves the stock first and returns it when the inventory grant fails; transfers debit the source
-before crediting the destination and refund on failure. Stock movements are serialized per player.
+reserves the stock first and returns it when the inventory grant fails. These inventory movements
+are serialized per player. Transfers between counters update both quantities in a single
+`hmp-shops` transaction. If either update fails, neither counter changes.
 
 Purchases are one `hmp-banking` transfer between the buyer's personal account and the organization
 account, applied inside the bank's own database transaction and keyed by the `hmp-shops` reference,
