@@ -79,6 +79,7 @@ export function createHouseWarsService(dependencies: HouseWarsDependencies) {
     const unschedule = dependencies.clearTimer || clearTimeout;
     const battles = new Map<string, Battle>();
     const byPlayer = new Map<number, string>();
+    const evictedStarting = new Map<string, Set<number>>();
     // Reserved before the ledger read and the await, so two battles ending together cannot both pay:
     // `paying` holds the characters of every battle being paid, `reserving` each house's amount for the cap.
     const awarded = new Set<string>();
@@ -218,6 +219,7 @@ export function createHouseWarsService(dependencies: HouseWarsDependencies) {
         battle.phase = "done";
         for (const id of [...battle.touched]) letGo(battle, id);
         for (const [playerId, sessionId] of [...byPlayer]) if (sessionId === battle.sessionId) byPlayer.delete(playerId);
+        for (const house of HOUSES) awarded.delete(`${RESOURCE}:${battle.sessionId}:${house}`);
         battles.delete(battle.sessionId);
     }
 
@@ -270,7 +272,12 @@ export function createHouseWarsService(dependencies: HouseWarsDependencies) {
 
     async function host(player: HouseWarsPlayer, arenaId?: string): Promise<HmpActivitySession> {
         if (stopped) fail("House battles are stopped");
+        const initialCharacterId = dependencies.character(player)?.id ?? null;
         const house = await houseOf(player);
+        if (stopped) fail("House battles are stopped");
+        if (dependencies.player(player.id) !== player || (dependencies.character(player)?.id ?? null) !== initialCharacterId) {
+            fail("Your character changed; try again");
+        }
         let arena: HmpHouseWarsArena;
         if (arenaId) {
             const found = config.arenas.find((entry) => entry.id === arenaId.toLowerCase());
@@ -284,44 +291,71 @@ export function createHouseWarsService(dependencies: HouseWarsDependencies) {
             arena = { id: "here", label: "Open ground", areaId: player.location?.()?.areaId || "Overland", center: { x, y, z }, radius: config.defaultArenaRadiusCm };
         }
         const session = await activities.sessions.create(player, ACTIVITY_ID, { title: `House battle at ${arena.label}`, team: house, metadata: { arena: arena.id, hostedBy: HOSTED_BY } });
+        const hostChanged = dependencies.player(player.id) !== player || (dependencies.character(player)?.id ?? null) !== initialCharacterId;
+        if (stopped || hostChanged || activities.sessions.get(session.id)?.state !== "forming") {
+            await activities.sessions.cancel(session.id, { resource: RESOURCE, reason: "battle cancelled" }).catch(() => undefined);
+            fail(stopped ? "House battles are stopped" : hostChanged ? "Your character changed; try again" : "The battle lobby was closed");
+        }
         battles.set(session.id, { sessionId: session.id, arena, phase: "forming", match: null, timers: new Set(), phaseEndsAt: 0, touched: new Set() });
         byPlayer.set(player.id, session.id);
         return session;
     }
 
     async function join(player: HouseWarsPlayer, leader?: HouseWarsPlayer | null): Promise<HmpActivitySession> {
+        if (stopped) fail("House battles are stopped");
         if (battleFor(player)) fail("You are already in a house battle");
+        const initialCharacterId = dependencies.character(player)?.id ?? null;
         const house = await houseOf(player);
+        if (stopped) fail("House battles are stopped");
+        if (dependencies.player(player.id) !== player || (dependencies.character(player)?.id ?? null) !== initialCharacterId) {
+            fail("Your character changed; try again");
+        }
+        if (battleFor(player)) fail("You are already in a house battle");
         const open = [...battles.values()].filter((battle) => battle.phase === "forming").map((battle) => activities.sessions.get(battle.sessionId))
             .filter((session): session is HmpActivitySession => !!session && session.state === "forming");
         const chosen = leader ? open.filter((session) => session.leaderPlayerId === leader.id) : open;
         if (!chosen.length) fail(leader ? `${leader.nickname} is not hosting a house battle` : "No house battle is open; host one");
         if (chosen.length > 1) fail(`Several battles are open; join one by its host: /${config.command} join <host>`);
-        const session = await activities.sessions.join(player, chosen[0].id, { team: house });
-        byPlayer.set(player.id, session.id);
-        return session;
+        return activities.sessions.join(player, chosen[0].id, { team: house });
     }
 
     async function start(player: HouseWarsPlayer): Promise<void> {
+        if (stopped) fail("House battles are stopped");
         const battle = battleFor(player);
         if (!battle || battle.phase !== "forming") fail("You are not in a house battle lobby");
         const session = activities.sessions.get(battle.sessionId);
         if (!session || session.leaderPlayerId !== player.id) fail("Only the battle's host can start it");
         if (session.metadata?.hostedBy !== HOSTED_BY) fail("This lobby was not opened with /housewars host");
-        // Teams can be changed with /activities role, so trust the ledger, not the lobby's team field. Each await
-        // lets players join, leave or change team, so re-read the lobby and check until nobody in it is unchecked;
-        // the match is built from that same fresh session, not the first snapshot.
-        const checked = new Map<number, string | null>();
+        const checked = new Map<number, { team: string; characterId: number | null; characterName: string }>();
         let current = session;
         for (;;) {
-            const unchecked = current.participants.filter((entry) => checked.get(entry.playerId) !== entry.team);
+            const unchecked = current.participants.filter((entry) => {
+                const saved = checked.get(entry.playerId);
+                if (!saved || saved.team !== entry.team) return true;
+                const fighter = dependencies.player(entry.playerId);
+                const characterId = fighter ? (dependencies.character(fighter)?.id ?? null) : null;
+                return characterId !== saved.characterId;
+            });
             if (!unchecked.length) break;
             for (const entry of unchecked) {
                 const fighter = dependencies.player(entry.playerId);
-                const house = fighter ? await dependencies.house(fighter) : null;
+                const character = fighter ? dependencies.character(fighter) : null;
+                if (!fighter || !character) fail(`${entry.nickname} has no active character; ask them to rejoin`);
+                const house = await dependencies.house(fighter);
+                if (stopped || battle.phase !== "forming" || !battles.has(battle.sessionId)) return;
                 if (!house || house !== entry.team) fail(`${entry.nickname} is no longer in ${label(entry.team as HmpHouseWarsHouse)}; ask them to rejoin`);
-                checked.set(entry.playerId, entry.team);
+                const afterCharacter = dependencies.player(entry.playerId) === fighter ? dependencies.character(fighter) : null;
+                if (!afterCharacter || afterCharacter.id !== character.id) {
+                    checked.delete(entry.playerId);
+                    continue;
+                }
+                checked.set(entry.playerId, {
+                    team: entry.team!,
+                    characterId: afterCharacter.id,
+                    characterName: afterCharacter.name,
+                });
             }
+            if (stopped || battle.phase !== "forming" || !battles.has(battle.sessionId)) return;
             current = activities.sessions.get(battle.sessionId) ?? fail("The battle lobby is gone");
         }
         const counts = HOUSES.map((house) => current.participants.filter((entry) => entry.team === house).length).filter(Boolean);
@@ -329,25 +363,51 @@ export function createHouseWarsService(dependencies: HouseWarsDependencies) {
         if (config.maxImbalance > 0 && Math.max(...counts) - Math.min(...counts) > config.maxImbalance) {
             fail(`The houses are uneven (${counts.join(" v ")}); at most ${config.maxImbalance} apart`);
         }
-        const fighterInput = (entry: HmpActivityParticipant): FighterInput => {
-            const fighter = dependencies.player(entry.playerId);
-            const character = fighter ? dependencies.character(fighter) : null;
-            return { playerId: entry.playerId, nickname: entry.nickname, characterId: character?.id ?? entry.characterId, characterName: character?.name ?? entry.characterName, house: entry.team as HmpHouseWarsHouse };
-        };
-        const fighters = current.participants.map(fighterInput);
+        const fighters: FighterInput[] = current.participants.map((entry) => {
+            const verified = checked.get(entry.playerId)!;
+            return {
+                playerId: entry.playerId,
+                nickname: entry.nickname,
+                characterId: verified.characterId,
+                characterName: verified.characterName,
+                house: verified.team as HmpHouseWarsHouse,
+            };
+        });
         const match = new Match(fighters, config.rounds);
-        await activities.sessions.start(battle.sessionId, { resource: RESOURCE, actor: player, reason: "battle started" });
-        // start() awaited too: drop anyone who left while it ran, or their house cannot be eliminated.
-        const after = activities.sessions.get(battle.sessionId);
-        const present = new Set(after?.participants.map((entry) => entry.playerId) ?? []);
-        for (const fighter of fighters) if (!present.has(fighter.playerId)) match.leave(fighter.playerId, now());
-        battle.match = match;
-        for (const fighter of match.active()) { battle.touched.add(fighter.playerId); dependencies.setRecovery(fighter.playerId, false); }
+        const evicted = new Set<number>();
+        evictedStarting.set(battle.sessionId, evicted);
+        try {
+            await activities.sessions.start(battle.sessionId, { resource: RESOURCE, actor: player, reason: "battle started" });
+        } finally {
+            evictedStarting.delete(battle.sessionId);
+        }
         const abort = async (reason: string) => {
             everyone(battle, reason);
             await activities.sessions.cancel(battle.sessionId, { resource: RESOURCE, reason }).catch(() => undefined);
             if (battles.has(battle.sessionId)) release(battle);
         };
+        if (stopped || battle.phase !== "forming" || !battles.has(battle.sessionId)) {
+            await activities.sessions.cancel(battle.sessionId, { resource: RESOURCE, reason: "battle stopped" }).catch(() => undefined);
+            return;
+        }
+        const after = activities.sessions.get(battle.sessionId);
+        const byId = new Map(fighters.map((fighter) => [fighter.playerId, fighter]));
+        const present = new Set<number>();
+        for (const entry of after?.participants ?? []) {
+            const expected = byId.get(entry.playerId);
+            if (!expected || entry.team !== expected.house) {
+                await abort("The battle lineup changed while starting; try again");
+                return;
+            }
+            const livePlayer = dependencies.player(entry.playerId);
+            const liveCharacterId = livePlayer ? (dependencies.character(livePlayer)?.id ?? null) : null;
+            if (!evicted.has(entry.playerId) && livePlayer && liveCharacterId === expected.characterId) {
+                present.add(entry.playerId);
+            }
+        }
+        for (const fighter of fighters) if (!present.has(fighter.playerId)) match.leave(fighter.playerId, now());
+        battle.match = match;
+        for (const fighter of match.active()) { battle.touched.add(fighter.playerId); dependencies.setRecovery(fighter.playerId, false); }
         if (match.contenders().length < 2) { await abort("Not enough fighters are left to fight"); return; }
         if (!pairUp(battle)) { await abort("The server has no room for this battle's PvP pairs right now"); return; }
         everyone(battle, `House battle: ${match.contenders().map(label).join(" v ")}, best of ${config.rounds}`);
@@ -517,14 +577,28 @@ export function createHouseWarsService(dependencies: HouseWarsDependencies) {
         return true;
     }
 
+    function evict(playerId: number): void {
+        const battle = battleFor(playerId);
+        if (!battle) return;
+        const startingSet = evictedStarting.get(battle.sessionId);
+        if (startingSet) startingSet.add(playerId);
+        if (battle.phase === "forming") {
+            const player = dependencies.player(playerId);
+            if (player) void activities.sessions.leave(player, battle.sessionId, "character changed").catch(() => undefined);
+            else if (byPlayer.get(playerId) === battle.sessionId) byPlayer.delete(playerId);
+            return;
+        }
+        departed(battle.sessionId, playerId);
+    }
+
     /** The host reports a kneel or death a hit caused. */
     function defeated(victimId: number, killerId: number): void {
         const battle = battleFor(victimId);
         const match = battle?.match;
         if (!battle || !match || battle.phase !== "fighting" || battleFor(killerId) !== battle) return;
         const victim = match.fighters.get(victimId), killer = match.fighters.get(killerId);
+        if (!victim || !killer || !match.hostile(killerId, victimId)) return;
         const result = match.knockout(victimId, killerId, now());
-        if (!victim || !killer || match.isStanding(victimId)) return;
         everyone(battle, `${killer.nickname} (${label(killer.house)}) knocks out ${victim.nickname} — ${label(victim.house)} has ${match.standingBy(victim.house)} left`);
         if (result) { settle(battle, result); return; }
         pairUp(battle);
@@ -576,5 +650,5 @@ export function createHouseWarsService(dependencies: HouseWarsDependencies) {
         await disposeDefinition();
     }
 
-    return { host, join, leave, start, cancel, defeated, died, status, stop, battleFor };
+    return { host, join, leave, evict, start, cancel, defeated, died, status, stop, battleFor };
 }

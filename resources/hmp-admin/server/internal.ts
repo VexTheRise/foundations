@@ -72,6 +72,9 @@ export interface AdminAudio {
     muting(): HogwartsMpServerAudioMuting | null;
 }
 
+/** AntiCheat.grantClaims of the host; absent on a host without it. */
+export type AdminNoclipGrant = (player: Player, granted: boolean) => void;
+
 export interface AuditStart {
     actor: HmpCoreSession<Player> | null;
     action: string;
