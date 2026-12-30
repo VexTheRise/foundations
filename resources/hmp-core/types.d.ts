@@ -75,6 +75,8 @@ export interface HmpCoreIdentityApi<P extends HmpCorePlayer = HmpCorePlayer> {
 export interface HmpCoreAccountsApi<P extends HmpCorePlayer = HmpCorePlayer> {
     getByPlayer(player: P | number): HmpCoreAccount | null;
     getById(accountId: number): Promise<HmpCoreAccount | null>;
+    /** The account an identity is linked to, such as `host-account` and a `playerConnecting` account ID. Creates none. */
+    getByIdentity(provider: string, subject: string): Promise<HmpCoreAccount | null>;
     linkIdentity(accountId: number, principal: HmpCorePrincipal): Promise<boolean>;
 }
 

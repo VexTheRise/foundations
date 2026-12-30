@@ -59,7 +59,7 @@ Events.onClient("hmp-spawn:select", (player, payload) => {
 
 // Not unref'd: each resource runs its own event loop, and libuv skips the timers of a loop with nothing referenced.
 const autoSaveTimer = config.autoSaveMs > 0
-    ? setInterval(() => flow.saveAll(PlayerManager.getAll()), config.autoSaveMs)
+    ? setInterval(() => flow.saveAll(PlayerManager.getAll()).catch((error) => logger.warn(`Location autosave failed: ${messageOf(error)}`)), config.autoSaveMs)
     : null;
 
 logger.info(`Spawn flow ready with ${flow.status().locations} location(s)`);

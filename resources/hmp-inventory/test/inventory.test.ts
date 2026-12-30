@@ -180,6 +180,39 @@ test("reading a character's inventory writes nothing once its container exists",
     assert.strictEqual(created, 1);
 });
 
+test("an exact fit does not depend on the order of fractional weights", async () => {
+    const { inventory, registry, config } = setup();
+    config.maxWeight = 60;
+    config.slots = 4;
+    for (const [name, weight] of Object.entries({ copper: 16.1, brass: 16.3, crystal: 27.6, paper: 0.00001 })) {
+        registry.register({ name, label: name, weight, resource: "test" });
+    }
+    for (const [id, order] of [[12, ["copper", "crystal", "brass"]], [13, ["copper", "brass", "crystal"]]] as const) {
+        for (const name of order) await inventory.add(id, name, 1);
+        assert.strictEqual((await inventory.get(id)).weight, 60);
+        await assert.rejects(() => inventory.add(id, "paper", 1), (error) => hasCode(error, "HMP_INVENTORY_OVERWEIGHT"));
+        assert.strictEqual(await inventory.count(id, "paper"), 0);
+    }
+});
+
+test("the last fractional stack fits a full-weight transfer and the next unit stays at its source", async () => {
+    const { transfers, registry, repository, stores } = setup();
+    registry.register({ name: "tonic", label: "Tonic", weight: 0.6, maxStack: 6, resource: "test" });
+    for (const key of ["stash:source", "stash:shelf"]) {
+        await repository.createNamedContainer({ key, label: key, slots: 36, maxWeight: 60, metadata: {} });
+    }
+    const row = (slot: number, amount: number) => ({ slot, name: "tonic", amount, metadata: {} });
+    stores.get("stash:source")!.items.push(row(1, 2));
+    stores.get("stash:shelf")!.items.push(...Array.from({ length: 16 }, (_, i) => row(i + 1, 6)), row(17, 3));
+    const move = () => transfers.move({ from: "stash:source", to: "stash:shelf", fromSlot: 1, amount: 1 });
+    await move();
+    assert.strictEqual(stores.get("stash:shelf")!.items[16].amount, 4);
+    assert.strictEqual(stores.get("stash:source")!.items[0].amount, 1);
+    const full = clone([...stores.entries()]);
+    await assert.rejects(move, (error) => hasCode(error, "HMP_INVENTORY_OVERWEIGHT"));
+    assert.deepStrictEqual([...stores.entries()], full);
+});
+
 test("capacity failures are atomic", async () => {
     const { inventory, registry, player } = setup();
     registry.register({ name: "stone", label: "Heavy Stone", maxStack: 10, weight: 3, resource: "test" });
@@ -1104,6 +1137,90 @@ test("nothing is kept for a character that unloaded, though its last write lands
     gates.shift()!();
     await later;
     assert.deepStrictEqual(writes, [3, 2, 2]);
+});
+
+test("a failed custom container read still restores the selected character's native items", async () => {
+    const { service, transfers, repository, registry, character, core, events, config } = setup();
+    const { bridge, inventory, player, saved, setLoad, setCharacter } = changedReportHarness();
+    const database = { ready: async () => true, migrate: async () => ({ applied: [] }) } as unknown as Database;
+    const resource = createInventoryResource({
+        database, repository, registry, inventory: service, transfers, native: bridge, core, events, config,
+        migrations: [], logger: { info: () => true, warn: () => true, error: () => true }, listPlayers: () => [player],
+    });
+    const payload = { session: { player }, character } as unknown as CharacterPayload;
+    const potion = (count: number) => ({ itemId: "WoundCleaning", holder: "HealthPotionStorage", count, kind: "item" as const });
+    inventory.rows = [potion(2)]; // the previous character's rows
+    const read = repository.getContainer;
+    repository.getContainer = async () => { throw new Error("container unavailable"); };
+    setLoad(async () => [potion(5)]);
+    await assert.rejects(resource.onCharacterLoading(payload), /container unavailable/);
+    setCharacter(character);
+    assert.deepStrictEqual(inventory.rows, [potion(5)]);
+    inventory.rows = [potion(4)];
+    await resource.onNativeUpdated(player, inventory.rows, inventory.revision);
+    await resource.onCharacterUnloading(payload);
+    assert.deepStrictEqual(saved, [{ characterId: character.id, rows: [potion(4)] }]);
+
+    // If neither store can be read, leave the saved rows alone until a successful load.
+    repository.getContainer = () => { throw new Error("container unavailable"); };
+    setLoad(() => Promise.reject(new Error("native unavailable")));
+    await assert.rejects(resource.onCharacterLoading(payload), /native unavailable/);
+    assert.strictEqual(await resource.onNativeUpdated(player, inventory.rows), false);
+    await resource.onCharacterUnloading(payload);
+    assert.strictEqual(saved.length, 1);
+    repository.getContainer = read;
+    setLoad(async () => [potion(4)]);
+    await resource.onCharacterLoading(payload);
+    inventory.rows = [potion(3)];
+    await resource.onCharacterUnloading(payload);
+    assert.deepStrictEqual(saved.at(-1), { characterId: character.id, rows: [potion(3)] });
+});
+
+test("a failed start still restores the selected character's native items", async () => {
+    const { service, transfers, repository, registry, character, core, events, config } = setup();
+    const { bridge, inventory, player, saved, setLoad, setCharacter } = changedReportHarness();
+    const database = { ready: async () => true, migrate: async () => { throw new Error("migration lock timeout"); } } as unknown as Database;
+    const resource = createInventoryResource({
+        database, repository, registry, inventory: service, transfers, native: bridge, core, events, config,
+        migrations: [], logger: { info: () => true, warn: () => true, error: () => true }, listPlayers: () => [player],
+    });
+    const payload = { session: { player }, character } as unknown as CharacterPayload;
+    const potion = (count: number) => ({ itemId: "WoundCleaning", holder: "HealthPotionStorage", count, kind: "item" as const });
+    inventory.rows = []; // what the game holds before any character's rows arrive
+    setLoad(async () => [potion(5)]);
+    await assert.rejects(resource.onCharacterLoading(payload), /migration lock timeout/);
+    setCharacter(character);
+    assert.deepStrictEqual(inventory.rows, [potion(5)]);
+    inventory.rows = [potion(6)];
+    await resource.onNativeUpdated(player, inventory.rows, inventory.revision);
+    assert.deepStrictEqual(saved, [{ characterId: character.id, rows: [potion(6)] }]);
+});
+
+test("a late container read cannot attach the old character to a reused player id", async () => {
+    const { service, transfers, repository, registry, native, player, character, core, events, config } = setup();
+    const database = { ready: async () => true, migrate: async () => ({ applied: [] }) } as unknown as Database;
+    const first = { session: { player, playerId: player.id, sessionId: "old" }, character } as unknown as CharacterPayload;
+    const next = { session: { ...first.session, sessionId: "new", player: { ...player } }, character: { ...first.character, id: 13 } };
+    let current = first.session;
+    core.sessions = { get: (id) => id === player.id ? current : null } as Core["sessions"];
+    const attached: number[] = [];
+    native.attach = async (_player, selected) => { attached.push(selected.id); return true; };
+    const resource = createInventoryResource({
+        database, repository, registry, inventory: service, transfers, native, core, events, config,
+        migrations: [], logger: { info: () => true, warn: () => true, error: () => true }, listPlayers: () => [],
+    });
+    const read = repository.getContainer;
+    let finish!: () => void;
+    repository.getContainer = () => new Promise((resolve) => { finish = () => resolve(null); });
+    const loading = resource.onCharacterLoading(first);
+    await new Promise((resolve) => setImmediate(resolve));
+    resource.disconnect(player);
+    current = next.session;
+    repository.getContainer = read;
+    await resource.onCharacterLoading(next);
+    finish();
+    await loading;
+    assert.deepStrictEqual(attached, [next.character.id]);
 });
 
 test("inventory UI opens through the public service without relying on flattened methods", async () => {

@@ -1,4 +1,4 @@
-import type { HmpMySQLMigration } from "../../hmp-mysql/types";
+import type { HmpMySQLMigration, HmpMySQLTransaction } from "../../hmp-mysql/types";
 
 import type { HmpBusiness, HmpBusinessAuditEntry, HmpBusinessOffer, HmpBusinessShop, HmpBusinessStaffing } from "../types";
 import type { AuditDraft, BusinessRepository, BusinessValues, Database } from "./internal";
@@ -202,8 +202,8 @@ function createRepository(database: Database): BusinessRepository {
         return (await database.update("DELETE FROM hmp_business_shop WHERE business_id = ? AND id = ?", [businessId, shopId])) > 0;
     }
 
-    async function saveOffer(offer: HmpBusinessOffer): Promise<void> {
-        await database.update(
+    async function saveOffer(offer: HmpBusinessOffer, seedStock?: (tx: HmpMySQLTransaction) => Promise<number>): Promise<void> {
+        const save = (tx: HmpMySQLTransaction) => tx.update(
             `INSERT INTO hmp_business_offer
                 (business_id, shop_id, id, item_name, label, buy_price, sell_price, buyback_ratio, max_quantity, unlimited, enabled)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -215,6 +215,11 @@ function createRepository(database: Database): BusinessRepository {
                 offer.buyPrice ?? null, offer.sellPrice ?? null, offer.buybackRatio ?? null, offer.maxQuantity, offer.unlimited ? 1 : 0, offer.enabled ? 1 : 0,
             ],
         );
+        if (!seedStock) { await save(database); return; }
+        await database.transaction(async (tx) => {
+            await save(tx);
+            await seedStock(tx);
+        });
     }
 
     async function audit(draft: AuditDraft): Promise<HmpBusinessAuditEntry> {

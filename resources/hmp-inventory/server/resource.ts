@@ -117,9 +117,18 @@ function createInventoryResource(options: InventoryResourceOptions) {
     });
 
     async function onCharacterLoading(payload: CharacterPayload): Promise<void> {
-        await startPromise;
-        await inventory.ensureCharacter(payload.character);
-        await native.attach(payload.session.player, payload.character);
+        const { session, character } = payload;
+        const { playerId, sessionId } = session;
+        try {
+            await startPromise;
+            await inventory.ensureCharacter(character);
+        } finally {
+            // Even if the start or the container read failed, replace the previous character's rows or block
+            // native saves. The player id may have changed hands while the read was pending.
+            if (sessionId === undefined || core.sessions.get(playerId)?.sessionId === sessionId) {
+                await native.attach(session.player, character);
+            }
+        }
     }
 
     async function onCharacterUnloading(payload: CharacterPayload): Promise<void> {

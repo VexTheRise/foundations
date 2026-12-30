@@ -87,6 +87,10 @@ After validating ownership, `Core.accounts.linkIdentity(accountId, principal)` l
 principal to the existing internal account. An identity already owned by another account is rejected,
 never silently transferred.
 
+`Core.accounts.getByIdentity(provider, subject)` finds the account an identity is linked to without a
+session, and returns `null` for an unknown one. A `playerConnecting` handler can look a player up before
+they join with `getByIdentity("host-account", connection.accountId)`.
+
 ## Join tickets
 
 A `arcanemp://host:port?ticket=…` link, such as a Join button on your website, starts the game and

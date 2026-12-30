@@ -134,7 +134,7 @@ function setup() {
             async get(reference: string) { ledgerReads++; return transactions.find((entry) => entry.reference === reference) || null; },
             async transfer(from: HmpBankAccount, to: HmpBankAccount, amount: number, options: { reference: string; resource: string; memo: string; metadata: Record<string, unknown> }) {
                 const used = transactions.find((entry) => entry.reference === options.reference);
-                if (used?.status === "completed") return used;
+                if (used?.status === "completed" && used.amount === amount) return used;
                 if (used) throw Object.assign(new Error(`Transaction reference '${options.reference}' has already been used.`), { code: "HMP_BANK_REFERENCE" });
                 if (transfersFail || from.balance < amount) {
                     transactions.push({ id: nextTransaction++, reference: options.reference, type: "transfer", actorCharacterId: null, fromAccountId: from.id, toAccountId: to.id, currency: "galleons", amount, memo: options.memo, metadata: options.metadata, resource: options.resource, status: "failed", error: "bank account has insufficient funds", createdAt: new Date(clock), appliedAt: null, completedAt: null });
@@ -397,6 +397,37 @@ test("leaves the ledger alone while the employer is short and pays after the top
     assert.strictEqual(paid.length, 1);
     assert.strictEqual(state.accounts.get("personal:12")?.balance, 25);
     assert.doesNotMatch(paid[0].transaction.reference, /:r\d+$/);
+});
+
+test("records a completed salary after a grade change and uses the new rate next period", async () => {
+    const state = setup();
+    await state.service.start();
+    state.service.jobs.register(definition());
+    await state.service.employment.hire(state.player, "professor", 5, { resource: "test" });
+    await state.service.duty.set(state.player, "professor", true);
+    state.advance(60_000);
+
+    const markPaid = state.repository.markPaid;
+    state.repository.markPaid = async () => { throw new Error("employment update timed out"); };
+    assert.strictEqual((await state.service.payroll.run("professor")).length, 0);
+    assert.strictEqual(state.accounts.get("personal:12")?.balance, 25);
+    assert.strictEqual(state.audit.filter((entry) => entry.action === "paid").length, 0);
+
+    state.repository.markPaid = markPaid;
+    await state.service.employment.setGrade(state.player, "professor", 10, { resource: "test" });
+    const recovered = await state.service.payroll.run("professor");
+    assert.strictEqual(recovered[0]?.transaction.id, state.transactions[0].id);
+    assert.strictEqual(state.transactions.length, 1);
+    assert.strictEqual(state.accounts.get("personal:12")?.balance, 25);
+    assert.deepStrictEqual(state.audit.filter((entry) => entry.action === "paid").map((entry) => entry.metadata.amount), [25]);
+    assert.strictEqual((await state.service.payroll.run("professor")).length, 0);
+
+    state.advance(60_000);
+    const next = await state.service.payroll.run("professor");
+    assert.strictEqual(next[0]?.transaction.amount, 50);
+    assert.strictEqual(state.accounts.get("personal:12")?.balance, 75);
+    assert.strictEqual(state.accounts.get("organization:hogwarts")?.balance, 425);
+    assert.strictEqual(state.emitted.filter((entry) => entry.name === "hmp:jobs:paid").length, 2);
 });
 
 test("retries a failed salary transfer once per pay interval", async () => {

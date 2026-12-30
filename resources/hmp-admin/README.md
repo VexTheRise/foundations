@@ -169,6 +169,10 @@ flying, which keeps the falling animation out of view. It needs ArcaneMP `1.9` o
 (`LocalPlayer.setVisible`, or its older name `setVisibility` before ArcaneMP `1.16`) and is restored when
 no-clip ends.
 
+On an ArcaneMP newer than `1.20.1` the server is told who may use no-clip each time it starts and ends
+(`AntiCheat.grantClaims`), and forgets it by itself when `hmp-admin` stops. An older server is not told
+and works as before.
+
 The protected landing needs ArcaneMP `1.10` or newer for `LocalPlayer.resetFall`. No-clip moves the
 admin in short teleports, and the game skips a landing's fall damage only after a teleport of more
 than 1 m, so it counts the flight as a fall. The landing then reads about the height gained since
