@@ -1,3 +1,4 @@
+import type { HmpMySQLTransaction } from "../hmp-mysql/types";
 import type {
     HmpInteractionCharacter,
     HmpInteractionGroupRequirement,
@@ -147,8 +148,9 @@ export interface HmpShopTransactionsApi<P = HmpShopPlayer> {
 
 export interface HmpShopStockApi {
     get(shopId: string, offerId: string): Promise<number | null>;
-    set(shopId: string, offerId: string, quantity: number): Promise<number>;
+    set(shopId: string, offerId: string, quantity: number, tx?: HmpMySQLTransaction): Promise<number>;
     adjust(shopId: string, offerId: string, delta: number): Promise<number>;
+    transfer(fromShopId: string, toShopId: string, offerId: string, quantity: number): Promise<{ from: number; to: number }>;
 }
 
 export interface HmpShopsStatus {

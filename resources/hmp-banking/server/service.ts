@@ -67,8 +67,8 @@ function createBankingService(dependencies: BankingDependencies): BankingService
     const startedAt = now();
     const currencies = new Map<string, HmpBankCurrency>();
     const organizations = new Map<string, OrganizationRecord>();
-    // When each player's running operation began.
-    const activeOperations = new Map<number, number>();
+    // Each entry also identifies which operation may release the hold, even within one clock tick.
+    const activeOperations = new Map<number, { since: number }>();
     const openMenus = new Set<number>();
     let sequence = 0;
     let state: "starting" | "ready" | "degraded" | "stopped" = "starting";
@@ -222,8 +222,7 @@ function createBankingService(dependencies: BankingDependencies): BankingService
         return account;
     }
 
-    async function access(player: Player, rawAccount: HmpBankAccount | number, permission: HmpBankPermission): Promise<{ ok: boolean; reason: string; account: HmpBankAccount }> {
-        const character = activeCharacter(player);
+    async function access(player: Player, rawAccount: HmpBankAccount | number, permission: HmpBankPermission, character = activeCharacter(player)): Promise<{ ok: boolean; reason: string; account: HmpBankAccount }> {
         const account = await accountValue(rawAccount);
         if (account.status !== "active") return { ok: false, reason: `That account is ${account.status}.`, account };
         if (account.type === "personal") {
@@ -293,7 +292,8 @@ function createBankingService(dependencies: BankingDependencies): BankingService
         if (!options || typeof options !== "object") throw new TypeError("bank transaction options are required");
         const operationOwner = options.actor && typeof options.actor === "object" ? playerId(options.actor) : null;
         if (operationOwner !== null && activeOperations.has(operationOwner)) throw bankError("HMP_BANK_BUSY", "A banking operation is already in progress.");
-        if (operationOwner !== null) activeOperations.set(operationOwner, now());
+        const operation = { since: now() };
+        if (operationOwner !== null) activeOperations.set(operationOwner, operation);
         try {
             const amount = normalizeAmount(rawAmount);
             const resource = normalizeId(options.resource, "bank transaction resource");
@@ -336,7 +336,7 @@ function createBankingService(dependencies: BankingDependencies): BankingService
                 throw error;
             }
         } finally {
-            if (operationOwner !== null) activeOperations.delete(operationOwner);
+            if (operationOwner !== null && activeOperations.get(operationOwner) === operation) activeOperations.delete(operationOwner);
         }
     }
 
@@ -365,12 +365,27 @@ function createBankingService(dependencies: BankingDependencies): BankingService
         return reconciled;
     }
 
-    async function beginCash(player: Player, rawAccount: HmpBankAccount | number, rawAmount: number, type: "deposit" | "withdraw", options?: HmpBankCashOptions) {
+    function holdCash(player: Player) {
+        const owner = playerId(player);
+        if (activeOperations.has(owner)) throw bankError("HMP_BANK_BUSY", "A cash operation is already in progress.");
+        const operation = { since: now(), owner, character: activeCharacter(player) };
+        activeOperations.set(owner, operation);
+        return operation;
+    }
+
+    function checkCash(operation: ReturnType<typeof holdCash>): void {
+        if (activeOperations.get(operation.owner) !== operation || core.characters.active(operation.owner)?.id !== operation.character.id) {
+            throw bankError("HMP_BANK_CHARACTER", "The active character changed during the cash operation.");
+        }
+    }
+
+    async function beginCash(player: Player, operation: ReturnType<typeof holdCash>, rawAccount: HmpBankAccount | number, rawAmount: number, type: "deposit" | "withdraw", options?: HmpBankCashOptions) {
+        const { character } = operation;
         const permission = type === "deposit" ? "deposit" : "withdraw";
-        const result = await access(player, rawAccount, permission);
+        const result = await access(player, rawAccount, permission, character);
         if (!result.ok) throw bankError("HMP_BANK_ACCESS", result.reason);
         const amount = normalizeAmount(rawAmount);
-        const character = activeCharacter(player);
+        checkCash(operation);
         const currency = currencyFor(result.account.currency);
         if (!currency.cashItem) throw bankError("HMP_BANK_CASH", `${currency.label} cannot be exchanged as cash.`);
         const reference = options?.reference ? normalizeReference(options.reference) : generatedReference(type, character.id);
@@ -396,19 +411,19 @@ function createBankingService(dependencies: BankingDependencies): BankingService
     }
 
     async function deposit(player: Player, account: HmpBankAccount | number, rawAmount: number, options?: HmpBankCashOptions): Promise<HmpBankTransaction> {
-        const owner = playerId(player);
-        if (activeOperations.has(owner)) throw bankError("HMP_BANK_BUSY", "A cash operation is already in progress.");
-        activeOperations.set(owner, now());
+        const operation = holdCash(player);
         let moved = 0;
         let reference = "";
         let cashItem = "";
         let applyAttempted = false;
         try {
-            const started = await beginCash(player, account, rawAmount, "deposit", options);
+            const started = await beginCash(player, operation, account, rawAmount, "deposit", options);
             if (started.existing) return started.existing;
             reference = started.reference;
             cashItem = started.currency.cashItem!;
+            checkCash(operation);
             if (!await inventory.inventory.has(player, cashItem, started.amount)) throw bankError("HMP_BANK_CASH", `You do not have enough ${started.currency.label} cash.`);
+            checkCash(operation);
             moved = await inventory.inventory.remove(player, cashItem, started.amount);
             if (moved !== started.amount) throw new Error("inventory removed only part of the cash deposit");
             applyAttempted = true;
@@ -432,35 +447,40 @@ function createBankingService(dependencies: BankingDependencies): BankingService
                 if (applyAttempted && !known) throw error;
                 let restored = moved === 0;
                 if (moved > 0) {
-                    try { restored = (await inventory.inventory.add(player, cashItem, moved)) === moved; }
-                    catch (compensationError) { logger.error(`[hmp-banking] deposit '${reference}' cash compensation failed`, compensationError); }
+                    try {
+                        checkCash(operation);
+                        restored = (await inventory.inventory.add(player, cashItem, moved)) === moved;
+                    } catch (compensationError) {
+                        logger.error(`[hmp-banking] deposit '${reference}' needs reconciliation`, compensationError);
+                        throw error;
+                    }
                 }
                 try { await repository.fail(reference, restored && moved > 0 ? "compensated" : "failed", messageOf(error)); }
                 catch (ledgerError) { logger.error(`[hmp-banking] deposit '${reference}' ledger update failed`, ledgerError); }
             }
             throw error;
         } finally {
-            activeOperations.delete(owner);
+            if (activeOperations.get(operation.owner) === operation) activeOperations.delete(operation.owner);
         }
     }
 
     async function withdraw(player: Player, account: HmpBankAccount | number, rawAmount: number, options?: HmpBankCashOptions): Promise<HmpBankTransaction> {
-        const owner = playerId(player);
-        if (activeOperations.has(owner)) throw bankError("HMP_BANK_BUSY", "A cash operation is already in progress.");
-        activeOperations.set(owner, now());
+        const operation = holdCash(player);
         let moved = 0;
         let applied = false;
         let reference = "";
         let cashItem = "";
         let applyAttempted = false;
         try {
-            const started = await beginCash(player, account, rawAmount, "withdraw", options);
+            const started = await beginCash(player, operation, account, rawAmount, "withdraw", options);
             if (started.existing) return started.existing;
             reference = started.reference;
             cashItem = started.currency.cashItem!;
+            checkCash(operation);
             applyAttempted = true;
             await repository.apply(reference, false);
             applied = true;
+            checkCash(operation);
             moved = await inventory.inventory.add(player, cashItem, started.amount);
             if (moved !== started.amount) throw new Error("inventory accepted only part of the cash withdrawal");
             const completed = await repository.finish(reference);
@@ -482,6 +502,7 @@ function createBankingService(dependencies: BankingDependencies): BankingService
             let cashRemoved = moved === 0;
             if (moved > 0) {
                 try {
+                    checkCash(operation);
                     cashRemoved = (await inventory.inventory.remove(player, cashItem, moved)) === moved;
                 } catch (compensationError) { logger.error(`[hmp-banking] withdrawal '${reference}' cash compensation failed`, compensationError); }
             }
@@ -493,7 +514,7 @@ function createBankingService(dependencies: BankingDependencies): BankingService
             }
             throw error;
         } finally {
-            activeOperations.delete(owner);
+            if (activeOperations.get(operation.owner) === operation) activeOperations.delete(operation.owner);
         }
     }
 
@@ -672,7 +693,7 @@ function createBankingService(dependencies: BankingDependencies): BankingService
 
     function maySwitch(request: SwitchRequest): boolean {
         const owner = playerId(request.player);
-        const since = activeOperations.get(owner);
+        const since = activeOperations.get(owner)?.since;
         if (since !== undefined && now() - since < SWITCH_HOLD_MS) {
             // The request is a copy, so only its function reaches hmp-characters.
             request.deny?.("Wait for the banking operation to finish before changing character.");

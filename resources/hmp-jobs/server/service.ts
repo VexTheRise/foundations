@@ -395,6 +395,10 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
     }
 
     async function pay(rawCharacterId: number, rawJobId: string, options: HmpJobPayrollOptions = {}): Promise<HmpJobPayrollResult> {
+        return paySalary(rawCharacterId, rawJobId, options);
+    }
+
+    async function paySalary(rawCharacterId: number, rawJobId: string, options: HmpJobPayrollOptions, previous?: HmpBankTransaction | null): Promise<HmpJobPayrollResult> {
         await start();
         const targetCharacterId = positiveId(rawCharacterId, "payroll character id");
         const job = jobValue(rawJobId);
@@ -406,7 +410,10 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
             const employment = await repository.payable(targetCharacterId, job.id);
             if (!employment) throw jobsError("HMP_JOBS_EMPLOYMENT", "Active employment was not found.");
             const grade = gradeValue(job, employment.grade);
-            const amount = integer(grade.salary, 0, 0, MAX_SAFE);
+            // The bank may have paid before markPaid failed. Replay that period at its original rate.
+            const amount = previous?.status === "completed" && previous.metadata.jobId === job.id && previous.metadata.characterId === targetCharacterId
+                ? previous.amount
+                : integer(grade.salary, 0, 0, MAX_SAFE);
             if (amount < 1) throw jobsError("HMP_JOBS_PAYROLL", `${grade.label} has no salary configured.`);
             if (job.payroll.requireDuty && ![...dutyByPlayer.values()].some((entry) => entry.characterId === targetCharacterId && entry.jobId === job.id)) throw jobsError("HMP_JOBS_DUTY", "This salary requires the employee to be on duty.");
             const destination = await banking.accounts.personal(targetCharacterId, job.banking && job.banking.currency || "galleons");
@@ -430,11 +437,11 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
     const attemptReference = (base: string, attempt: number) => attempt ? `${base}:r${attempt.toString(36)}` : base;
 
     // Attempts are numbered without gaps, so the first unused one is found by doubling, then halving.
-    async function payrollReference(base: string): Promise<{ reference: string; unused: boolean }> {
-        if (typeof banking.transactions.get !== "function") return { reference: base, unused: false };
+    async function payrollReference(base: string): Promise<{ reference: string; transaction?: HmpBankTransaction | null }> {
+        if (typeof banking.transactions.get !== "function") return { reference: base };
         const read = (attempt: number) => banking.transactions.get(attemptReference(base, attempt));
         const first = await read(0);
-        if (!ledgerFailed(first)) return { reference: base, unused: !first };
+        if (!ledgerFailed(first)) return { reference: base, transaction: first };
         let failed = 0;
         let open = 1;
         let next = await read(open);
@@ -449,7 +456,7 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
             if (ledgerFailed(transaction)) failed = middle;
             else { open = middle; next = transaction; }
         }
-        return { reference: attemptReference(base, open), unused: !next };
+        return { reference: attemptReference(base, open), transaction: next };
     }
 
     async function employerCovers(job: HmpJobDefinition<Player>, employment: HmpEmployment): Promise<boolean> {
@@ -467,12 +474,12 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
         try {
             const attempt = await payrollReference(base);
             reference = attempt.reference;
-            if (attempt.unused && !await employerCovers(job, employment)) {
+            if (attempt.transaction === null && !await employerCovers(job, employment)) {
                 if (!hold) logger.warn(`[hmp-jobs] could not pay ${employment.characterName} for ${job.id}: the employer's account does not cover the salary yet`);
                 payrollHolds.set(key, { base, retryAt: 0 });
                 return null;
             }
-            const result = await pay(employment.characterId, job.id, { reference });
+            const result = await paySalary(employment.characterId, job.id, { reference }, attempt.transaction);
             payrollHolds.delete(key);
             return result;
         } catch (error) {

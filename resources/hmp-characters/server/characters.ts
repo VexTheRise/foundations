@@ -326,7 +326,7 @@ function createCharacterFlow(options: CharacterFlowOptions) {
             if (pendingCreation.get(id) !== pending) return;
             pendingCreation.delete(id);
             void restoreLook(player, core.characters.active(id)).then(() => {
-                if (connected(player)) notifyError(player, new Error("Your look did not finish applying, so the character was not saved."));
+                if (core.sessions.get(id)) notifyError(player, new Error("Your look did not finish applying, so the character was not saved."));
             });
         }, Number(config.appearanceTimeoutMs || 6000));
         return true;

@@ -159,8 +159,9 @@ commit their balance changes with the ledger inside one MySQL transaction.
 
 Native inventory cannot join that database transaction. Cash exchange therefore uses a pending
 ledger row and compensates failures. A crash at the exact boundary between the game inventory and
-MySQL can leave a pending row for an administrator to reconcile. The row records whether its account
-movement was applied, making that state observable instead of hiding it.
+MySQL can leave a pending row for an administrator to reconcile. The same applies when cash
+moved but compensation can no longer reach the original character after a switch or disconnect.
+The row records whether its account movement was applied.
 
 Character switching is refused while a player-bound banking movement or native-cash exchange is
 active, for at most 10 seconds if the game never answers. An idle banking menu closes cleanly when the

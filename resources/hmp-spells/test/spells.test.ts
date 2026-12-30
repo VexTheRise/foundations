@@ -1180,14 +1180,16 @@ async function lateReads(): Promise<void> {
             },
         };
         let holdNext = false;
+        const warnings: string[] = [];
         const service = createSpellService({
             core: core as never,
+            warn: (message) => warnings.push(message),
             config: { command: "spells", enableCommands: false, adminGroups: [], rules: [], definitions: [], lessons: [{ id: "charm", spell: "Spell_Accio", lesson: { title: "Accio", look: "Accio" } }], maxCastReportsPerSecond: 12, ...CAST_DEFAULTS, speech: SPEECH_OFF },
             players: () => [player], emit: (name, payload) => { events.push({ name, payload: payload as never }); },
         });
         const settle = () => new Promise((resolve) => setImmediate(resolve));
         return {
-            metadata, state, sent, events, player, service, settle, token: () => token, holdAfterSave() { holdNext = true; },
+            core, warnings, metadata, state, sent, events, player, service, settle, token: () => token, holdAfterSave() { holdNext = true; },
             async release() { state.hold = false; held.splice(0).forEach((answer) => answer()); await settle(); },
         };
     }
@@ -1251,6 +1253,32 @@ async function lateReads(): Promise<void> {
         assert.strictEqual(await finished, true);
         assert.deepStrictEqual(test.events.map(({ name, payload }) => [name, payload.character?.id]), [["hmp:spells:granted", 1], ["hmp:spells:lesson", 1]]);
         assert.deepStrictEqual(test.events.at(-1)?.payload.status, "completed");
+    }
+
+    // The save and the policy read can fail independently.
+    for (const fail of [() => { throw new Error("offline"); }, () => Promise.reject(new Error("offline"))]) {
+        const { service, core, player, events, warnings, sent } = setup();
+        const write = core.metadata.setCharacter;
+        core.metadata.setCharacter = fail;
+        await assert.rejects(service.grants.grant(player, "Accio"), /offline/);
+        assert.deepStrictEqual(events, []);
+        assert.deepStrictEqual(warnings, []);
+        core.metadata.setCharacter = write;
+
+        const groups = core.groups.effective;
+        core.groups.effective = fail;
+        assert.strictEqual(await service.grants.grant(player, "Accio"), true);
+        assert.strictEqual(await service.loadouts.setSlot(player, 0, 0, "Accio"), true);
+        assert.deepStrictEqual(warnings, Array(2).fill("Could not sync spell policy after saving character 1: offline"));
+        await assert.rejects(service.policy.sync(player), /offline/, "an explicit sync still reports a failed read");
+
+        core.groups.effective = groups;
+        assert.strictEqual(await service.grants.grant(player, "Accio"), false);
+        assert.strictEqual(await service.loadouts.setSlot(player, 0, 0, "Accio"), false);
+        assert.deepStrictEqual(events.map(({ name }) => name), ["hmp:spells:granted", "hmp:spells:assignments"]);
+        await service.policy.sync(player);
+        assert.ok(sent.at(-1)?.unlockSpells.includes("Spell_Accio"));
+        assert.strictEqual((await service.loadouts.getAssignments(player))?.[0][0], "native:Accio");
     }
 
     // The client applies whatever arrives last: not an older refresh, nor one for a character the player left.

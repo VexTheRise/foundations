@@ -38,4 +38,24 @@ assert.strictEqual(exportsSeen.get("currencies").get("galleons").cashItem, "nati
 assert.strictEqual(exportsSeen.get("providers").shops({ resource: "test" }).id, "bank-galleons");
 const clientSource = fs.readFileSync(path.resolve(__dirname, "..", "dist", "client.js"), "utf8");
 assert.ok(clientSource.includes("client dependency shim ready"));
-console.log("hmp-banking bundle contract passed");
+async function checkSwitch() {
+    await handlers.get("resourceStart")("hmp-banking");
+    const player = { id: 1, emit() {} };
+    const cash = exportsSeen.get("cash");
+    const row = { id: 1, account_type: "personal", character_id: 1, currency_id: "galleons", balance: 25, status: "active" };
+    let inserts = 0;
+    database.update = async () => { inserts++; throw new Error("ledger offline"); };
+    database.single = async () => row;
+    await assert.rejects(cash.deposit(player, 1, 5), /ledger offline/);
+    assert.strictEqual(inserts, 1);
+    let resume;
+    database.single = () => new Promise((resolve) => { resume = () => resolve(row); });
+    const pending = cash.withdraw(player, 1, 5);
+    handlers.get("hmp:character:unloading")({ session: { player } });
+    resume();
+    await assert.rejects(pending, /character changed/i);
+    assert.strictEqual(inserts, 1);
+    assert.strictEqual(exportsSeen.get("status")().activeOperations, 0);
+}
+
+checkSwitch().then(() => console.log("hmp-banking bundle contract passed"));

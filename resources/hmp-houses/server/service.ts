@@ -203,6 +203,24 @@ function createHousesService(dependencies: HousesDependencies): HousesService {
         }
     }
 
+    async function refreshPending(): Promise<void> {
+        try { pendingTransactions = (await repository.pendingPoints(200)).length; }
+        catch (error) { logger.warn(`[hmp-houses] could not refresh pending points: ${messageOf(error)}`); }
+    }
+
+    async function announcePoint(transaction: HmpHousePointTransaction, recovered = false): Promise<void> {
+        let standing: HmpHouseStanding;
+        try { standing = await repository.standing(transaction.house); }
+        catch (error) {
+            logger.warn(`[hmp-houses] could not refresh ${transaction.house} after ${transaction.reference}: ${messageOf(error)}`);
+            // applyPoint returns the balance and completion time from the committed ledger row.
+            standing = { house: transaction.house, points: transaction.balanceAfter!, updatedAt: transaction.completedAt! };
+        }
+        emit("hmp:houses:points", recovered ? { transaction, standing, recovered } : { transaction, standing });
+        await followLeader();
+        await queueHourglasses();
+    }
+
     async function adjust(rawHouse: HmpHouseId, rawAmount: number, options: HmpHousePointOptions<Player>): Promise<HmpHousePointTransaction> {
         await start();
         const draft = pointDraft(rawHouse, rawAmount, options);
@@ -214,15 +232,12 @@ function createHousesService(dependencies: HousesDependencies): HousesService {
         try { if (begun.transaction.status !== "completed") ({ applied, transaction } = await repository.applyPoint(draft.reference, config.allowNegativePoints)); }
         catch (error) {
             if (begun.transaction.status === "pending") await repository.failPoint(draft.reference, messageOf(error));
-            pendingTransactions = (await repository.pendingPoints(200)).length;
+            await refreshPending();
             throw error;
         }
-        pendingTransactions = (await repository.pendingPoints(200)).length;
-        if (applied) {
-            emit("hmp:houses:points", { transaction, standing: await repository.standing(transaction.house) });
-            await followLeader();
-            await queueHourglasses();
-        }
+        await refreshPending();
+        if (transaction.status === "failed") throw new Error(transaction.error);
+        if (applied) await announcePoint(transaction);
         return transaction;
     }
 
@@ -233,12 +248,9 @@ function createHousesService(dependencies: HousesDependencies): HousesService {
         if (!existing) throw new Error(`House point transaction '${reference}' does not exist`);
         if (existing.status === "failed") throw new Error(`House point transaction '${reference}' failed: ${existing.error}`);
         const { applied, transaction } = existing.status === "completed" ? { applied: false, transaction: existing } : await repository.applyPoint(reference, config.allowNegativePoints);
-        pendingTransactions = (await repository.pendingPoints(200)).length;
-        if (applied) {
-            emit("hmp:houses:points", { transaction, standing: await repository.standing(transaction.house), recovered: true });
-            await followLeader();
-            await queueHourglasses();
-        }
+        await refreshPending();
+        if (transaction.status === "failed") throw new Error(transaction.error);
+        if (applied) await announcePoint(transaction, true);
         return transaction;
     }
 

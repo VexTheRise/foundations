@@ -1,3 +1,4 @@
+import weights = require("./weight");
 import type {
     HmpInventoryContainerTarget,
     HmpInventoryTransferRequest,
@@ -72,10 +73,6 @@ function createTransferService(options: {
         return { key: characterKey(characterId), player: null, character };
     }
 
-    function weightOf(container: InventoryContainer): number {
-        return container.items.reduce((total, row) => total + (registry.get(row.name)?.weight || 0) * row.amount, 0);
-    }
-
     function place(container: InventoryContainer, source: InventoryItemRow, amount: number, preferredSlot?: number): void {
         const definition = registry.get(source.name);
         if (!definition) throw transferError("HMP_INVENTORY_ITEM_UNKNOWN", `Unknown item '${source.name}'`);
@@ -119,7 +116,7 @@ function createTransferService(options: {
             container.items.push({ slot, name: source.name, amount: moved, metadata: { ...source.metadata } });
             left -= moved;
         }
-        if (container.maxWeight > 0 && weightOf(container) > container.maxWeight + Number.EPSILON) {
+        if (container.maxWeight > 0 && weights.containerWeight(container, registry) > container.maxWeight) {
             throw transferError("HMP_INVENTORY_OVERWEIGHT", "The destination cannot carry that much weight");
         }
     }

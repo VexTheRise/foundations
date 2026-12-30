@@ -72,9 +72,9 @@ async function reportBreakable(player: HmpWorldStatePlayer, raw: unknown): Promi
     if (!policy.enabled || player.connected === false) return;
     const session = core.sessions.get(player);
     if (!session || (policy.requireCharacter && !session.character)) return;
+    if (!reports.allow(Number(player.id))) return;
     const report = breakablesModule.parseReport(raw);
     if (!report) { logger.warn(`Dropped malformed breakable report from #${player.id}`); return; }
-    if (!reports.allow(Number(player.id))) return;
 
     const name = player.nickname || `#${player.id}`;
     const adding = breakables.get(report.uid) === null;

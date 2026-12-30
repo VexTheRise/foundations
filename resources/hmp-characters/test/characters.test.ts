@@ -583,6 +583,24 @@ test("gives the active character its own look back when a new one does not take 
     }
 });
 
+test("the creation timeout checks the saved id after a player leaves", async (t) => {
+    const { flow, core, player, clientEvents } = setup();
+    let expire!: () => void;
+    t.mock.method(globalThis, "setTimeout", (callback: () => void) => { expire = callback; return 1; });
+    await flow.beginCreate(player);
+    await flow.confirmCreate(player, { first: "Poppy" });
+    const id = player.id;
+    expire();
+    const lookups: unknown[] = [];
+    core.sessions.get = (key) => { lookups.push(key); return null; };
+    let reads = 0;
+    Object.defineProperty(player, "id", { get() { reads++; return id; } });
+    await Promise.resolve();
+    assert.deepStrictEqual(lookups, [id]);
+    assert.strictEqual(reads, 0);
+    assert.ok(!clientEvents.some((event) => event.name === "hmp-characters:error"));
+});
+
 test("gives the active character its own look back when the new one's never arrives", async () => {
     const { flow, core, player, characters, metadata, clientEvents } = setup({ appearanceTimeoutMs: 5 });
     const first = await core.characters.create(player, { name: "First" });

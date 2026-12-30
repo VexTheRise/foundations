@@ -69,12 +69,18 @@ function createRepository(database: Database): ProgressionRepository {
     if (!database || typeof database.transaction !== "function") throw new TypeError("database API is required");
 
     async function profile(characterId: number, tx: HmpMySQLTransaction = database, lock = false): Promise<HmpProgressionProfile> {
-        // INSERT IGNORE on an existing row takes a shared lock. Two writers upgrading it
-        // at FOR UPDATE can deadlock. Take the exclusive lock from the start for writes.
+        const select = "SELECT * FROM hmp_progression_profiles WHERE character_id = ?";
+        // INSERT IGNORE takes a shared lock even when the profile exists. A read after
+        // committing XP must not wait for the next writer just to initialize that row.
+        if (!lock) {
+            const existing = await tx.single<ProfileRow>(select, [characterId]);
+            if (existing) return mapProfile(existing);
+        }
+        // Writers take the exclusive lock from the start to avoid a lock upgrade.
         await tx.update(lock
             ? "INSERT INTO hmp_progression_profiles (character_id) VALUES (?) ON DUPLICATE KEY UPDATE character_id = character_id"
             : "INSERT IGNORE INTO hmp_progression_profiles (character_id) VALUES (?)", [characterId]);
-        const row = await tx.single<ProfileRow>(`SELECT * FROM hmp_progression_profiles WHERE character_id = ?${lock ? " FOR UPDATE" : ""}`, [characterId]);
+        const row = await tx.single<ProfileRow>(lock ? `${select} FOR UPDATE` : select, [characterId]);
         if (!row) throw new Error(`progression profile for character ${characterId} could not be initialized`);
         return mapProfile(row);
     }

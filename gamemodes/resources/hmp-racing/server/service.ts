@@ -375,9 +375,13 @@ export function createRacingService(dependencies: RacingDependencies) {
                 status: state.status === "racing" ? "dnf" : state.status, reason: state.reason, trackRecord: false, personalBest: false,
             };
             if (result.status === "finished" && result.timeMs !== null) {
-                try {
-                    if (ranked) result.trackRecord = await tracks.submit(record.track.id, result.timeMs, state.characterId, state.characterName || state.nickname, at);
-                    if (state.characterId) {
+                // A failed world-state write must not skip the character's own best in core metadata.
+                if (ranked) {
+                    try { result.trackRecord = await tracks.submit(record.track.id, result.timeMs, state.characterId, state.characterName || state.nickname, at); }
+                    catch (error) { dependencies.warn?.(`Could not store the track record for ${record.track.id}: ${error instanceof Error ? error.message : String(error)}`); }
+                }
+                if (state.characterId) {
+                    try {
                         const bests = await dependencies.bests.get(state.characterId);
                         const previous = Number(bests[record.track.id]) || 0;
                         if (!previous || result.timeMs < previous) {
@@ -385,8 +389,8 @@ export function createRacingService(dependencies: RacingDependencies) {
                             await dependencies.bests.set(state.characterId, bests);
                             result.personalBest = true;
                         }
-                    }
-                } catch (error) { dependencies.warn?.(`Could not store ${state.nickname}'s time: ${error instanceof Error ? error.message : String(error)}`); }
+                    } catch (error) { dependencies.warn?.(`Could not store ${state.nickname}'s personal best: ${error instanceof Error ? error.message : String(error)}`); }
+                }
             }
             results.push(result);
         }
