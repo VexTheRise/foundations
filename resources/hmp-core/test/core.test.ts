@@ -284,6 +284,9 @@ test("prefers verified providers and rejects duplicate sessions and identity the
         () => core.accounts.linkIdentity(otherSession.account.id, { provider: "mafiahub-alias", subject: "shared", trust: "verified" }),
         (error) => hasCode(error, "HMP_CORE_IDENTITY_CONFLICT"),
     );
+    assert.strictEqual((await core.accounts.getByIdentity(" MafiaHub-Alias ", "shared"))?.id, firstSession.account.id);
+    assert.strictEqual(await core.accounts.getByIdentity("mafiahub-alias", "nobody"), null, "an unknown identity creates no account");
+    await assert.rejects(() => core.accounts.getByIdentity("mafiahub-alias", ""), (error) => hasCode(error, "HMP_CORE_INVALID_IDENTITY"));
     assert.strictEqual(await core.disconnect(first), true);
     assert.strictEqual(core.sessions.isReady(first), false);
 });

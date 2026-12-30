@@ -421,6 +421,86 @@ async function run(): Promise<void> {
     }
     assert.strictEqual(filled.length, count);
     assert.deepStrictEqual(warnings, []);
+
+    // A rejected deduction stays failed after recovery, but a transient read can be retried.
+    const held = { id: 1, reference_id: "cup:held", house_id: "gryffindor", amount: -25, actor_character_id: null,
+        source_resource: "test", status: "pending", balance_after: null as number | null, error_text: "" };
+    let balance = 10;
+    let unavailable = true;
+    const tx = {
+        single: async (sql: string) => {
+            if (!sql.includes("hmp_house_standings")) return held;
+            if (unavailable) throw new Error("read interrupted");
+            return { house_id: held.house_id, points: balance };
+        },
+        update: async (sql: string, [value]: [string | number]) => {
+            if (sql.includes("SET status = 'failed'")) Object.assign(held, { status: "failed", error_text: value });
+            else if (sql.includes("SET status = 'completed'")) Object.assign(held, { status: "completed", balance_after: value });
+            else if (sql.includes("SET points")) balance = Number(value);
+            return 1;
+        },
+    };
+    const ledger = repositoryModule.createRepository({
+        migrate: async () => undefined, single: tx.single, query: async () => held.status === "pending" ? [held] : [],
+        transaction: async (work: (t: typeof tx) => Promise<unknown>) => {
+            const original = { ...held }, previous = balance;
+            try { return await work(tx); }
+            catch (error) {
+                Object.assign(held, original);
+                balance = previous;
+                throw error;
+            }
+        },
+    } as never);
+    const cup = createHousesService({ repository: ledger, core: core as never, events: { emit: () => undefined },
+        logger, config: { ...baseConfig, allowNegativePoints: false }, migrations: [] });
+    const recover = () => cup.points.recover(held.reference_id);
+    await assert.rejects(recover, /read interrupted/);
+    assert.strictEqual((await cup.points.pending()).length, 1);
+    unavailable = false;
+    await assert.rejects(recover, /negative House Cup balance/);
+    assert.strictEqual(held.status, "failed", "a rejected recovery must leave the pending queue");
+    assert.strictEqual((await cup.points.pending()).length, 0);
+    balance = 50;
+    await assert.rejects(recover, /failed/);
+    assert.strictEqual(balance, 50);
+    Object.assign(held, { reference_id: "cup:valid", status: "pending", error_text: "" });
+    assert.strictEqual((await recover()).balanceAfter, 25);
+    assert.strictEqual((await recover()).balanceAfter, 25);
+    assert.strictEqual(balance, 25);
+    await cup.stop();
+
+    // A failed refresh after commit cannot turn the payout into an error or lose its event.
+    for (const read of ["pendingPoints", "standing"] as const) {
+        const notices: Array<{ transaction: HmpHousePointTransaction; standing: HmpHouseStanding; recovered?: boolean }> = [];
+        const refresh = { ...repository };
+        const cup = createHousesService({ repository: refresh, core: core as never,
+            events: { emit: (name, payload) => { if (name === "hmp:houses:points") notices.push(payload as typeof notices[number]); } },
+            logger, config: { ...baseConfig, hourglasses: true }, migrations: [], housePoints });
+        await cup.start();
+        for (const recovery of [false, true]) {
+            const reference = `cup:${read}:${recovery}`;
+            const options = { reference, resource: "test" };
+            if (recovery) await repository.beginPoint({ ...options, house: "ravenclaw", amount: 15, actorCharacterId: null, reason: "", metadata: {} });
+            const before = (await cup.points.get("ravenclaw")).points;
+            const action = () => recovery ? cup.points.recover(reference) : cup.points.award("ravenclaw", 15, options);
+            warnings.length = 0;
+            const fail = () => { throw new Error("refresh interrupted"); };
+            refresh[read] = recovery ? fail : (): Promise<never> => Promise.reject(new Error("refresh interrupted"));
+            const saved = await action();
+            Object.assign(refresh, { [read]: repository[read] });
+            assert.strictEqual(saved.balanceAfter, before + 15);
+            assert.match(warnings.join(" "), /refresh interrupted/);
+            assert.strictEqual(filled.at(-1)?.Ravenclaw, before + 15);
+            assert.strictEqual((await action()).id, saved.id);
+            assert.strictEqual((await cup.points.get("ravenclaw")).points, before + 15);
+            const sent = notices.filter((event) => event.transaction.reference === reference);
+            assert.strictEqual(sent.length, 1);
+            assert.strictEqual(sent[0].standing.points, before + 15);
+            assert.strictEqual(!!sent[0].recovered, recovery);
+        }
+        await cup.stop();
+    }
 }
 
 run().then(() => console.log("hmp-houses tests passed"));

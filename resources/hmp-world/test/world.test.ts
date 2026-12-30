@@ -289,4 +289,50 @@ assert.deepStrictEqual(olderCrowd.policy.current()?.population, thin.population)
 olderCrowd.stop();
 service.stop();
 
+{
+    const departed = { id: 99, nickname: "Gone", connected: false, emit() { throw new Error("should not emit"); } };
+    const throwingPlayer = { id: 100, nickname: "Leaving", connected: true, emit() { throw new Error("disconnected"); } };
+    const testService = createWorldService({ config, native, players: () => [departed, throwingPlayer], events: { emitAllClients: () => {} } });
+    const patched = testService.policy.set({ removeBoundaryVolumes: undefined, encounters: undefined });
+    assert.strictEqual(patched.removeBoundaryVolumes, true);
+    assert.strictEqual(patched.encounters, "suppressed");
+
+    testService.environment.setSeason("Winter" as never);
+    assert.strictEqual(environmentState.season, 3);
+    assert.throws(() => testService.environment.setSeason("monsoon" as never), /season/);
+    assert.throws(() => testService.environment.setSeason("constructor" as never), /season/);
+    assert.throws(() => testService.environment.setSeason("" as never), /season/);
+    assert.throws(() => testService.environment.setSeason(9 as never), /season/);
+
+    assert.strictEqual(testService.clientReady(departed), 0);
+    assert.strictEqual(testService.clientReady(throwingPlayer), 0);
+    assert.strictEqual(testService.status().readyClients, 0);
+    assert.strictEqual(testService.policy.sync(throwingPlayer), 0);
+    testService.stop();
+}
+
+{
+    const scales: number[] = [];
+    let failWeather = false;
+    let failCollision = false;
+    const flakyNative = {
+        ...native,
+        get timeScale() { return environmentState.timeScale; },
+        setTimeScale(scale: number) { scales.push(scale); environmentState.timeScale = scale; return true; },
+        setWeather(value: string) { if (failWeather) return false; environmentState.weather = value; return true; },
+        setPlayerCollision() { if (failCollision) return false; return true; },
+    };
+    const flaky = createWorldService({ config, native: flakyNative, players: () => [], events: { emitAllClients: () => {} } });
+    environmentState.timeScale = 3;
+    scales.length = 0;
+    failWeather = true;
+    assert.throws(() => flaky.environment.reset(), /rejected weather/);
+    assert.deepStrictEqual(scales, [0, 3]);
+    failCollision = true;
+    assert.throws(() => flaky.policy.set({ encounters: "server", playerCollision: true }), /player collision/);
+    assert.strictEqual(flaky.policy.current().encounters, "server");
+    assert.strictEqual(flaky.policy.current().playerCollision, false);
+    flaky.stop();
+}
+
 console.log("hmp-world tests passed");
