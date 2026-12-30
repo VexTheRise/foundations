@@ -44,6 +44,19 @@ assert.ok(serverHandlers.has("client:quidditch:pickup"));
 assert.ok(serverHandlers.has("client:quidditch:tackle"));
 assert.strictEqual(exportsMap.get("status")().state, "idle");
 
+// A pending inventory callback must not block travel to the pitch.
+const native = services["hmp-inventory"].native;
+let trips = 0, grants = 0, finish;
+const pending = new Promise((resolve) => { finish = resolve; });
+const traveller = { id: 7, teleport() { trips++; }, emit() {} };
+const pitch = () => serverHandlers.get("chatCommand")(traveller, "/quidditch pitch", "quidditch", ["pitch"]);
+native.give = () => { grants++; return pending; };
+pitch();
+pitch();
+assert.strictEqual(trips, 2);
+assert.strictEqual(grants, 1, "one broom request while inventory is pending");
+finish(1);
+
 global.Events = { on: (name, handler) => clientHandlers.set(name, handler), emitServer() {} };
 global.Game = { notify() {} };
 global.World = { worldObjectState: () => null };

@@ -38,8 +38,11 @@ function createRepository(database: Database): LootRepository {
                 [record.key, record.characterId ?? 0, record.accountId, record.takenAt, record.respawnAt],
             );
         },
-        async remove(key: string, characterId: number | null) {
-            await database.update("DELETE FROM hmp_loot_takes WHERE lootable_key = ? AND character_id = ?", [key, characterId ?? 0]);
+        async remove(key: string, characterId: number | null, takenAt: number, respawnAt: number | null) {
+            await database.update(
+                "DELETE FROM hmp_loot_takes WHERE lootable_key = ? AND character_id = ? AND taken_at = ? AND respawn_at <=> ?",
+                [key, characterId ?? 0, takenAt, respawnAt],
+            );
         },
     });
 }

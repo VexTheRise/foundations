@@ -85,7 +85,7 @@ function createLootService<P extends HmpLootPlayer>(dependencies: LootDependenci
     async function forget(record: HmpLootRecord): Promise<void> {
         if (records.get(recordId(record.key, record.characterId)) !== record) return;
         release(record);
-        try { await repository.remove(record.key, record.characterId); }
+        try { await repository.remove(record.key, record.characterId, record.takenAt, record.respawnAt); }
         catch (error) { logger?.warn(`Could not delete the take of '${record.key}' by character ${record.characterId ?? "shared"}: ${messageOf(error)}`); }
     }
 
@@ -195,7 +195,7 @@ function createLootService<P extends HmpLootPlayer>(dependencies: LootDependenci
                         // A take of a lootable no longer configured stays in the table, so re-adding it remembers.
                         if (!definitions.has(record.key)) continue;
                         if (live(record)) records.set(recordId(record.key, record.characterId), record);
-                        else await repository.remove(record.key, record.characterId);
+                        else await repository.remove(record.key, record.characterId, record.takenAt, record.respawnAt);
                     }
                     applySpotSettings();
                     applyGameLoot();

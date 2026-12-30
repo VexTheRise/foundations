@@ -54,8 +54,12 @@ the file `HMP_GAUNTLET_CONFIG` names; overrides are normalized before use. Suppo
 `presets`, `defaultPreset`, `bosses`, `hidden`, `groups`, `arena`, `players`, and `interaction`.
 
 The enemy roster comes from the runtime `hmp-npcs` catalog, which is verified against the Framework's
-native definitions. Bosses missing from the catalog are skipped. The altar is off by default; enable
-`interaction.enabled` and author its `position`, `areaId`, and optional `regionId` for your map:
+native definitions. Bosses missing from the catalog are skipped. Each selected enemy counts once.
+An empty selection uses the full roster. If a selection has more entries than the menu offers, the
+host is asked to reopen the menu before a lobby is created.
+
+The altar is off by default. To enable it, set `interaction.enabled` and configure its `position`,
+`areaId`, and optional `regionId` for your map.
 
 ```json
 {

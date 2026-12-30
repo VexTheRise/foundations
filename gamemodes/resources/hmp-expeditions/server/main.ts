@@ -60,7 +60,7 @@ const expeditions = createExpeditionService({
     },
     reward: async (characterId, experience, reference, reason) => { await Progression.add(characterId, experience, { reference, resource: RESOURCE, reason }); },
     // The newest rewards from every resource; 200 is the most hmp-progression returns (it defaults to 50).
-    history: (characterId) => Progression.history(characterId, 200),
+    history: (characterId, ageSeconds) => Progression.history(characterId, 200, ageSeconds),
     emit: (player, event, payload) => player.emit(event, payload),
     say: (player, message) => player.sendChat?.(`[EXPEDITION] ${message}`),
     finished: (event: HmpExpeditionFinished) => { void Promise.resolve(Events.emit(`${RESOURCE}:finished`, event)).catch((error: unknown) => logger.warn("A finished listener failed", error)); },

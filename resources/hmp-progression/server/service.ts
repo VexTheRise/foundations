@@ -377,7 +377,11 @@ function createProgressionService(dependencies: ProgressionDependencies): Progre
             set: (target: Player | number, points: number, options: HmpProgressionMutationOptions<Player>) => mutate(target, "set", points, options),
             setLevel,
             transaction: async (rawReference: string) => { await start(); return repository.reward(reference(rawReference)); },
-            history: async (id: number, rawLimit = 50) => { await start(); return repository.rewardHistory(positiveId(id, "character id"), limit(rawLimit)); },
+            history: async (id: number, rawLimit = 50, ageSeconds?: number) => {
+                await start();
+                return repository.rewardHistory(positiveId(id, "character id"), limit(rawLimit),
+                    ageSeconds === undefined ? undefined : nonNegative(ageSeconds, "reward age in seconds"));
+            },
             pending: async (rawLimit = 50) => { await start(); const rows = await repository.pendingRewards(limit(rawLimit)); pendingTransactions = rows.length; return rows; },
             recover, sync,
         }),

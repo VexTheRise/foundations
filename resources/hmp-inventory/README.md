@@ -149,7 +149,7 @@ hmpInventory.items.register({
 });
 ```
 
-The handler runs on the server. `hmp:inventory:using` listeners are asked first, so a use they refuse never reaches the handler. They have 5 seconds, and the item has to be there still when they have answered. A consumable is removed only after both accept the use. Either calls `context.cancel()` to refuse it, or `context.setConsume(false)` to accept it and leave the item. Setting `context.cancelled` or `context.consume` does nothing from another resource, which gets a copy of the context.
+The handler runs on the server. `hmp:inventory:using` listeners are asked first, so a use they refuse never reaches the handler. They have 5 seconds, and the item has to be there still when they have answered. A consumable is removed only after both accept the use. Either calls `context.cancel()` to refuse it, or `context.setConsume(false)` to accept it and leave the item. Setting `context.cancelled` or `context.consume` does nothing from another resource, which gets a copy of the context. For a native item (`context.source` is `"native"`) the context has `cancel()` but no `setConsume`: the game decides what the use takes.
 A character uses one item at a time: `use()` rejects with `HMP_INVENTORY_BUSY` while an earlier use is still running. The hold ends when that use settles, after 5 seconds, or when the character unloads or the player leaves, whichever comes first, so a use that never settles does not block the character.
 
 ## Native items
@@ -199,7 +199,8 @@ revision acknowledgement, while native use retains its exact one-item decrement 
 authoritative native update—including accepted potion consumption—is queued back to MySQL. So is
 each changed client report, because the host adopts gear changed in the game's own menus (what is
 worn, the Equipment menu look, the hood, a per-item identify) without an update event. Saves for a
-character run in order, and a burst collapses to its newest rows. `autoSaveMs` also saves every
+character run in order, and a burst collapses to its newest rows. If the character reconnects on
+the same server while a save is pending, the newest queued rows are restored. `autoSaveMs` also saves every
 active character on a timer, skipping one whose rows are what was last loaded or saved; at the
 revision last saved the rows are not even read. If a character's snapshot fails to load, nothing is
 saved for that player until a later load succeeds, so the rows still live never overwrite it. Custom

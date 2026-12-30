@@ -47,7 +47,7 @@ const tick = async () => { for (let i = 0; i < 5; i++) await new Promise((resolv
 
 interface HistoryEntry { createdAt: string; resource: string; status: "completed" | "pending" | "failed" }
 
-function setup(overrides: Record<string, unknown> = {}, options: { worlds?: boolean; history?: (characterId: number) => Promise<HistoryEntry[]>; owners?: boolean } = {}) {
+function setup(overrides: Record<string, unknown> = {}, options: { worlds?: boolean; history?: (characterId: number, ageSeconds: number) => Promise<HistoryEntry[]>; owners?: boolean } = {}) {
     const time = clock();
     const makePlayer = (id: number): TestPlayer => ({
         id, nickname: `P${id}`, position: { x: 0, y: 0, z: 0 }, virtualWorld: 0, sent: [], said: [], holds: [],
@@ -126,9 +126,10 @@ function setup(overrides: Record<string, unknown> = {}, options: { worlds?: bool
         character: (player) => ({ id: player.id * 10, name: `C${player.id}` }),
         setWorld: (player, world) => { worldsSet.push([player.id, world]); if (options.worlds === false) return false; player.virtualWorld = world; return true; },
         reward: async (characterId, experience, reference) => { rewards.push([characterId, experience, reference]); rewardLog.push({ characterId, at: time.now() }); },
-        history: async (characterId) => [
-            ...(await (options.history?.(characterId) ?? [])),
-            ...rewardLog.filter((entry) => entry.characterId === characterId).map((entry) => ({ createdAt: new Date(entry.at).toISOString(), resource: "hmp-expeditions", status: "completed" as const })),
+        history: async (characterId, ageSeconds) => [
+            ...(await (options.history?.(characterId, ageSeconds) ?? [])),
+            ...rewardLog.filter((entry) => entry.characterId === characterId && (ageSeconds === undefined || time.now() - entry.at < ageSeconds * 1000))
+                .map((entry) => ({ createdAt: new Date(entry.at).toISOString(), resource: "hmp-expeditions", status: "completed" as const })),
         ],
         emit: (player, event, payload) => player.emit(event, payload),
         say: (player, message) => { if (sayFails) throw new Error("player gone"); (player as TestPlayer).said.push(message); },
@@ -263,6 +264,9 @@ test("pays a character only once per reward cooldown", async () => {
     await tick();
     assert.deepStrictEqual(finished[1].participants.map((member) => [member.characterId, member.rewarded]), [[10, false], [20, true]]);
     assert.deepStrictEqual(rewards.at(-1), [20, 300, `hmp-expeditions:${finished[1].activitySessionId}:20`]);
+    const clears = (player: TestPlayer) => player.said.filter((line) => line.includes("cleared in"));
+    assert.deepStrictEqual(clears(p1).map((line) => line.includes("+300 XP")), [true, false]);
+    assert.deepStrictEqual(clears(p2).map((line) => line.includes("+300 XP")), [true]);
     await service.stop();
 });
 
@@ -532,6 +536,28 @@ test("a wipe when the last standing fighter leaves during the countdown says sta
     await service.stop();
 });
 
+test("pays again when the database says the cooldown has expired, even if its wall clock is ahead", async () => {
+    const old = { createdAt: "1970-01-01 04:30:00", resource: "hmp-expeditions", status: "completed" as const };
+    const windows: number[] = [];
+    const context = setup({ rewardCooldownSeconds: 1800 }, { history: async (_id, ageSeconds) => {
+        // This row is an hour old in the database. Only a bounded history query excludes it.
+        windows.push(ageSeconds);
+        return ageSeconds === undefined || ageSeconds > 3600 ? [old] : [];
+    } });
+    const { time, players: [p1], service, finished, rewards } = context;
+    await service.host(p1, "ruins");
+    await service.start(p1);
+    time.advance(3000);
+    for (const npc of [500, 501]) service.npcDied(npc);
+    time.advance(2000);
+    p1.position = { x: 2000, y: 0, z: 0 };
+    service.npcDied(502);
+    await tick();
+    assert.deepStrictEqual([finished[0].result, rewards.length, finished[0].participants[0].rewarded], ["cleared", 1, true]);
+    assert.deepStrictEqual(windows, [1800]);
+    await service.stop();
+});
+
 test("reads the reward cooldown from progression history, so a restart does not clear it", async () => {
     const recent = { createdAt: new Date(9_000_000 - 60_000).toISOString(), resource: "hmp-expeditions", status: "completed" as const };
     const context = setup({}, { history: async (characterId) => characterId === 10 ? [recent] : [] });
@@ -545,6 +571,32 @@ test("reads the reward cooldown from progression history, so a restart does not 
     service.npcDied(502);
     await tick();
     assert.deepStrictEqual([finished[0].result, rewards.length, finished[0].participants[0].rewarded], ["cleared", 0, false]);
+    await service.stop();
+});
+
+test("checks the whole party's distance when the last enemy falls, before paying anyone", async () => {
+    const { time, players: [p1, p2, p3], service, finished, rewards } = setup();
+    await service.host(p1, "ruins");
+    await service.join(p2);
+    await service.join(p3);
+    await service.start(p1);
+    time.advance(3000);
+    for (const npc of [500, 501, 502, 503]) service.npcDied(npc);
+    time.advance(2000);
+    // The last fight is at x 2000. Both fighters cross the 40 m boundary during the leader's cooldown check.
+    p2.position = { x: 5950, y: 0, z: 0 };
+    p3.position = { x: 6050, y: 0, z: 0 };
+    service.npcDied(504);
+    p2.position.x = 6050;
+    p3.position.x = 5950;
+    await tick();
+    assert.strictEqual(finished.length, 1);
+    assert.strictEqual(finished[0].result, "cleared");
+    assert.deepStrictEqual(rewards.map(([id]) => id), [10, 20]);
+    assert.deepStrictEqual(finished[0].participants.map((member) => member.rewarded), [true, true, false]);
+    assert.match(p2.said.at(-1)!, /\+300 XP/);
+    assert.doesNotMatch(p3.said.at(-1)!, /\+300 XP/);
+    assert.strictEqual(time.pending(), 0);
     await service.stop();
 });
 
@@ -565,6 +617,9 @@ test("pays only fighters still near the final fight", async () => {
     assert.strictEqual(finished[0].result, "cleared");
     assert.deepStrictEqual(finished[0].participants.map((member) => member.rewarded), [true, false]);
     assert.deepStrictEqual(rewards.map(([characterId]) => characterId), [10]);
+    assert.match(p1.said.at(-1)!, /cleared in .*\+300 XP/);
+    assert.match(p2.said.at(-1)!, /cleared in /);
+    assert.doesNotMatch(p2.said.at(-1)!, /\+300 XP/);
     await service.stop();
 });
 

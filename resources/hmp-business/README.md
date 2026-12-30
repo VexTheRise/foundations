@@ -216,8 +216,10 @@ Copy `examples/config/data/hmp-business.json` to `<server-root>/data/hmp-busines
   is a business definition with `shops`, each shop carrying `offers` that may set an initial `stock`.
   Existing businesses are never overwritten by the file; edits happen in the game or through the API.
   A business is created whole or not at all: one with an item no resource has registered yet is logged and
-  waits for the next resource that starts, and one that fails halfway is taken back. A business that
-  `0.16.0` or older left half made exists, so remove it once with `/business remove <business>`.
+  waits for the next resource that starts, and one that fails halfway is taken back. Register items while
+  your resource loads, not after an `await`: an item registered later is only found when yet another resource
+  starts. A business that `0.16.0` or older left half made exists, so remove it once with
+  `/business remove <business>`.
 
 The example file declares Pippin's with its Hogsmeade counter. It only comes alive once a gameplay
 resource registers the `pippins` job; until then the resource logs that it is waiting. Remove the
@@ -239,10 +241,15 @@ the current local day, in memory; they reset when the resource restarts. The ban
 
 ## Consistency model
 
+When a new finite offer specifies initial stock, the offer and its stock are written in one
+transaction. Retrying a failed creation can still set the initial quantity. Editing an existing
+offer leaves its stock alone.
+
 Stock lives in `hmp-shops`' MySQL table and inventory lives in the game; the two cannot share one
 transaction. Restock removes the items first and returns them when the shelf write fails; withdraw
-reserves the stock first and returns it when the inventory grant fails; transfers debit the source
-before crediting the destination and refund on failure. Stock movements are serialized per player.
+reserves the stock first and returns it when the inventory grant fails. These inventory movements
+are serialized per player. Transfers between counters update both quantities in a single
+`hmp-shops` transaction. If either update fails, neither counter changes.
 
 Purchases are one `hmp-banking` transfer between the buyer's personal account and the organization
 account, applied inside the bank's own database transaction and keyed by the `hmp-shops` reference,

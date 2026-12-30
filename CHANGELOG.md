@@ -7,27 +7,113 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
-- `hmp-business` refuses character switches for up to ten seconds while a stock restock or withdrawal is
-  in progress, keeps stock inventory writes and refunds bound to the character that started the movement,
-  and releases the per-player lock on disconnect so a reused player ID is never blocked.
-- `hmp-characters` closes the selector after a successful selection without waiting for the Last
-  played badge. A failed badge read, write or cleanup no longer blocks opening, selecting or deleting
-  a character, and late results cannot reopen the selector in a different session.
+- Keep a newer loot take on restart when an earlier reset or respawn finishes deleting its row late.
+- `hmp-spells` now reports saved spell and loadout changes and completes the lesson that granted a
+  spell even if refreshing the player's policy fails.
+- `hmp-racing` saves a racer's personal best even if the track record cannot be saved.
+- `hmp-expeditions` checks every fighter's distance when the last enemy falls, so moving away while
+  a teammate's XP is being saved no longer costs a fighter their reward.
+### Added
+
+- `hmp-webhooks` can post finished house battles (`routes.housewars`), House Cup point changes
+  (`routes.housePoints`), recorded duels (`routes.duels`), and `hmp-admin` moderation actions
+  (`routes.moderation`). All four routes are off by default.
+- `hmp-core` `accounts.getByIdentity(provider, subject)` finds the account an identity is linked to
+  without a session, such as a player's in `playerConnecting`.
 ### Changed
 
+- `hmp-admin` tells the server which players may use no-clip, on an ArcaneMP newer
+  than `1.20.1` (`AntiCheat.grantClaims`). Older servers are not told and work as before.
+
+### Fixed
+
+- `hmp-express` ignores a synchronous `trainEnded` when replacing a train so the next stop or end
+  is not skipped, and skips reading the clock at startup when disabled, degraded, or configured
+  with no departures.
+- `hmp-business` moves stock between counters in one `hmp-shops` transaction so a server
+  interruption cannot leave the source debited without crediting the destination.
+- `hmp-jobs` resumes scheduled pay after a grade change when the previous salary reached
+  the bank but the employment record could not be updated.
+- `hmp-houses` marks a recovered deduction as failed when it would take the house below zero
+  with `allowNegativePoints: false`. Retrying it after a later award no longer spends those points.
+- `hmp-houses` reports a committed House Cup transaction and updates the hourglasses even
+  if the subsequent pending list or standing read fails. The server logs the read error.
+- `hmp-world` rate-limits `hmp-world:ready`, skips disconnected players and late sync events after
+  resource stop, and ignores send errors when a player disconnects mid-sync. Policy updates now
+  ignore explicit `undefined` keys, keep `policy.current()` accurate on partial failures, restore
+  the clock scale if resetting the environment fails, and validate `setSeason` input.
+- `hmp-housewars` rechecks battle state, active characters, and the lobby lineup when hosting,
+  joining, or starting a battle, removes fighters if their character unloads or session ends,
+  ignores duplicate or invalid knockout reports, and clears payout tracking keys when a battle ends.
+- `hmp-quidditch` clears a disconnecting player's stun and fumble state and lets the celebration
+  finish and report final results to `hmp-activities` when everyone disconnects.
+- `hmp-quidditch` limits Quaffle pickup refusal after a bludger hit to the knock window rather than
+  the full hit immunity, and the interaction wheel no longer offers a pickup the server will refuse.
+  Leaving via the wheel also drops the Quaffle when the leaver carries it, clears their knock,
+  fumble and HUD state, and ends an emptied pitch unless results are already on screen.
+- `hmp-characters` checks the saved player ID after a creation timeout so the session lookup
+  still works on hosts that reject reads from departed players.
+- `hmp-spawn` skips ended sessions during autosave and logs failures on hosts that reject reads
+  from departed players. That rejection was not observed on ArcaneMP 1.20.0.
+- `hmp-progression` reads existing profiles without trying to insert them again. Waiting on
+  the next writer could make a completed XP award report a timeout and miss its change event.
+- `hmp-admin` checks the account selected in the player list before opening its details, while
+  allowing that player to choose a character while the list is open.
+- `hmp-quidditch` keeps the score, players and duration shown at the final whistle when reporting
+  results to `hmp-activities`. A stopped match can no longer cut the next celebration short.
+- `hmp-duels` closes a pending duel or wand clash when the invited player disconnects, so the
+  challenger can join another activity without waiting for the lobby to expire.
+- `hmp-inventory` accepts custom items that exactly fill a character inventory or a named
+  container even when adding fractional stack weights in slot order rounds the total up.
+- `hmp-inventory` restores the selected character's native items even when its own start or the custom
+  container fails to load. The previous character's items, or an empty inventory after a failed start,
+  could overwrite them on the next save.
+- `hmp-business` saves a new offer and its initial stock together. After a stock write fails,
+  retrying the offer now creates it with the requested quantity.
+
+## [0.18.0] - 2026-12-27
+
+### Changed
+
+- Set the pack, all thirty resources, all five gamemodes, and internal dependency pins to lockstep version
+  `0.18.0`.
 - `hmp-worldstate` requires a ready session and active character for client breakable reports.
   Servers without character selection can set `requireCharacter: false` in `breakables`. The optional
   `maxEntries` cap applies to new objects and logs a warning once when it blocks an addition.
+- `hmp-audio` removes access to `/audio` and `/sounds` for ordinary players. Both commands now
+  require a running `hmp-core` and a verified staff member in a configured `adminGroups` group.
+
 ### Fixed
 
+- `hmp-inventory` restores the latest native inventory when a character rejoins during a save.
+  A quick reconnect could load older rows and save them back over items the player just earned.
+- `hmp-expeditions` shows the XP bonus in the clear message only to party members who received it.
+- `hmp-expeditions` measures the XP cooldown on the database clock. A difference between the server
+  and database time zones could leave a party member unpaid long after the cooldown had ended.
+- `hmp-business` refuses character switches for up to ten seconds while a stock restock or withdrawal is
+  in progress, keeps stock inventory writes and refunds bound to the character that started the movement,
+  and releases the per-player lock on disconnect so a reused player ID is never blocked.
+- `hmp-jobs` announces going on and off duty (`hmp:jobs:duty`) before it writes the audit, not after. A busy database
+  held the event up and a failed write lost it, so the stand-in vendor of an `hmp-business` counter stayed away. Someone
+  who clocked out or left while going on duty was still being audited could be announced off duty first, on duty last.
+- `hmp-characters` closes the selector after a successful selection without waiting for the Last
+  played badge. A failed badge read, write or cleanup no longer blocks opening, selecting or deleting
+  a character, and late results cannot reopen the selector in a different session.
+- `hmp-characters` waits at most 5 seconds for the `hmp:character:may-switch` listeners. One that never settled kept the
+  player off every other character until they reconnected. The server logs it, and the switch goes on unless a listener
+  has refused it by then.
 - `hmp-quidditch` clears a player's last position and Snitch hold when the position cannot be read
   or a coordinate is not finite. Throwing the Quaffle resumes with the next valid position.
+- `hmp-gauntlet` counts each selected enemy once and asks the host to reopen the menu if the
+  selection is larger than the available roster.
 - `hmp-progression` checks level and available spell unlocks for built-in talent purchases and
   keeps the eight non-tree rewards out of the purchase path. Mod talents still go to the game.
   A sync failure after payment no longer rolls back the purchase on the client.
 - `hmp-doors` limits client ready requests to three per player every ten seconds and drops the
   player's sync state on disconnect. `hmp-emotes` shares a six-request budget across ready, alias
   and favourite requests in the same interval. Server-initiated updates remain independent.
+- `hmp-quidditch` requests a broom only once while the previous grant is pending, even if a match
+  starts as the player travels to the pitch.
 - `hmp-shops` cancels a trade if a player opens the menu at a counter and leaves its range before
   the transaction starts. Commands, quests and NPCs can still open the same shop remotely.
 ### Changed
@@ -39,6 +125,9 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 - `hmp-worldstate` counts malformed breakable reports towards the same per-player
   `reportLimit` as valid reports, limiting how many warnings they can produce.
+- `hmp-business` keeps a counter move or a change to finite stock when a manager edits the same
+  counter or retires the offer at the same time. Price edits use the current stock setting and
+  a slow save no longer overwrites a later price.
 - `hmp-audio` rejects zero, negative and non-finite ranges for `/audio play` and caps playback
   at `defaultRange`. A new test sound replaces the caller's previous one.
 
@@ -93,7 +182,7 @@ reporting them.
   `setConsume(consume)`. Setting `context.cancelled`, as the README showed, never worked from another resource, which
   gets a copy of the context, so a refused tonic was still used up. **An item handler has to call
   `context.cancel()` instead.** The listeners are now asked before the handler runs, not after: a refusal would otherwise
-  leave the player both the effect and the item.
+  leave the player both the effect and the item. They have 5 seconds to answer; after that the item is not used.
 - `hmp-spells` runs the loadout changes of one character one after another. Slots filled together with
   `loadouts.setSlot` all answered `true` and only the last was kept, and a slow older save could replace a newer one.
 - `hmp-spells` saves the loadouts a client sends at most once a second, always with the last of them. A modified client
@@ -1957,6 +2046,7 @@ reporting them.
 - The initial admin resource focuses on moderation and corrective operations; spectate, noclip, and
   god mode are not included.
 
+[0.18.0]: https://github.com/arcane-mp/foundations/releases/tag/v0.18.0
 [0.17.0]: https://github.com/arcane-mp/foundations/releases/tag/v0.17.0
 [0.16.0]: https://github.com/arcane-mp/foundations/releases/tag/v0.16.0
 [0.15.0]: https://github.com/arcane-mp/foundations/releases/tag/v0.15.0

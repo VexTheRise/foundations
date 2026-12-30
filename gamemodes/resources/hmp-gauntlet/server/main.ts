@@ -13,7 +13,7 @@ import type {
     Vector3Like,
 } from "../shared/types";
 import type { HmpGauntletBucket, HmpGauntletCompletion } from "../types";
-import { normalizeConfig, presetOf } from "./config";
+import { enemyPool, normalizeConfig, presetOf } from "./config";
 import { handOff } from "./owners";
 
 const RESOURCE = "hmp-gauntlet";
@@ -36,7 +36,7 @@ const catalog = Object.fromEntries(Npcs.catalog.list().map((entry) => [entry.id,
 const hidden = new Set(CONFIG.hidden);
 const bosses = CONFIG.bosses.filter((boss) => catalog[boss.id]);
 const bossIds = new Set(bosses.map((boss) => boss.id));
-const fodderIds = Object.keys(catalog).filter((id) => !hidden.has(id) && !bossIds.has(id));
+const fodderIds = new Set(Object.keys(catalog).filter((id) => !hidden.has(id) && !bossIds.has(id)));
 
 type Bucket = HmpGauntletBucket;
 type RunPhase = "forming" | "running";
@@ -135,7 +135,7 @@ function groupOf(id: string): string {
 }
 
 function enemyMenu(): EnemyMenuEntry[] {
-    return fodderIds.map((id) => ({ id, label: catalog[id]?.label || id, group: groupOf(id) }));
+    return Array.from(fodderIds, (id) => ({ id, label: catalog[id]?.label || id, group: groupOf(id) }));
 }
 
 function pick<T>(values: readonly T[]): T | undefined {
@@ -155,9 +155,8 @@ function isStandardConfig(cfg: ResolvedRunConfig): boolean {
     if (!preset) return false;
     if (cfg.waves !== preset.waves || cfg.baseSpawns !== preset.baseSpawns
         || cfg.spawnGrowth !== preset.spawnGrowth || cfg.bossEvery !== preset.bossEvery) return false;
-    if (cfg.pool.length !== fodderIds.length) return false;
-    const selected = new Set(cfg.pool);
-    return fodderIds.every((id) => selected.has(id));
+    // enemyPool returns distinct members of this roster, so equal sizes mean every enemy is present.
+    return cfg.pool.length === fodderIds.size;
 }
 
 function resolveConfig(value: unknown): ResolvedRunConfig {
@@ -170,10 +169,6 @@ function resolveConfig(value: unknown): ResolvedRunConfig {
             ? Math.max(minimum, Math.min(maximum, Math.round(parsed)))
             : fallback;
     };
-    let pool = Array.isArray(raw.pool)
-        ? raw.pool.filter((id): id is string => typeof id === "string" && fodderIds.includes(id))
-        : [];
-    if (!pool.length) pool = [...fodderIds];
     return {
         preset: requestedPreset,
         waves: raw.waves !== undefined ? clamp(raw.waves, 0, 50, preset.waves) : preset.waves,
@@ -187,7 +182,7 @@ function resolveConfig(value: unknown): ResolvedRunConfig {
         intermission: Math.max(1, Math.round(preset.intermission || CONFIG.arena.intermissionDefault)),
         scaleFodder: CONFIG.players.scaleFodder,
         perPlayerBonus: Math.max(0, CONFIG.players.perPlayerBonus),
-        pool,
+        pool: enemyPool(raw.pool, fodderIds),
     };
 }
 
@@ -253,7 +248,7 @@ function fodderCount(cfg: ResolvedRunConfig, wave: number): number {
 async function startRun(host: GauntletPlayer, rawConfigValue: unknown): Promise<void> {
     if (run) { host.sendChat("[GAUNTLET] a run is already active — /gauntlet stop first"); return; }
     if (creating) { host.sendChat("[GAUNTLET] another lobby is being created"); return; }
-    if (!fodderIds.length) { host.sendChat("[GAUNTLET] no spawnable enemies (is hmp-npcs present?)"); return; }
+    if (!fodderIds.size) { host.sendChat("[GAUNTLET] no spawnable enemies (is hmp-npcs present?)"); return; }
     const cfg = resolveConfig(rawConfigValue);
     creating = true;
     try {
@@ -740,4 +735,4 @@ Events.on("resourceStop", (name?: string) => {
     run = null;
 });
 
-logger.info(`ready — ${fodderIds.length} fodder type(s), ${bosses.length} boss(es)`);
+logger.info(`ready — ${fodderIds.size} fodder type(s), ${bosses.length} boss(es)`);

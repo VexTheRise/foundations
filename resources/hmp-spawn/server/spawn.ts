@@ -467,10 +467,13 @@ function createSpawnFlow(options: SpawnFlowOptions) {
 
     async function saveAll(players: Player[]): Promise<number> {
         let saved = 0;
-        for (const player of Array.isArray(players) ? players : []) {
-            try { if (await save(player)) saved += 1; }
-            catch (error) {
-                if (logger && typeof logger.warn === "function") logger.warn(`Could not save #${player?.id} location: ${error instanceof Error ? error.message : String(error)}`);
+        const ids = Array.isArray(players) ? players.map(idOf) : [];
+        for (const id of ids) {
+            try {
+                const session = core.sessions.get(id);
+                if (session && await save(session.player)) saved += 1;
+            } catch (error) {
+                if (logger && typeof logger.warn === "function") logger.warn(`Could not save #${id} location: ${error instanceof Error ? error.message : String(error)}`);
             }
         }
         return saved;

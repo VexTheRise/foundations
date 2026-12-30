@@ -11,14 +11,21 @@ const emittedToServer = [];
 const commands = new Map();
 const logger = { info() {}, warn() {}, error() {}, debug() {} };
 const businessRows = new Map();
+const shopRows = new Map();
+const offerRows = new Map();
 const auditRows = new Map();
 let nextAuditId = 1;
 const database = {
     transaction: async (work) => typeof work === "function" ? work(database) : [],
     migrate: async () => ({ applied: [], skipped: [1], currentVersion: 1 }),
     update: async (sql, params = []) => {
-        if (String(sql).includes("INSERT IGNORE INTO hmp_business")) {
+        const text = String(sql);
+        if (text.includes("INSERT IGNORE INTO hmp_business")) {
             businessRows.set(params[0], { id: params[0], job_id: params[1], label: params[2], currency_id: params[3], enabled: params[4], created_at: new Date(0), updated_at: new Date(0) });
+        } else if (text.includes("INSERT INTO hmp_business_shop")) {
+            shopRows.set(`${params[0]}/${params[1]}`, { x: params[4], staffing: params[17] });
+        } else if (text.includes("INSERT INTO hmp_business_offer")) {
+            offerRows.set(`${params[0]}/${params[1]}/${params[2]}`, { unlimited: params[9], enabled: params[10] });
         }
         return 1;
     },
@@ -80,12 +87,23 @@ global.Imports = { get: (name) => {
             },
         },
     };
-    if (name === "hmp-jobs") return { jobs: { get: (id) => id === "pippins" ? { id: "pippins", group: "job:pippins", grades: [], banking: null } : null, list: () => [] }, permissions: { has: async (target) => (typeof target === "number" ? target : activeChar) === 1 }, duty: { list: () => [], toggle: async () => null }, employment: { employees: async () => [] } };
+    if (name === "hmp-jobs") return {
+        jobs: { get: (id) => id === "pippins" ? { id: "pippins", group: "job:pippins", grades: [], banking: null } : null, list: () => [] },
+        permissions: {
+            has: async (target) => {
+                if (onPermissionCheck) await onPermissionCheck();
+                return (typeof target === "number" ? target : activeChar) === 1;
+            },
+        },
+        duty: { list: () => [], toggle: async () => null },
+        employment: { employees: async () => [] },
+    };
     throw new Error(`Unexpected import ${name}`);
 } };
 let activeChar = 1;
 let shelfStock = 5;
 let onStockAdjust = null;
+let onPermissionCheck = null;
 const inventoryAdds = [];
 global.Events = { on: (name, handler) => handlers.set(name, handler), onClient: (name, handler) => clientHandlers.set(name, handler), emit() {} };
 global.PlayerManager = { getById: () => null };
@@ -133,6 +151,43 @@ const screenAction = commands.get("business")({ player: manager, args: [], reply
     assert.strictEqual(withdrawAudits().length, 1, "aborted withdraw must not write a stock.withdraw audit");
     onStockAdjust = null;
     activeChar = 1;
+
+    // Hold the permission check until a concurrent edit has reached the SQL adapter.
+    async function duringCheck(edit, concurrent) {
+        let release;
+        const entered = new Promise((resolve) => {
+            onPermissionCheck = () => {
+                onPermissionCheck = null;
+                resolve();
+                return new Promise((done) => { release = done; });
+            };
+        });
+        const pending = edit();
+        await entered;
+        await concurrent();
+        release();
+        return pending;
+    }
+    const offers = exportsSeen.get("offers");
+    const counters = exportsSeen.get("shops");
+    const tonic = { id: "unlimited-tonic", item: "custom:tonic", buyPrice: 25 };
+    const offerRow = () => offerRows.get("pippins/hogsmeade/unlimited-tonic");
+    const counterRow = () => shopRows.get("pippins/hogsmeade");
+    await offers.set("pippins", "hogsmeade", { ...tonic, unlimited: true });
+    assert.strictEqual(offerRow().unlimited, 1);
+    assert.strictEqual(counterRow().x, 0);
+    await duringCheck(
+        () => offers.retire("pippins", "hogsmeade", tonic.id, { actor: manager }),
+        () => offers.set("pippins", "hogsmeade", { ...tonic, unlimited: false }),
+    );
+    await duringCheck(
+        () => counters.update("pippins", "hogsmeade", { staffing: "kiosk" }, { actor: manager }),
+        () => counters.update("pippins", "hogsmeade", { position: { x: 900, y: 800, z: 700 } }),
+    );
+    assert.deepStrictEqual({ offer: offerRow(), counter: counterRow() }, {
+        offer: { unlimited: 0, enabled: 0 },
+        counter: { x: 900, staffing: "kiosk" },
+    });
 
     manager.sent.length = 0;
     clientHandlers.get("hmp-business:action")(manager, JSON.stringify({ action: { toString: null } }));

@@ -1,4 +1,5 @@
 const { prettify } = require("./registry");
+import weights = require("./weight");
 import type {
     HmpInventoryCustomRow,
     HmpInventoryItemOptions,
@@ -73,8 +74,6 @@ function createInventory(options: {
         });
     }
 
-    const weightOf = (container: InventoryContainer) => container.items.reduce((total, row) => total + (registry.get(row.name)?.weight || 0) * row.amount, 0);
-
     function enrichCustom(row: import("./internal").InventoryItemRow): HmpInventoryCustomRow {
         const definition = registry.get(row.name);
         return {
@@ -128,7 +127,7 @@ function createInventory(options: {
             characterId: Number(character.id),
             container: { key: container.key, label: container.label, slots: container.slots, maxWeight: container.maxWeight },
             usedSlots: items.length,
-            weight: items.reduce((total, row) => total + row.weight, 0),
+            weight: weights.totalWeight(items, container.maxWeight, (row) => row.weight),
             custom,
             native: nativeRows,
             items,
@@ -170,8 +169,9 @@ function createInventory(options: {
                 container.items.push({ slot, name: definition.name, amount: moved, metadata: { ...metadata } });
                 left -= moved;
             }
-            const weight = weightOf(container);
-            if (container.maxWeight > 0 && weight > container.maxWeight + Number.EPSILON) throw inventoryError("HMP_INVENTORY_OVERWEIGHT", "The inventory cannot carry that much weight");
+            if (container.maxWeight > 0 && weights.containerWeight(container, registry) > container.maxWeight) {
+                throw inventoryError("HMP_INVENTORY_OVERWEIGHT", "The inventory cannot carry that much weight");
+            }
             return quantity;
         });
         await notify("hmp:inventory:changed", { player, character, action: "add", item: definition, amount: quantity, source: "custom", container: mutation.container });

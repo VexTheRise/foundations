@@ -264,6 +264,9 @@ fails at once as `unsupported`, the player is told so, and nothing is granted.
 - `lessons.list/offer/cancel` run the configured lessons that grant a spell.
 - `loadouts.get/set/unmanage` manage the 0-3 bonus diamonds.
 - `loadouts.getAssignments/setAssignments/setSlot` inspect or change character-scoped slots.
+- One character's grant and loadout changes run one after another. Each raises `hmp:metadata:changed` and waits for its
+  listeners, so a listener that awaits another such change for that character waits on itself, and every later one
+  waits too. Start it without `await` there, and catch its errors.
 - `casting.lock/unlock/clear/list/isLocked/state/enabled` hold a player's casting off, and
   `casting.block/unblock/blocks/isBlocked` only some spells (see below).
 - `cooldown(player, spell, seconds, { resource })` and `clearCooldowns(player, { resource })` set and end spell

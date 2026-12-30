@@ -70,24 +70,36 @@ function createRepository(database: Database): ShopsRepository {
         )) > 0;
     }
 
+    async function adjustWith(tx: HmpMySQLTransaction, shopId: string, offerId: string, delta: number): Promise<number> {
+        const changed = delta < 0
+            ? await tx.update(
+                "UPDATE hmp_shop_stock SET quantity = quantity - ? WHERE shop_id = ? AND offer_id = ? AND quantity >= ?",
+                [-delta, shopId, offerId, -delta],
+            )
+            : await tx.update(
+                "UPDATE hmp_shop_stock SET quantity = quantity + ? WHERE shop_id = ? AND offer_id = ?",
+                [delta, shopId, offerId],
+            );
+        if (!changed) throw Object.assign(new Error("shop stock is unavailable or would become negative"), { code: "HMP_SHOP_STOCK" });
+        return Number(await tx.scalar("SELECT quantity FROM hmp_shop_stock WHERE shop_id = ? AND offer_id = ?", [shopId, offerId]) || 0);
+    }
+
     async function adjustStock(shopId: string, offerId: string, delta: number): Promise<number> {
+        return database.transaction((tx) => adjustWith(tx, shopId, offerId, delta));
+    }
+
+    async function transferStock(fromShopId: string, toShopId: string, offerId: string, quantity: number): Promise<{ from: number; to: number }> {
         return database.transaction(async (tx) => {
-            const changed = delta < 0
-                ? await tx.update(
-                    "UPDATE hmp_shop_stock SET quantity = quantity - ? WHERE shop_id = ? AND offer_id = ? AND quantity >= ?",
-                    [-delta, shopId, offerId, -delta],
-                )
-                : await tx.update(
-                    "UPDATE hmp_shop_stock SET quantity = quantity + ? WHERE shop_id = ? AND offer_id = ?",
-                    [delta, shopId, offerId],
-                );
-            if (!changed) throw Object.assign(new Error("shop stock is unavailable or would become negative"), { code: "HMP_SHOP_STOCK" });
-            return Number(await tx.scalar("SELECT quantity FROM hmp_shop_stock WHERE shop_id = ? AND offer_id = ?", [shopId, offerId]) || 0);
+            const debit = () => adjustWith(tx, fromShopId, offerId, -quantity);
+            const credit = () => adjustWith(tx, toShopId, offerId, quantity);
+            // Opposite transfers must lock the same two rows in the same order.
+            if (fromShopId < toShopId) return { from: await debit(), to: await credit() };
+            return { to: await credit(), from: await debit() };
         });
     }
 
-    async function setStock(shopId: string, offerId: string, quantity: number): Promise<number> {
-        await database.update(
+    async function setStock(shopId: string, offerId: string, quantity: number, tx: HmpMySQLTransaction = database): Promise<number> {
+        await tx.update(
             `INSERT INTO hmp_shop_stock (shop_id, offer_id, quantity) VALUES (?, ?, ?)
              ON DUPLICATE KEY UPDATE quantity = VALUES(quantity)`,
             [shopId, offerId, quantity],
@@ -127,6 +139,7 @@ function createRepository(database: Database): ShopsRepository {
         getStock,
         reserveStock,
         adjustStock,
+        transferStock,
         setStock,
         begin,
         finish,

@@ -48,6 +48,7 @@ function setup(
     houses: Record<number, HmpHouseWarsHouse | null> = { 1: "gryffindor", 2: "gryffindor", 3: "slytherin", 4: "slytherin", 5: "ravenclaw" },
     onHouse?: (player: HouseWarsPlayer) => Promise<void>,
     dropAfterStart?: number,
+    wrapSessions?: (base: ReturnType<typeof createActivityService<HouseWarsPlayer>>["sessions"]) => Partial<ReturnType<typeof createActivityService<HouseWarsPlayer>>["sessions"]>,
 ) {
     const time = clock();
     let readAt = (at: string | Date): string | Date => at;
@@ -92,8 +93,10 @@ function setup(
             return { ...session, participants: session.participants.filter((entry) => entry.playerId !== leaving) };
         },
     };
+    const baseSessions = dropAfterStart === undefined ? activities.sessions : sessions;
+    const wrappedSessions = wrapSessions ? { ...baseSessions, ...wrapSessions(baseSessions) } : baseSessions;
     const service = createHouseWarsService({
-        config, activities: (dropAfterStart === undefined ? activities : { ...activities, sessions }) as never, pvp,
+        config, activities: (wrappedSessions === activities.sessions ? activities : { ...activities, sessions: wrappedSessions }) as never, pvp,
         player: (id) => players.find((player) => player.id === id) || null,
         character: (player) => ({ id: characterIds.get(player.id) ?? player.id * 10, name: `C${player.id}` }),
         house: async (player) => { if (onHouse) await onHouse(player); return houses[player.id] ?? null; },
@@ -570,4 +573,182 @@ test("refuses /activities start on a hosted lobby", async () => {
     await service.start(p1);
     assert.strictEqual(activities.sessions.get(sessionId)?.state, "running");
     await service.stop();
+});
+
+test("aborts start when stopped while activities.sessions.start is pending", async () => {
+    let releaseStart!: () => void;
+    const cancelled: string[] = [];
+    const startGate = new Promise<void>((resolve) => { releaseStart = resolve; });
+    const context = setup({}, undefined, undefined, undefined, (base) => ({
+        start: async (id, owner) => {
+            const started = await base.start(id, owner);
+            await startGate;
+            return started;
+        },
+        cancel: async (id, owner) => { cancelled.push(id); return base.cancel(id, owner); },
+    }));
+    const { players: [p1], service, activities, finished, pairs } = context;
+    await lobby(context);
+    const sessionId = service.status().battles[0].sessionId;
+    const starting = service.start(p1);
+    await tick();
+    await service.stop();
+    releaseStart();
+    await starting;
+    assert.strictEqual(service.status().battles.length, 0);
+    assert.strictEqual(finished.length, 0);
+    assert.strictEqual(pairs.size, 0);
+    assert.deepStrictEqual(cancelled, [sessionId]);
+    assert.strictEqual(activities.sessions.get(sessionId), null);
+});
+
+test("aborts start when a player joins or switches team during activities.sessions.start", async () => {
+    for (const mode of ["join", "switch"] as const) {
+        let mutated = false;
+        const cancelled: string[] = [];
+        const context = setup({ rounds: 1 }, undefined, undefined, undefined, (base) => ({
+            start: async (id, owner) => {
+                const started = await base.start(id, owner);
+                mutated = true;
+                return started;
+            },
+            cancel: async (id, owner) => { cancelled.push(id); return base.cancel(id, owner); },
+            get: (id) => {
+                const session = base.get(id);
+                if (!session || !mutated) return session;
+                mutated = false;
+                if (mode === "join") {
+                    return { ...session, participants: [...session.participants, { playerId: 5, nickname: "P5", characterId: 50, characterName: "C5", team: "ravenclaw", role: null, ready: false, joinedAt: "" }] };
+                }
+                return { ...session, participants: session.participants.map((entry) => entry.playerId === 3 ? { ...entry, team: "gryffindor" } : entry) };
+            },
+        }));
+        const { players: [p1], service, activities, finished, pairs } = context;
+        await lobby(context, [1, 3]);
+        const sessionId = service.status().battles[0].sessionId;
+        await service.start(p1);
+        assert.strictEqual(service.status().battles.length, 0, mode);
+        assert.strictEqual(pairs.size, 0, mode);
+        assert.strictEqual(finished.length, 0, mode);
+        assert.deepStrictEqual(cancelled, [sessionId], mode);
+        assert.strictEqual(activities.sessions.get(sessionId), null, mode);
+        await service.stop();
+    }
+});
+
+test("re-checks character ID changes during start house verification", async () => {
+    let context!: ReturnType<typeof setup>;
+    let checking = false;
+    let switchedDuringOther = false;
+    let switchedDuringOwn = false;
+    const checks = new Map<number, number>();
+    context = setup({ rounds: 1 }, undefined, async (player) => {
+        if (!checking) return;
+        checks.set(player.id, (checks.get(player.id) || 0) + 1);
+        if (player.id === 1 && !switchedDuringOwn) {
+            switchedDuringOwn = true;
+            context.characterIds.set(1, 555);
+        }
+        if (player.id === 3 && !switchedDuringOther) {
+            switchedDuringOther = true;
+            context.characterIds.set(1, 999);
+        }
+    });
+    const { time, players: [p1], service, finished } = context;
+    await lobby(context, [1, 3]);
+    checking = true;
+    await service.start(p1);
+    assert.strictEqual(checks.get(1), 2);
+    time.advance(3000);
+    service.defeated(3, 1);
+    await tick();
+    assert.strictEqual(finished[0].fighters.find((fighter) => fighter.playerId === 1)?.characterId, 999);
+    await service.stop();
+});
+
+test("evict during pending activities.sessions.start drops the unloaded fighter", async () => {
+    let releaseStart!: () => void;
+    const startGate = new Promise<void>((resolve) => { releaseStart = resolve; });
+    const context = setup({ rounds: 1 }, undefined, undefined, undefined, (base) => ({
+        start: async (id, owner) => {
+            const started = await base.start(id, owner);
+            await startGate;
+            return started;
+        },
+    }));
+    const { time, players: [p1], service, finished, hit } = context;
+    await lobby(context, [1, 3, 5]);
+    const starting = service.start(p1);
+    await tick();
+    service.evict(5);
+    releaseStart();
+    await starting;
+    time.advance(3000);
+    assert.strictEqual(hit(5, 1), false);
+    service.defeated(3, 1);
+    await tick();
+    assert.strictEqual(finished.length, 1);
+    assert.strictEqual(finished[0].winner, "gryffindor");
+    assert.strictEqual(finished[0].fighters.find((fighter) => fighter.playerId === 5)?.left, true);
+    await service.stop();
+});
+
+test("evict removes a player from a lobby or running battle", async () => {
+    const context = setup();
+    const { time, players: [p1, , p3], service, hit, kneels } = context;
+    await lobby(context, [1, 3, 5]);
+    service.evict(5);
+    await tick();
+    assert.strictEqual(service.battleFor(5), null);
+    await service.start(p1);
+    time.advance(3000);
+    assert.strictEqual(hit(5, 3), false);
+    const kneelsBefore = kneels.filter((id) => id === 3).length;
+    service.evict(3);
+    assert.strictEqual(kneels.filter((id) => id === 3).length, kneelsBefore + 1);
+    assert.strictEqual(hit(5, 3), true);
+    assert.strictEqual(service.battleFor(3), null);
+    await service.stop();
+});
+
+test("ignores duplicate defeated calls for a fighter already down", async () => {
+    const context = setup({ rounds: 3 });
+    const { time, players: [p1], service } = context;
+    await lobby(context, [1, 2, 3, 4]);
+    await service.start(p1);
+    time.advance(3000);
+    service.defeated(3, 1);
+    const countAfterFirst = p1.said.filter((line) => line.includes("knocks out")).length;
+    assert.strictEqual(countAfterFirst, 1);
+    service.defeated(3, 1);
+    assert.strictEqual(p1.said.filter((line) => line.includes("knocks out")).length, 1);
+    await service.stop();
+});
+
+test("rejects host and join when character changes or resource stops during awaits", async () => {
+    let context!: ReturnType<typeof setup>;
+    const cancelled: string[] = [];
+    let failOnCreate = false;
+    context = setup({}, undefined, async (player) => {
+        if (player.id === 1 && !failOnCreate) context.characterIds.set(1, 777);
+        if (player.id === 2) context.characterIds.set(2, 888);
+        if (player.id === 3) await context.service.stop();
+    }, undefined, (base) => ({
+        create: async (owner, id, options) => {
+            const session = await base.create(owner, id, options);
+            if (failOnCreate) context.characterIds.set(owner.id, 999);
+            return session;
+        },
+        cancel: async (id, owner) => { cancelled.push(id); return base.cancel(id, owner); },
+    }));
+    await assert.rejects(() => context.service.host(context.players[0]), /character changed/i);
+    assert.strictEqual(context.service.status().battles.length, 0);
+    failOnCreate = true;
+    await assert.rejects(() => context.service.host(context.players[0]), /character changed/i);
+    assert.strictEqual(cancelled.length, 1);
+    assert.strictEqual(context.service.status().battles.length, 0);
+    await assert.rejects(() => context.service.join(context.players[1]), /character changed/i);
+    assert.strictEqual(context.service.battleFor(2), null);
+    await assert.rejects(() => context.service.join(context.players[2]), /stopped/i);
+    assert.strictEqual(context.service.battleFor(3), null);
 });

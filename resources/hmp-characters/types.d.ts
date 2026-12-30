@@ -13,7 +13,7 @@ export interface HmpCharacterSwitchRequest<P = HmpCharacterUiPlayer> {
     /** False once refused. Setting it works only in `hmp-characters` itself: another resource holds a copy. */
     allow: boolean;
     reason: string;
-    /** Refuses the switch, from any resource, until the listener returns or its promise settles; the player is shown `reason`. */
+    /** Refuses the switch, from any resource, until the listener returns or its promise settles, 5 seconds at most; the player is shown `reason`. */
     deny(reason?: string): void;
 }
 

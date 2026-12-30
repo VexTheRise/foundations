@@ -56,8 +56,8 @@ export interface ExpeditionDependencies {
     setWorld(player: ExpeditionPlayer, world: number): boolean;
     /** Experience through hmp-progression; the reference makes a retry harmless. */
     reward(characterId: number, experience: number, reference: string, reason: string): Promise<void>;
-    /** Past payments, read so the reward cooldown survives a restart. */
-    history(characterId: number): Promise<Array<Pick<HmpProgressionRewardTransaction, "createdAt" | "resource" | "status">>>;
+    /** Payments inside the cooldown, measured on the database clock. */
+    history(characterId: number, ageSeconds: number): Promise<Array<Pick<HmpProgressionRewardTransaction, "resource" | "status">>>;
     emit(player: ExpeditionPlayer, event: string, payload: unknown): void;
     say(player: ExpeditionPlayer, message: string): void;
     finished(event: HmpExpeditionFinished): void;
@@ -120,8 +120,11 @@ export function createExpeditionService(dependencies: ExpeditionDependencies) {
         return ids.filter((id) => byPlayer.get(id) === party.sessionId);
     }
 
-    function everyone(party: Party, message: string): void {
-        for (const id of inRun(party)) { const player = dependencies.player(id); if (player) dependencies.say(player, message); }
+    function everyone(party: Party, message: string | ((playerId: number) => string)): void {
+        for (const id of inRun(party)) {
+            const player = dependencies.player(id);
+            if (player) dependencies.say(player, typeof message === "string" ? message : message(id));
+        }
     }
 
     function hud(party: Party): HudState {
@@ -505,17 +508,10 @@ export function createExpeditionService(dependencies: ExpeditionDependencies) {
     }
 
     async function onRewardCooldown(characterId: number): Promise<boolean> {
-        const cooldownMs = config.rewardCooldownSeconds * 1000;
-        if (cooldownMs <= 0) return false;
+        if (config.rewardCooldownSeconds <= 0) return false;
         try {
-            const entries = await dependencies.history(characterId);
-            let last = 0;
-            for (const entry of entries) {
-                if (entry.resource !== RESOURCE || entry.status === "failed") continue;
-                const at = new Date(entry.createdAt).getTime();
-                if (Number.isFinite(at)) last = Math.max(last, at);
-            }
-            return last > 0 && now() - last < cooldownMs;
+            const entries = await dependencies.history(characterId, config.rewardCooldownSeconds);
+            return entries.some((entry) => entry.resource === RESOURCE && entry.status !== "failed");
         } catch (error) {
             dependencies.warn?.(`Could not read reward history for character ${characterId}: ${error instanceof Error ? error.message : String(error)}`);
             return true;
@@ -537,13 +533,17 @@ export function createExpeditionService(dependencies: ExpeditionDependencies) {
         const participants = party.members.map((member) => ({ ...member, rewarded: false }));
         let record = false;
         if (result === "cleared") {
-            for (const member of participants) {
-                if (!finishers.has(member.playerId) || !member.characterId || party.expedition.experience <= 0) continue;
-                const player = dependencies.player(member.playerId);
-                if (!player || !nearFight(party, player)) continue;
-                if (await onRewardCooldown(member.characterId)) continue;
+            // Check everyone at the clear, before a cooldown read or payment gives the party time to move.
+            const nearby = participants.flatMap((member) => {
+                const { playerId, characterId } = member;
+                if (!finishers.has(playerId) || !characterId || party.expedition.experience <= 0) return [];
+                const player = dependencies.player(playerId);
+                return player && nearFight(party, player) ? [{ member, characterId }] : [];
+            });
+            for (const { member, characterId } of nearby) {
+                if (await onRewardCooldown(characterId)) continue;
                 try {
-                    await dependencies.reward(member.characterId, party.expedition.experience, `${RESOURCE}:${party.sessionId}:${member.characterId}`, `cleared ${party.expedition.label}`);
+                    await dependencies.reward(characterId, party.expedition.experience, `${RESOURCE}:${party.sessionId}:${characterId}`, `cleared ${party.expedition.label}`);
                     member.rewarded = true;
                 } catch (error) { dependencies.warn?.(`Could not reward ${member.nickname}: ${error instanceof Error ? error.message : String(error)}`); }
             }
@@ -554,14 +554,15 @@ export function createExpeditionService(dependencies: ExpeditionDependencies) {
             }
         }
         const messages: Record<Result, string> = {
-            cleared: `${party.expedition.label} cleared in ${formatTime(durationMs)}${record ? " — a new record!" : run.cut ? " (a stage was cut short for room, so no record)" : ""}${party.expedition.experience ? ` (+${party.expedition.experience} XP)` : ""}`,
+            cleared: `${party.expedition.label} cleared in ${formatTime(durationMs)}${record ? " — a new record!" : run.cut ? " (a stage was cut short for room, so no record)" : ""}`,
             wiped: `${party.expedition.label} failed: the party fell at stage ${stageNumber(party)}`,
             timeout: `${party.expedition.label} failed: time ran out at stage ${stageNumber(party)}`,
             abandoned: `${party.expedition.label} was abandoned`,
             stopped: `${party.expedition.label} was stopped`,
             failed: `${party.expedition.label} failed at stage ${stageNumber(party)}${reason ? `: ${reason}` : ""}`,
         };
-        everyone(party, messages[result]);
+        everyone(party, (id) => participants.some((member) => member.playerId === id && member.rewarded)
+            ? `${messages[result]} (+${party.expedition.experience} XP)` : messages[result]);
         const event: HmpExpeditionFinished = {
             activitySessionId: party.sessionId, expedition: party.expedition.id, label: party.expedition.label, result,
             cleared: run.cleared, stages: party.expedition.stages.length, defeated: run.defeated, durationMs, record, participants, finishedAt: at,

@@ -1,5 +1,6 @@
 import normalizeModule = require("../shared/normalize");
 import type { HmpBankPermission, HmpBankTransaction } from "../../hmp-banking/types";
+import type { HmpCoreCharacter } from "../../hmp-core/types";
 import type {
     HmpDutyState,
     HmpEmployment,
@@ -57,7 +58,8 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
 
     const playerId = (player: Player | number): number => positiveId(typeof player === "object" ? player.id : player, "player or character id");
     const emit = (name: string, payload: unknown): void => {
-        void Promise.resolve(events.emit(name, payload)).catch((error: unknown) => { logger.warn(`[hmp-jobs] listener for '${name}' failed`, error); });
+        // Async, so a payload that cannot be sent is logged too, and does not stop the caller.
+        void (async () => events.emit(name, payload))().catch((error: unknown) => { logger.warn(`[hmp-jobs] listener for '${name}' failed`, error); });
     };
 
     function jobValue(rawJobId: string): HmpJobDefinition<Player> {
@@ -264,8 +266,8 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
         await syncEmployment(employment, job);
         for (const [owner, duty] of dutyByPlayer) if (duty.characterId === targetCharacterId && duty.jobId === job.id) {
             dutyByPlayer.delete(owner);
+            dutyEnded(typeof target === "object" ? target : null, job);
             await repository.audit({ characterId: duty.characterId, jobId: job.id, action: "duty_off", resource: "hmp-jobs", reason: "Employment ended", metadata: { playerId: owner } });
-            emit("hmp:jobs:duty", { player: typeof target === "object" ? target : null, job, onDuty: false, duty: null });
         }
         emit("hmp:jobs:fired", { employment, job, actor: options?.actor ?? null });
         return employment;
@@ -333,11 +335,16 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
         return dutyByPlayer.get(playerId(player)) || null;
     }
 
+    /** Announced before the audit, which can take long or fail: by then the player may have left or gone back on duty. */
+    function dutyEnded(player: Player | null, job: HmpJobDefinition<Player> | null, character?: HmpCoreCharacter): void {
+        emit("hmp:jobs:duty", { player, ...(character ? { character } : {}), job, onDuty: false, duty: null });
+    }
+
     /** Ends a duty because the character took up another job. */
     async function leaveDuty(owner: number, duty: HmpDutyState, player: Player | null, switchedTo: string): Promise<void> {
         dutyByPlayer.delete(owner);
+        dutyEnded(player, jobs.get(duty.jobId)?.definition || null);
         await repository.audit({ characterId: duty.characterId, jobId: duty.jobId, action: "duty_off", resource: "hmp-jobs", metadata: { playerId: owner, switchedTo } });
-        emit("hmp:jobs:duty", { player, job: jobs.get(duty.jobId)?.definition || null, onDuty: false, duty: null });
     }
 
     async function setDuty(player: Player, rawJobId: string, onDuty: boolean): Promise<HmpDutyState | null> {
@@ -350,8 +357,8 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
         if (!onDuty) {
             if (!current || current.jobId !== job.id) return current || null;
             dutyByPlayer.delete(owner);
+            dutyEnded(player, job, character);
             await repository.audit({ characterId: character.id, jobId: job.id, action: "duty_off", resource: "hmp-jobs", metadata: { playerId: owner } });
-            emit("hmp:jobs:duty", { player, character, job, onDuty: false, duty: null });
             return null;
         }
         const employment = await repository.get(character.id, job.id);
@@ -368,8 +375,9 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
         if (core.characters.active(player)?.id !== character.id) return null;
         const duty: HmpDutyState = Object.freeze({ playerId: owner, characterId: character.id, jobId: job.id, since: new Date(now()) });
         dutyByPlayer.set(owner, duty);
-        await repository.audit({ characterId: character.id, jobId: job.id, action: "duty_on", resource: "hmp-jobs", metadata: { playerId: owner } });
+        // Before the audit as well, so an end of this duty in the meantime is announced after it.
         emit("hmp:jobs:duty", { player, character, job, onDuty: true, duty });
+        await repository.audit({ characterId: character.id, jobId: job.id, action: "duty_on", resource: "hmp-jobs", metadata: { playerId: owner } });
         return duty;
     }
 
@@ -378,6 +386,10 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
     }
 
     async function pay(rawCharacterId: number, rawJobId: string, options: HmpJobPayrollOptions = {}): Promise<HmpJobPayrollResult> {
+        return paySalary(rawCharacterId, rawJobId, options);
+    }
+
+    async function paySalary(rawCharacterId: number, rawJobId: string, options: HmpJobPayrollOptions, previous?: HmpBankTransaction | null): Promise<HmpJobPayrollResult> {
         await start();
         const targetCharacterId = positiveId(rawCharacterId, "payroll character id");
         const job = jobValue(rawJobId);
@@ -389,7 +401,10 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
             const employment = await repository.payable(targetCharacterId, job.id);
             if (!employment) throw jobsError("HMP_JOBS_EMPLOYMENT", "Active employment was not found.");
             const grade = gradeValue(job, employment.grade);
-            const amount = integer(grade.salary, 0, 0, MAX_SAFE);
+            // The bank may have paid before markPaid failed. Replay that period at its original rate.
+            const amount = previous?.status === "completed" && previous.metadata.jobId === job.id && previous.metadata.characterId === targetCharacterId
+                ? previous.amount
+                : integer(grade.salary, 0, 0, MAX_SAFE);
             if (amount < 1) throw jobsError("HMP_JOBS_PAYROLL", `${grade.label} has no salary configured.`);
             if (job.payroll.requireDuty && ![...dutyByPlayer.values()].some((entry) => entry.characterId === targetCharacterId && entry.jobId === job.id)) throw jobsError("HMP_JOBS_DUTY", "This salary requires the employee to be on duty.");
             const destination = await banking.accounts.personal(targetCharacterId, job.banking && job.banking.currency || "galleons");
@@ -413,11 +428,11 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
     const attemptReference = (base: string, attempt: number) => attempt ? `${base}:r${attempt.toString(36)}` : base;
 
     // Attempts are numbered without gaps, so the first unused one is found by doubling, then halving.
-    async function payrollReference(base: string): Promise<{ reference: string; unused: boolean }> {
-        if (typeof banking.transactions.get !== "function") return { reference: base, unused: false };
+    async function payrollReference(base: string): Promise<{ reference: string; transaction?: HmpBankTransaction | null }> {
+        if (typeof banking.transactions.get !== "function") return { reference: base };
         const read = (attempt: number) => banking.transactions.get(attemptReference(base, attempt));
         const first = await read(0);
-        if (!ledgerFailed(first)) return { reference: base, unused: !first };
+        if (!ledgerFailed(first)) return { reference: base, transaction: first };
         let failed = 0;
         let open = 1;
         let next = await read(open);
@@ -432,7 +447,7 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
             if (ledgerFailed(transaction)) failed = middle;
             else { open = middle; next = transaction; }
         }
-        return { reference: attemptReference(base, open), unused: !next };
+        return { reference: attemptReference(base, open), transaction: next };
     }
 
     async function employerCovers(job: HmpJobDefinition<Player>, employment: HmpEmployment): Promise<boolean> {
@@ -450,12 +465,12 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
         try {
             const attempt = await payrollReference(base);
             reference = attempt.reference;
-            if (attempt.unused && !await employerCovers(job, employment)) {
+            if (attempt.transaction === null && !await employerCovers(job, employment)) {
                 if (!hold) logger.warn(`[hmp-jobs] could not pay ${employment.characterName} for ${job.id}: the employer's account does not cover the salary yet`);
                 payrollHolds.set(key, { base, retryAt: 0 });
                 return null;
             }
-            const result = await pay(employment.characterId, job.id, { reference });
+            const result = await paySalary(employment.characterId, job.id, { reference }, attempt.transaction);
             payrollHolds.delete(key);
             return result;
         } catch (error) {
@@ -593,8 +608,8 @@ function createJobsService(dependencies: JobsDependencies): JobsService {
         dutyByPlayer.delete(owner);
         if (openMenus.delete(owner)) ui.close(player, reason);
         if (duty) {
+            dutyEnded(player, jobs.get(duty.jobId)?.definition || null);
             await repository.audit({ characterId: duty.characterId, jobId: duty.jobId, action: "duty_off", resource: "hmp-jobs", reason, metadata: { playerId: owner } });
-            emit("hmp:jobs:duty", { player, job: jobs.get(duty.jobId)?.definition || null, onDuty: false, duty: null });
         }
         return true;
     }

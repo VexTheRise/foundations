@@ -312,4 +312,50 @@ bad({ year: 0 }, /year must be an integer/);
     assert.deepStrictEqual(train.calls, []);
 }
 
+{
+    const train = fakeTrain();
+    let syncService!: ReturnType<typeof harness>["service"];
+    const origSpawn = train.native.spawn;
+    train.native.spawn = (at = 0) => {
+        const wasSpawned = train.native.get().spawned;
+        const ok = origSpawn(at);
+        if (ok && wasSpawned) train.flush(syncService);
+        return ok;
+    };
+    const { service, fire } = harness({ stops: [{ at: "hogsmeade" }] }, train);
+    syncService = service;
+    assert.strictEqual(service.train.spawn(), true);
+    assert.strictEqual(service.train.spawn(), true);
+    assert.strictEqual(service.train.despawn(), true);
+    assert.strictEqual(service.train.run(), true);
+    train.flush(service);
+    train.arrive();
+    train.flush(service);
+    assert.strictEqual(typeof service.status().run?.leavesAt, "number", "sync trainEnded broke the next stop");
+    fire();
+    train.arrive();
+    train.flush(service);
+    assert.strictEqual(service.status().run, null, "sync trainEnded broke the next end");
+}
+
+{
+    const train = fakeTrain();
+    const { service } = harness({}, train);
+    assert.strictEqual(service.train.run(), true);
+    assert.strictEqual(service.train.spawn("missing"), false);
+    train.arrive();
+    train.flush(service);
+    assert.strictEqual(service.status().run, null, "failed replacing spawn leaked staleEnds");
+}
+
+{
+    const throwingClock = () => { throw new TypeError("World is not defined"); };
+    const missing = createExpressService({ config: normalizeConfig(rawDefaults), native: null, clock: throwingClock });
+    assert.strictEqual(missing.status().state, "degraded");
+    const disabled = createExpressService({ config: normalizeConfig({ ...rawDefaults, enabled: false }), native: fakeTrain().native, clock: throwingClock });
+    assert.strictEqual(disabled.status().state, "disabled");
+    const empty = createExpressService({ config: normalizeConfig({ ...rawDefaults, departures: [] }), native: fakeTrain().native, clock: throwingClock });
+    assert.strictEqual(empty.status().state, "ready");
+}
+
 console.log("hmp-express tests passed");

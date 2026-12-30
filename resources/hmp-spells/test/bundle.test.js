@@ -266,6 +266,23 @@ async function assignmentSaveContract() {
     assert.ok(JSON.parse(serverReplies.at(-1).payload).unlockSpells.includes("Spell_Firestorm"));
     assert.strictEqual(serverEmits.find((event) => event.name === "hmp:spells:lesson").payload.granted, true);
 
+    // A missed policy push must not leave a saved lesson without its outcome.
+    activeCharacter = { id: 2 };
+    assert.strictEqual(await serverExports.get("lessons").offer(player, "FirestormLesson"), true);
+    const token = JSON.parse(serverReplies.at(-1).payload).token;
+    const before = serverEmits.length;
+    const send = player.emit;
+    player.emit = () => { throw new Error("send failed"); };
+    serverHandlers.get("client:hmp-spells:lesson-finished")(player, JSON.stringify({ token, status: "completed" }));
+    await new Promise(setImmediate);
+    player.emit = send;
+    assert.ok(metadata.get("2:hmp-spells:entitlements").spells.includes("Spell_Firestorm"));
+    assert.deepStrictEqual(serverEmits.slice(before).map(({ name }) => name), ["hmp:spells:granted", "hmp:spells:lesson"]);
+    assert.strictEqual(serverEmits.at(-1).payload.status, "completed");
+    assert.strictEqual(serverEmits.at(-1).payload.granted, true);
+    assert.ok(warnings.some((message) => message.includes("character 2: send failed")));
+    activeCharacter = { id: 1 };
+
     // A defined spell's cast comes from the host's playerSpellCast alone; the client relay still
     // reports the game's spells, as it does on an older host.
     const casts = () => serverEmits.filter((event) => event.name === "hmp:spells:cast").map((event) => event.payload);
