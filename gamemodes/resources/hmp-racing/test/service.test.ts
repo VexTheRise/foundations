@@ -139,6 +139,32 @@ test("runs a race from lobby to results, with a record and personal bests", asyn
     await service.stop(); await activities.stop();
 });
 
+test("a failed track record write still saves personal bests", async () => {
+    const { time, players: [poppy, natsai], activities, service, tracks, bests, finished, fly } = setup();
+    bests.set(20, { meadow: 900 });
+    let attempts = 0;
+    tracks.submit = async () => { attempts++; throw new Error("track records unavailable"); };
+    await service.host(poppy, "meadow");
+    await service.join(natsai);
+    await service.start(poppy);
+    time.advance(3000);
+    for (const racer of [poppy, natsai]) {
+        for (let x = 0; x <= 21_000; x += 1_500) fly(racer, x);
+    }
+    await tick(); await tick();
+    assert.strictEqual(finished.length, 1);
+    assert.strictEqual(finished[0].ranked, true);
+    assert.strictEqual(attempts, 2);
+    const [first, second] = finished[0].results;
+    assert.strictEqual(first.status, "finished");
+    assert.strictEqual(first.trackRecord, false);
+    assert.strictEqual(bests.get(10)?.meadow, first.timeMs, "the character still keeps the time");
+    assert.strictEqual(first.personalBest, true);
+    assert.strictEqual(second.personalBest, false);
+    assert.strictEqual(bests.get(20)?.meadow, 900, "a faster previous best stays");
+    await service.stop(); await activities.stop();
+});
+
 test("a solo race finishes but is not ranked for rewards", async () => {
     const { time, players: [poppy], activities, service, finished, tracks, fly } = setup();
     await service.host(poppy, "meadow");

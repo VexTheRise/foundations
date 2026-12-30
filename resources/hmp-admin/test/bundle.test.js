@@ -247,6 +247,30 @@ void (async () => {
     assert.deepStrictEqual(sent, [{ id: 1, event: "hmp-admin:silence-mode", payload: JSON.stringify({ enabled: true }) }], "a start with silenceAtStart sends the mode to every ready session, and to nobody still joining");
     assert.strictEqual(exportsSeen.get("status")().silenceMuting, false, "a host without Audio.setMutedEvents falls back to the clients");
 
+    let accountId = 20, selected = null;
+    core.sessions.get = (player) => ({
+        player, playerId: player.id, account: { id: player.id === 1 ? 10 : accountId },
+        principal: { trust: "verified" }, character: player.id === 1 ? null : selected,
+    });
+    core.groups.effective = async () => [{ key: "admin", grade: 1 }];
+    for (const change of ["account", "character"]) {
+        const menus = [], notices = [];
+        const replies = ["players", "player:2", null];
+        ui.context = async (_player, menu) => {
+            menus.push(menu.title);
+            if (menu.title === "Connected players") {
+                if (change === "account") accountId++;
+                else selected = { id: 501, name: "Poppy" };
+            }
+            return replies.shift() ?? null;
+        };
+        ui.notify = (_player, notice) => notices.push(notice.description);
+        await exportsSeen.get("ui").open(readyPlayer);
+        assert.strictEqual(menus.includes("Player administration"), change === "character");
+        if (change === "account") assert.match(notices.at(-1), /no longer Joining/);
+        else assert.deepStrictEqual(notices, []);
+    }
+
     // An ArcaneMP 1.16 host mutes the configured events on every client instead, and they are unmuted on stop.
     let muted = ["other_resource_event"];
     global.Audio = {

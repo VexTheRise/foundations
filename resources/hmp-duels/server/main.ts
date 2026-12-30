@@ -5,7 +5,7 @@ import ratingModule = require("./rating");
 import repositoryModule = require("./repository");
 import schemaModule = require("./schema");
 import type { HmpMySQL } from "../../hmp-mysql/types";
-import type { HmpActivities } from "../../hmp-activities/types";
+import type { HmpActivities, HmpActivityInvitation } from "../../hmp-activities/types";
 import type { HmpCore } from "../../hmp-core/types";
 import type { HmpLibServer } from "../../hmp-lib/types";
 import type { HmpPvp } from "../../hmp-pvp/types";
@@ -308,6 +308,20 @@ Events.onClient("hmp-duels:ready", (player: HmpDuelPlayer) => {
 });
 Events.on("wandLinkEnded", (link: unknown, _winner: unknown, reason: unknown) => { clashes.linkEnded(link, String(reason || "")); });
 Events.on("hmp:activities:invitation:expired", (payload: unknown) => { void duels.expired(payload); void clashes.expired(payload); });
+// An invited player is not a participant yet. Activities removes the invitation on disconnect
+// but leaves the challenger alone in an exclusive lobby with nothing left to withdraw.
+Events.on("hmp:activities:invitation:cancelled", async ({ invitation, reason }: { invitation: HmpActivityInvitation; reason: string }) => {
+    if (reason !== "player disconnected" || (invitation.activityId !== "duel:standard" && invitation.activityId !== clashModule.CLASH_ACTIVITY)) return;
+    const { sessionId } = invitation;
+    try {
+        const session = activities.sessions.get(sessionId);
+        if (session?.state !== "forming" || session.participants.length !== 1 || activities.invitations.list({ sessionId }).length) return;
+        await activities.sessions.cancel(sessionId, { resource: "hmp-duels", reason });
+    } catch (error) {
+        // The challenger's own disconnect may have closed the lobby first.
+        if ((error as { code?: string })?.code !== "HMP_ACTIVITY_SESSION_NOT_FOUND") logger.warn(`Could not close challenge '${sessionId}': ${messageOf(error)}`);
+    }
+});
 Events.on("pvpDefeat", (victim: HmpDuelPlayer, killer: HmpDuelPlayer) => { void duels.defeated(victim, killer); });
 Events.on("playerDied", (player: HmpDuelPlayer) => { void duels.died(player); void clashes.died(player); });
 Events.on("playerDisconnect", (player: HmpDuelPlayer) => { void duels.disconnected(player); void clashes.disconnected(player); });

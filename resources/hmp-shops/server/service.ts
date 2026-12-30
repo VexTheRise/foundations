@@ -1,5 +1,6 @@
 import normalizeModule = require("../shared/normalize");
 import type { HmpInteractionRequirements } from "../../hmp-interact/types";
+import type { HmpMySQLTransaction } from "../../hmp-mysql/types";
 import type {
     HmpShopAccessContext,
     HmpShopCurrencyContext,
@@ -720,8 +721,15 @@ function createShopsService(dependencies: ShopsDependencies): ShopsService {
         transactions: Object.freeze({ buy, sell, history: (target: Player | number, limit = 50) => repository.history(characterId(target), integer(limit, 50, 1, 200)) }),
         stock: Object.freeze({
             get: (shopId: string, offerId: string) => repository.getStock(normalizeId(shopId, "shop id"), normalizeId(offerId, "offer id")),
-            set: (shopId: string, offerId: string, quantity: number) => repository.setStock(normalizeId(shopId, "shop id"), normalizeId(offerId, "offer id"), integer(quantity, 0, 0, 2147483647)),
+            set: (shopId: string, offerId: string, quantity: number, tx?: HmpMySQLTransaction) => repository.setStock(normalizeId(shopId, "shop id"), normalizeId(offerId, "offer id"), integer(quantity, 0, 0, 2147483647), tx),
             adjust: (shopId: string, offerId: string, delta: number) => repository.adjustStock(normalizeId(shopId, "shop id"), normalizeId(offerId, "offer id"), integer(delta, 0, -2147483647, 2147483647)),
+            async transfer(fromShopId: string, toShopId: string, offerId: string, quantity: number) {
+                const from = normalizeId(fromShopId, "shop id");
+                const to = normalizeId(toShopId, "shop id");
+                if (from.toLowerCase() === to.toLowerCase()) throw shopError("HMP_SHOP_STOCK", "Choose two different shops.");
+                if (!Number.isSafeInteger(quantity) || quantity < 1) throw shopError("HMP_SHOP_STOCK", "Stock transfers require a positive whole quantity.");
+                return repository.transferStock(from, to, normalizeId(offerId, "offer id"), quantity);
+            },
         }),
         status: () => ({ state, lastError, shops: shops.size, currencies: currencies.size, activeTransactions: activeTransactions.size, uptimeMs: now() - startedAt }),
         start,

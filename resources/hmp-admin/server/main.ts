@@ -10,6 +10,8 @@ import type { AdminAudio, Player } from "./internal";
 
 // stopAll and the muted events are ArcaneMP 1.16 or newer; stopAllSounds is the older name of stopAll.
 declare const Audio: (Partial<HogwartsMpServerAudioMuting> & { stopAll?(): void; stopAllSounds?(): void }) | undefined;
+// ArcaneMP's AntiCheat.grantClaims; an older server has none.
+declare const AntiCheat: { grantClaims?(player: Player, granted: boolean): void } | undefined;
 
 const { loadConfig } = configModule;
 const { createPermissions } = permissionsModule;
@@ -43,6 +45,7 @@ const audio: AdminAudio = {
 };
 const admin = createAdminService({
     repository, permissions, core, inventory, banking, characters, jobs, spells, world, audio, config, logger, migrations,
+    noclipGrant: typeof AntiCheat !== "undefined" && typeof AntiCheat.grantClaims === "function" ? (player, granted) => AntiCheat.grantClaims!(player, granted) : null,
     listPlayers: () => PlayerManager.getAll(),
     getPlayer: (id) => PlayerManager.getById(id) || PlayerManager.getAll().find((player) => player.id === id) || null,
 });

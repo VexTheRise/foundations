@@ -4,7 +4,7 @@ import type { HmpInteractServer } from "../../hmp-interact/types";
 import type { HmpInventory } from "../../hmp-inventory/types";
 import type { HmpJobs } from "../../hmp-jobs/types";
 import type { HmpLibServer, HmpLogger } from "../../hmp-lib/types";
-import type { HmpMySQL, HmpMySQLMigration } from "../../hmp-mysql/types";
+import type { HmpMySQL, HmpMySQLMigration, HmpMySQLTransaction } from "../../hmp-mysql/types";
 import type { HmpShops } from "../../hmp-shops/types";
 import type { HmpUiServer } from "../../hmp-ui/types";
 
@@ -105,7 +105,7 @@ export interface BusinessRepository {
     deleteBusiness(id: string): Promise<boolean>;
     saveShop(shop: HmpBusinessShop): Promise<void>;
     deleteShop(businessId: string, shopId: string): Promise<boolean>;
-    saveOffer(offer: HmpBusinessOffer): Promise<void>;
+    saveOffer(offer: HmpBusinessOffer, seedStock?: (tx: HmpMySQLTransaction) => Promise<number>): Promise<void>;
     audit(draft: AuditDraft): Promise<HmpBusinessAuditEntry>;
     history(businessId: string, limit: number): Promise<HmpBusinessAuditEntry[]>;
 }

@@ -533,13 +533,17 @@ export function createExpeditionService(dependencies: ExpeditionDependencies) {
         const participants = party.members.map((member) => ({ ...member, rewarded: false }));
         let record = false;
         if (result === "cleared") {
-            for (const member of participants) {
-                if (!finishers.has(member.playerId) || !member.characterId || party.expedition.experience <= 0) continue;
-                const player = dependencies.player(member.playerId);
-                if (!player || !nearFight(party, player)) continue;
-                if (await onRewardCooldown(member.characterId)) continue;
+            // Check everyone at the clear, before a cooldown read or payment gives the party time to move.
+            const nearby = participants.flatMap((member) => {
+                const { playerId, characterId } = member;
+                if (!finishers.has(playerId) || !characterId || party.expedition.experience <= 0) return [];
+                const player = dependencies.player(playerId);
+                return player && nearFight(party, player) ? [{ member, characterId }] : [];
+            });
+            for (const { member, characterId } of nearby) {
+                if (await onRewardCooldown(characterId)) continue;
                 try {
-                    await dependencies.reward(member.characterId, party.expedition.experience, `${RESOURCE}:${party.sessionId}:${member.characterId}`, `cleared ${party.expedition.label}`);
+                    await dependencies.reward(characterId, party.expedition.experience, `${RESOURCE}:${party.sessionId}:${characterId}`, `cleared ${party.expedition.label}`);
                     member.rewarded = true;
                 } catch (error) { dependencies.warn?.(`Could not reward ${member.nickname}: ${error instanceof Error ? error.message : String(error)}`); }
             }
