@@ -3,6 +3,7 @@ import type { HmpAdminCapability, HmpAdminPlayerSummary, HmpAdminSilenceResult, 
 import type {
     AdminAudio,
     AdminConfig,
+    AdminNoclipGrant,
     AdminPermissions,
     AdminRepository,
     Banking,
@@ -56,13 +57,14 @@ function createAdminService(options: {
     spells: Spells;
     world: World;
     audio: AdminAudio;
+    noclipGrant?: AdminNoclipGrant | null;
     config: AdminConfig;
     logger: Logger;
     migrations: Parameters<AdminRepository["start"]>[0];
     listPlayers: () => Player[];
     getPlayer: (id: number) => Player | null;
 }) {
-    const { repository, permissions, core, inventory, banking, characters, jobs, spells, world, audio, config, logger, migrations, listPlayers, getPlayer } = options;
+    const { repository, permissions, core, inventory, banking, characters, jobs, spells, world, audio, noclipGrant, config, logger, migrations, listPlayers, getPlayer } = options;
     const pendingTeleports = new Map<string, TeleportWaiter>();
     const pendingMapTravels = new Map<string, TeleportWaiter<HogwartsMpMapTravelCompletion>>();
     const activeMoves = new Map<string, { actorId: number; targetId: number; mode: "to" | "follow" }>();
@@ -509,6 +511,12 @@ function createAdminService(options: {
         catch (error) { logger.warn(`Could not ${hidden ? "hide" : "reveal"} player #${player?.id}: ${error instanceof Error ? error.message : String(error)}`); }
     }
 
+    // Tell the server which players may use noclip; a server without the function is not told.
+    function setNoclipGranted(player: Player | null | undefined, granted: boolean): void {
+        try { if (player) noclipGrant?.(player, granted); }
+        catch (error) { logger.warn(`Could not ${granted ? "grant" : "revoke"} no-clip for player #${player?.id}: ${error instanceof Error ? error.message : String(error)}`); }
+    }
+
     // The hold already pins them for everyone else; this only stops their own client walking off it.
     function setInputFrozen(player: Player | null | undefined, frozen: boolean): void {
         try { player?.emit("hmp-admin:freeze", JSON.stringify({ frozen })); }
@@ -533,6 +541,7 @@ function createAdminService(options: {
         async noclip(actor: Player, reason = "Toggle administrator no-clip") {
             const enabled = !activeNoclip.has(actor.id);
             return audited(actor, "admin.noclip", `player.noclip.${enabled ? "enable" : "disable"}`, actor, reason, { enabled }, () => {
+                setNoclipGranted(actor, enabled);
                 actor.emit("hmp-admin:noclip", JSON.stringify({ enabled, ...config.noclip }));
                 setNoclipHidden(actor, enabled);
                 if (enabled) activeNoclip.add(actor.id); else activeNoclip.delete(actor.id);
@@ -801,6 +810,7 @@ function createAdminService(options: {
             if (player && await permissions.has(player, "admin.noclip")) continue;
             activeNoclip.delete(playerId);
             setNoclipHidden(player, false);
+            setNoclipGranted(player, false);
             try { player?.emit("hmp-admin:noclip", JSON.stringify({ enabled: false })); }
             catch (error) { logger.warn(`Could not notify player #${playerId} that no-clip was revoked: ${error instanceof Error ? error.message : String(error)}`); }
             revoked++;

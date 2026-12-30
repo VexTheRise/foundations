@@ -24,16 +24,33 @@ Exports.register("environment", world.environment);
 Exports.register("policy", world.policy);
 Exports.register("status", world.status);
 
-Events.onClient("hmp-world:ready", (player: HmpWorldPlayer) => world.clientReady(player));
-Events.on("worldReady", (player: HmpWorldPlayer) => world.policy.sync(player));
+const readies = Hmp.rateLimit.create<number>({ limit: 3, windowMs: 10_000 });
+let stopped = false;
+
+Events.onClient("hmp-world:ready", (player: HmpWorldPlayer) => {
+    if (!stopped && readies.allow(Number(player.id))) world.clientReady(player);
+});
+Events.on("worldReady", (player: HmpWorldPlayer) => {
+    if (!stopped) world.policy.sync(player);
+});
 Events.on("hmp:character:loaded", (payload: unknown) => {
+    if (stopped) return;
     const session = payload && typeof payload === "object" && "session" in payload ? payload.session : null;
     const player = session && typeof session === "object" && "player" in session ? session.player as HmpWorldPlayer : null;
     if (player) world.policy.sync(player);
 });
 Events.on("playerConnect", (player: HmpWorldPlayer) => world.connect(player));
-Events.on("playerDisconnect", (player: HmpWorldPlayer) => world.disconnect(player));
-Events.on("resourceStop", (name?: string) => { if (!name || name === "hmp-world") world.stop(); });
+Events.on("playerDisconnect", (player: HmpWorldPlayer) => {
+    readies.reset(Number(player.id));
+    world.disconnect(player);
+});
+Events.on("resourceStop", (name?: string) => {
+    if (!name || name === "hmp-world") {
+        stopped = true;
+        readies.clear();
+        world.stop();
+    }
+});
 
 const policy = world.policy.current();
 logger.info(`World ready: ${config.environment.weather}, ${String(config.environment.time.hour).padStart(2, "0")}:${String(config.environment.time.minute).padStart(2, "0")}, boundaries ${policy.removeBoundaryVolumes ? "removed" : "preserved"}, encounters ${policy.encounters}`);
