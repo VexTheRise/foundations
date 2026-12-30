@@ -591,6 +591,10 @@ function createCore(options: CoreOptions) {
     const accounts = Object.freeze({
         getByPlayer: (player: Player | number) => getSession(player)?.account || null,
         getById: (id: number) => repository.findAccountById(positiveId(id, "accountId")),
+        async getByIdentity(provider: string, subject: string) {
+            const principal = normalizePrincipal({ provider, subject });
+            return (await repository.findIdentity(principal.provider, principal.subject))?.account || null;
+        },
         linkIdentity: (id: number, principal: HmpCorePrincipal) => repository.linkIdentity(positiveId(id, "accountId"), normalizePrincipal(principal)),
     });
     const sessions = Object.freeze({ get: getSession, all: () => [...sessionsByPlayer.values()], isReady: (player: Player | number) => Boolean(getSession(player)) });

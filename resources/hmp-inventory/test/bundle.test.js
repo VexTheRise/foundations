@@ -134,7 +134,7 @@ assert.ok(fs.existsSync(path.resolve(__dirname, "..", "dist", "icons", "potion.s
 assert.ok(fs.existsSync(path.resolve(__dirname, "..", "dist", "arcanum", "fonts", "Cinzel-Variable.ttf")));
 assert.ok(fs.existsSync(path.resolve(__dirname, "..", "dist", "arcanum", "fonts", "Spectral-Regular.ttf")));
 
-async function reconnectDuringSave() {
+async function nativeInventoryLoads() {
     const potion = (count) => [{ itemId: "WoundCleaning", holder: "HealthPotionStorage", count, kind: "item" }];
     let stored = potion(2);
     let release;
@@ -173,11 +173,23 @@ async function reconnectDuringSave() {
     assert.deepStrictEqual(stored, potion(5), "a quick relog must not save the old inventory back over the new one");
     assert.deepStrictEqual(next.session.player.inventory.rows, potion(5));
     assert.strictEqual(exportsSeen.get("status")().native.pendingWrites, 0);
+
+    // A custom container read can fail before the native snapshot is requested.
+    const switched = payload(9);
+    const live = switched.session.player.inventory;
+    live.rows = potion(2);
+    const single = database.single;
+    database.single = async () => { throw new Error("container unavailable"); };
+    try { await load(switched); }
+    finally { database.single = single; }
+    await unload(switched);
+    assert.deepStrictEqual(stored, potion(5), "unload must not overwrite this character's inventory with the previous one");
+    assert.deepStrictEqual(live.rows, potion(5));
 }
 
 Promise.all([screenRefreshed, usedAsText]).then(async ([refreshed]) => {
     assert.deepStrictEqual(nativeUses, ["WoundCleaning", "WoundCleaning"], "a use payload reaches the item whether the host parsed it or not");
     assert.strictEqual(refreshed, true, "an open screen is sent a new model when the authoritative native rows change");
-    await reconnectDuringSave();
+    await nativeInventoryLoads();
     console.log("hmp-inventory bundle contract passed");
 }).finally(() => serverHandlers.get("resourceStop")("hmp-inventory"));

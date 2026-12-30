@@ -6,7 +6,15 @@ type RawRoute = Partial<WebhookRouteConfig> & Record<string, unknown>;
 interface RawConfig extends Record<string, unknown> {
     enabled: boolean;
     destinations: Record<string, RawDestination>;
-    routes: { gauntlet: RawRoute; activities: RawRoute; spells: RawRoute };
+    routes: {
+        gauntlet: RawRoute;
+        activities: RawRoute;
+        spells: RawRoute;
+        housewars: RawRoute;
+        housePoints: RawRoute;
+        duels: RawRoute;
+        moderation: RawRoute;
+    };
 }
 
 const boundedInteger = (value: unknown, fallback: number, minimum: number, maximum: number): number => {
@@ -51,6 +59,10 @@ function loadConfig(
             gauntlet: { enabled: true, destination: "discord", only: [] },
             activities: { enabled: true, destination: "discord", only: ["duel:standard"] },
             spells: { enabled: true, destination: "discord", only: ["AvadaKedavra", "Crucio", "Imperio"] },
+            housewars: { enabled: false, destination: "discord", only: [] },
+            housePoints: { enabled: false, destination: "discord", only: [] },
+            duels: { enabled: false, destination: "discord", only: [] },
+            moderation: { enabled: false, destination: "discord", only: [] },
         },
     };
     const loaded = Hmp.config.load<RawConfig>(env.HMP_WEBHOOKS_CONFIG || "data/hmp-webhooks.json", {
@@ -98,6 +110,10 @@ function loadConfig(
             gauntlet: normalizeRoute(rawRoutes.gauntlet, defaults.routes.gauntlet as WebhookRouteConfig),
             activities: normalizeRoute(rawRoutes.activities, defaults.routes.activities as WebhookRouteConfig),
             spells: normalizeRoute(rawRoutes.spells, defaults.routes.spells as WebhookRouteConfig),
+            housewars: normalizeRoute(rawRoutes.housewars, defaults.routes.housewars as WebhookRouteConfig),
+            housePoints: normalizeRoute(rawRoutes.housePoints, defaults.routes.housePoints as WebhookRouteConfig),
+            duels: normalizeRoute(rawRoutes.duels, defaults.routes.duels as WebhookRouteConfig),
+            moderation: normalizeRoute(rawRoutes.moderation, defaults.routes.moderation as WebhookRouteConfig),
         },
     };
 }

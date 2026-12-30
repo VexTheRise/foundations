@@ -11,7 +11,7 @@ import type {
 } from "../types";
 import { SANCTUARY_STATIONS, SEASONS, type WorldServiceOptions } from "./internal";
 
-const { population: normalizePopulation, sanctuaryStations: normalizeSanctuaryStations } = configModule;
+const { population: normalizePopulation, sanctuaryStations: normalizeSanctuaryStations, season: normalizeSeason } = configModule;
 
 type PlayerPolicy = Pick<HmpWorldPolicy, "fastTravel" | "keepHealthOnTravel">;
 
@@ -47,23 +47,29 @@ function clonePolicy(value: HmpWorldPolicy): HmpWorldPolicy {
 }
 
 function numericSeason(value: HmpWorldSeason): 0 | 1 | 2 | 3 {
-    return typeof value === "number" ? value : SEASONS[value];
+    const normalized = normalizeSeason(value);
+    return typeof normalized === "number" ? normalized : SEASONS[normalized];
 }
 
 function normalizePolicyPatch(current: HmpWorldPolicy, patch: HmpWorldPolicyPatch): HmpWorldPolicy {
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new TypeError("world policy patch must be an object");
-    for (const key of ["removeBoundaryVolumes", "ambientPopulation", "playerCollision", "fastTravel", "keepHealthOnTravel", "jump", "sprint"] as const) {
-        if (patch[key] !== undefined && typeof patch[key] !== "boolean") throw new TypeError(`world policy ${key} must be a boolean`);
-    }
-    if (patch.encounters !== undefined && patch.encounters !== "suppressed" && patch.encounters !== "server") {
-        throw new TypeError('world policy encounters must be "suppressed" or "server"');
-    }
-    return {
+    const next: HmpWorldPolicy = {
         ...current,
-        ...patch,
         population: normalizePopulation(patch.population, "world policy population", current.population),
         sanctuaryStations: normalizeSanctuaryStations(patch.sanctuaryStations, "world policy sanctuaryStations", current.sanctuaryStations),
     };
+    for (const key of ["removeBoundaryVolumes", "ambientPopulation", "playerCollision", "fastTravel", "keepHealthOnTravel", "jump", "sprint"] as const) {
+        if (patch[key] === undefined) continue;
+        if (typeof patch[key] !== "boolean") throw new TypeError(`world policy ${key} must be a boolean`);
+        next[key] = patch[key];
+    }
+    if (patch.encounters !== undefined) {
+        if (patch.encounters !== "suppressed" && patch.encounters !== "server") {
+            throw new TypeError('world policy encounters must be "suppressed" or "server"');
+        }
+        next.encounters = patch.encounters;
+    }
+    return next;
 }
 
 function createWorldService<P extends HmpWorldPlayer>(options: WorldServiceOptions<P>): WorldService<P> {
@@ -99,12 +105,18 @@ function createWorldService<P extends HmpWorldPlayer>(options: WorldServiceOptio
     function applyEnvironment(): HmpWorldEnvironmentState | null {
         ensureReady();
         const value = baselineEnvironment;
+        const previousScale = native.timeScale;
         if (!native.setTimeScale(0)) throw new Error("Framework rejected the hmp-world clock freeze");
-        if (!native.setWeather(value.weather)) throw new Error(`Framework rejected weather '${value.weather}'`);
-        if (!native.setDate(value.date.day, value.date.month, value.date.year)) throw new Error("Framework rejected the configured date");
-        if (!native.setSeason(numericSeason(value.season))) throw new Error("Framework rejected the configured season");
-        if (!native.setTime(value.time.hour, value.time.minute, value.time.second)) throw new Error("Framework rejected the configured time");
-        if (!native.setTimeScale(value.time.scale)) throw new Error("Framework rejected the configured time scale");
+        try {
+            if (!native.setWeather(value.weather)) throw new Error(`Framework rejected weather '${value.weather}'`);
+            if (!native.setDate(value.date.day, value.date.month, value.date.year)) throw new Error("Framework rejected the configured date");
+            if (!native.setSeason(numericSeason(value.season))) throw new Error("Framework rejected the configured season");
+            if (!native.setTime(value.time.hour, value.time.minute, value.time.second)) throw new Error("Framework rejected the configured time");
+            if (!native.setTimeScale(value.time.scale)) throw new Error("Framework rejected the configured time scale");
+        } catch (error) {
+            try { native.setTimeScale(previousScale); } catch (_) {}
+            throw error;
+        }
         return environmentState();
     }
 
@@ -123,9 +135,14 @@ function createWorldService<P extends HmpWorldPlayer>(options: WorldServiceOptio
     // sent. A host without Sanctuary.setNativeStations keeps the game's own prompts.
     function applySanctuaryStations(next: HmpWorldSanctuaryStations, previous: HmpWorldSanctuaryStations): void {
         if (!sanctuary) return;
+        let applied = { ...previous };
         for (const enabled of [false, true]) {
-            const kinds = SANCTUARY_STATIONS.filter((kind) => next[kind] === enabled && previous[kind] !== enabled);
-            if (kinds.length) sanctuary.setNativeStations(enabled, kinds);
+            const kinds = SANCTUARY_STATIONS.filter((kind) => next[kind] === enabled && applied[kind] !== enabled);
+            if (!kinds.length) continue;
+            sanctuary.setNativeStations(enabled, kinds);
+            applied = { ...applied };
+            for (const kind of kinds) applied[kind] = enabled;
+            currentPolicy = Object.freeze({ ...currentPolicy, sanctuaryStations: applied });
         }
     }
 
@@ -141,9 +158,16 @@ function createWorldService<P extends HmpWorldPlayer>(options: WorldServiceOptio
     }
 
     function commitPolicy(next: HmpWorldPolicy): Readonly<HmpWorldPolicy> {
-        if (next.encounters !== currentPolicy.encounters) applyEncounterPolicy(next);
-        if (next.playerCollision !== currentPolicy.playerCollision) applyPlayerCollision(next);
+        if (next.encounters !== currentPolicy.encounters) {
+            applyEncounterPolicy(next);
+            currentPolicy = Object.freeze({ ...currentPolicy, encounters: next.encounters });
+        }
+        if (next.playerCollision !== currentPolicy.playerCollision) {
+            applyPlayerCollision(next);
+            currentPolicy = Object.freeze({ ...currentPolicy, playerCollision: next.playerCollision });
+        }
         applySanctuaryStations(next.sanctuaryStations, currentPolicy.sanctuaryStations);
+        currentPolicy = Object.freeze({ ...currentPolicy, sanctuaryStations: { ...next.sanctuaryStations } });
         for (const player of players()) applyPlayerPolicy(player, next, currentPolicy);
         currentPolicy = Object.freeze(next);
         sync();
@@ -159,7 +183,7 @@ function createWorldService<P extends HmpWorldPlayer>(options: WorldServiceOptio
         ensureReady();
         if (player) {
             if (player.connected === false) return 0;
-            player.emit("hmp-world:policy", policyPayload());
+            try { player.emit("hmp-world:policy", policyPayload()); } catch (_) { return 0; }
             return 1;
         }
         events.emitAllClients("hmp-world:policy", policyPayload());
@@ -215,8 +239,9 @@ function createWorldService<P extends HmpWorldPlayer>(options: WorldServiceOptio
         },
         clientReady(player: P) {
             ensureReady();
-            readyClients.add(player.id);
-            return sync(player);
+            const sent = sync(player);
+            if (sent) readyClients.add(player.id);
+            return sent;
         },
         connect(player: P) {
             if (state === "stopped") return;

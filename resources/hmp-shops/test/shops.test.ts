@@ -63,6 +63,7 @@ function setup() {
             stocks.set(key, next);
             return next;
         },
+        async transferStock() { throw new Error("unexpected stock transfer"); },
         async setStock(shopId, offerId, quantity) { stocks.set(`${shopId}:${offerId}`, quantity); return quantity; },
         async begin(draft: TransactionDraft) {
             const existing = transactions.get(draft.reference);
@@ -372,6 +373,7 @@ function multiCharacterSetup() {
             await hooks.onAdjustStock?.(delta);
             return next;
         },
+        async transferStock() { throw new Error("unexpected stock transfer"); },
         async setStock(shopId, offerId, quantity) { stocks.set(`${shopId}:${offerId}`, quantity); return quantity; },
         async begin(draft: TransactionDraft) {
             const existing = transactions.get(draft.reference);
