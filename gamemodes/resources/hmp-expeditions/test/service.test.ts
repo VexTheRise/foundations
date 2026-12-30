@@ -574,6 +574,32 @@ test("reads the reward cooldown from progression history, so a restart does not 
     await service.stop();
 });
 
+test("checks the whole party's distance when the last enemy falls, before paying anyone", async () => {
+    const { time, players: [p1, p2, p3], service, finished, rewards } = setup();
+    await service.host(p1, "ruins");
+    await service.join(p2);
+    await service.join(p3);
+    await service.start(p1);
+    time.advance(3000);
+    for (const npc of [500, 501, 502, 503]) service.npcDied(npc);
+    time.advance(2000);
+    // The last fight is at x 2000. Both fighters cross the 40 m boundary during the leader's cooldown check.
+    p2.position = { x: 5950, y: 0, z: 0 };
+    p3.position = { x: 6050, y: 0, z: 0 };
+    service.npcDied(504);
+    p2.position.x = 6050;
+    p3.position.x = 5950;
+    await tick();
+    assert.strictEqual(finished.length, 1);
+    assert.strictEqual(finished[0].result, "cleared");
+    assert.deepStrictEqual(rewards.map(([id]) => id), [10, 20]);
+    assert.deepStrictEqual(finished[0].participants.map((member) => member.rewarded), [true, true, false]);
+    assert.match(p2.said.at(-1)!, /\+300 XP/);
+    assert.doesNotMatch(p3.said.at(-1)!, /\+300 XP/);
+    assert.strictEqual(time.pending(), 0);
+    await service.stop();
+});
+
 test("pays only fighters still near the final fight", async () => {
     const context = setup();
     const { time, players: [p1, p2], service, finished, rewards } = context;

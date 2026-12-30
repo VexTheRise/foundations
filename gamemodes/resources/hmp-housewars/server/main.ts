@@ -81,6 +81,21 @@ Events.on("chatCommand", (player: HogwartsMpPlayer, message: string, command: st
 });
 Events.on("pvpDefeat", (victim: HogwartsMpPlayer, killer: HogwartsMpPlayer) => { battles.defeated(victim.id, killer.id); });
 Events.on("playerDied", (player: HogwartsMpPlayer) => { battles.died(player.id); });
+const sessionPlayerId = (payload: unknown): number | null => {
+    const value = payload as { playerId?: unknown; session?: { playerId?: unknown } } | null;
+    const raw = value?.session?.playerId ?? value?.playerId;
+    if (raw === null || raw === undefined || raw === "" || typeof raw === "boolean") return null;
+    const id = Number(raw);
+    return Number.isSafeInteger(id) ? id : null;
+};
+Events.on("hmp:character:unloaded", (payload: unknown) => {
+    const id = sessionPlayerId(payload);
+    if (id !== null) battles.evict(id);
+});
+Events.on("hmp:session:ended", (payload: unknown) => {
+    const id = sessionPlayerId(payload);
+    if (id !== null) battles.evict(id);
+});
 Events.on("resourceStop", (name?: string) => {
     if (name && name !== RESOURCE) return;
     void battles.stop().catch((error) => logger.warn(`Stop failed: ${messageOf(error)}`));

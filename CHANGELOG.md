@@ -8,6 +8,65 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 ### Fixed
 
 - `hmp-racing` saves a racer's personal best even if the track record cannot be saved.
+- `hmp-expeditions` checks every fighter's distance when the last enemy falls, so moving away while
+  a teammate's XP is being saved no longer costs a fighter their reward.
+### Added
+
+- `hmp-webhooks` can post finished house battles (`routes.housewars`), House Cup point changes
+  (`routes.housePoints`), recorded duels (`routes.duels`), and `hmp-admin` moderation actions
+  (`routes.moderation`). All four routes are off by default.
+- `hmp-core` `accounts.getByIdentity(provider, subject)` finds the account an identity is linked to
+  without a session, such as a player's in `playerConnecting`.
+### Changed
+
+- `hmp-admin` tells the server which players may use no-clip, on an ArcaneMP newer
+  than `1.20.1` (`AntiCheat.grantClaims`). Older servers are not told and work as before.
+
+### Fixed
+
+- `hmp-express` ignores a synchronous `trainEnded` when replacing a train so the next stop or end
+  is not skipped, and skips reading the clock at startup when disabled, degraded, or configured
+  with no departures.
+- `hmp-business` moves stock between counters in one `hmp-shops` transaction so a server
+  interruption cannot leave the source debited without crediting the destination.
+- `hmp-jobs` resumes scheduled pay after a grade change when the previous salary reached
+  the bank but the employment record could not be updated.
+- `hmp-houses` marks a recovered deduction as failed when it would take the house below zero
+  with `allowNegativePoints: false`. Retrying it after a later award no longer spends those points.
+- `hmp-houses` reports a committed House Cup transaction and updates the hourglasses even
+  if the subsequent pending list or standing read fails. The server logs the read error.
+- `hmp-world` rate-limits `hmp-world:ready`, skips disconnected players and late sync events after
+  resource stop, and ignores send errors when a player disconnects mid-sync. Policy updates now
+  ignore explicit `undefined` keys, keep `policy.current()` accurate on partial failures, restore
+  the clock scale if resetting the environment fails, and validate `setSeason` input.
+- `hmp-housewars` rechecks battle state, active characters, and the lobby lineup when hosting,
+  joining, or starting a battle, removes fighters if their character unloads or session ends,
+  ignores duplicate or invalid knockout reports, and clears payout tracking keys when a battle ends.
+- `hmp-quidditch` clears a disconnecting player's stun and fumble state and lets the celebration
+  finish and report final results to `hmp-activities` when everyone disconnects.
+- `hmp-quidditch` limits Quaffle pickup refusal after a bludger hit to the knock window rather than
+  the full hit immunity, and the interaction wheel no longer offers a pickup the server will refuse.
+  Leaving via the wheel also drops the Quaffle when the leaver carries it, clears their knock,
+  fumble and HUD state, and ends an emptied pitch unless results are already on screen.
+- `hmp-characters` checks the saved player ID after a creation timeout so the session lookup
+  still works on hosts that reject reads from departed players.
+- `hmp-spawn` skips ended sessions during autosave and logs failures on hosts that reject reads
+  from departed players. That rejection was not observed on ArcaneMP 1.20.0.
+- `hmp-progression` reads existing profiles without trying to insert them again. Waiting on
+  the next writer could make a completed XP award report a timeout and miss its change event.
+- `hmp-admin` checks the account selected in the player list before opening its details, while
+  allowing that player to choose a character while the list is open.
+- `hmp-quidditch` keeps the score, players and duration shown at the final whistle when reporting
+  results to `hmp-activities`. A stopped match can no longer cut the next celebration short.
+- `hmp-duels` closes a pending duel or wand clash when the invited player disconnects, so the
+  challenger can join another activity without waiting for the lobby to expire.
+- `hmp-inventory` accepts custom items that exactly fill a character inventory or a named
+  container even when adding fractional stack weights in slot order rounds the total up.
+- `hmp-inventory` restores the selected character's native items even when its own start or the custom
+  container fails to load. The previous character's items, or an empty inventory after a failed start,
+  could overwrite them on the next save.
+- `hmp-business` saves a new offer and its initial stock together. After a stock write fails,
+  retrying the offer now creates it with the requested quantity.
 
 ## [0.18.0] - 2026-12-27
 

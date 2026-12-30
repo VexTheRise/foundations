@@ -93,10 +93,16 @@ const service = createProgressionService({
 async function run(): Promise<void> {
     // A profile writer must take the exclusive lock before reading the balance.
     const statements: string[] = [];
+    let initialized = false;
     const tx = {
-        update: async (sql: string) => { statements.push(sql); return 0; },
+        update: async (sql: string) => {
+            statements.push(sql);
+            if (sql.startsWith("INSERT")) initialized = true;
+            return 0;
+        },
         single: async (sql: string) => {
             statements.push(sql);
+            if (!initialized) return null;
             return { character_id: 42, experience_points: 10, native_level: 1, talent_points: 2, revision: 1, applied_revision: 0 };
         },
     };
@@ -107,9 +113,14 @@ async function run(): Promise<void> {
     assert.match(statements[0], /ON DUPLICATE KEY UPDATE character_id = character_id/);
     assert.match(statements[1], /FOR UPDATE/);
     statements.length = 0;
-    await storage.profile(42);
-    assert.match(statements[0], /INSERT IGNORE/);
-    assert.doesNotMatch(statements[1], /FOR UPDATE/);
+    assert.equal((await storage.profile(42)).experiencePoints, 10);
+    assert.equal(statements.length, 1, "reading an existing profile must not queue a write behind the next reward");
+    assert.match(statements[0], /^SELECT/);
+    assert.doesNotMatch(statements[0], /FOR UPDATE/);
+    initialized = false;
+    statements.length = 0;
+    assert.equal((await storage.profile(42)).experiencePoints, 10);
+    assert.ok(statements.some((sql) => sql.includes("INSERT IGNORE")), "a missing profile is still initialized");
 
     // The level comes from the experience, and each level from 5 up pays one talent point, once.
     assert.equal((await storage.profile(42)).level, 1);

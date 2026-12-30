@@ -16,11 +16,18 @@ let environment = { weather: "Default_PHY", hour: 12, minute: 0, second: 0, day:
 const encounterPolicies = [];
 const collisionPolicies = [];
 global.Exports = { register: (name, value) => serverExports.set(name, value) };
+const readyCounts = new Map();
+let readyCleared = 0;
 global.Imports = { get: (name) => {
     if (name !== "hmp-lib") throw new Error(`Unexpected import ${name}`);
     return {
         logger: { create: () => logger },
         config: { load: (_file, options) => options.defaults },
+        rateLimit: { create: ({ limit }) => ({
+            allow: (id) => { const used = (readyCounts.get(id) || 0) + 1; readyCounts.set(id, used); return used <= limit; },
+            reset: (id) => readyCounts.delete(id),
+            clear: () => { readyCounts.clear(); readyCleared++; },
+        }) },
     };
 } };
 global.PlayerManager = { getAll: () => [player] };
@@ -59,6 +66,14 @@ assert.ok(serverHandlers.has("client:hmp-world:ready"));
 assert.ok(serverHandlers.has("worldReady"));
 assert.strictEqual(serverExports.get("policy").current().removeBoundaryVolumes, true);
 serverHandlers.get("client:hmp-world:ready")(player);
+assert.strictEqual(playerEvents.length, 1);
+serverHandlers.get("client:hmp-world:ready")(player);
+serverHandlers.get("client:hmp-world:ready")(player);
+serverHandlers.get("client:hmp-world:ready")(player);
+assert.strictEqual(playerEvents.length, 3);
+serverHandlers.get("playerDisconnect")(player);
+serverHandlers.get("client:hmp-world:ready")(player);
+assert.strictEqual(playerEvents.length, 4);
 assert.strictEqual(playerEvents[0].name, "hmp-world:policy");
 assert.ok(!("encounters" in JSON.parse(playerEvents[0].payload)));
 assert.ok(!("playerCollision" in JSON.parse(playerEvents[0].payload)));
@@ -80,6 +95,12 @@ serverExports.get("policy").set({ sanctuaryStations: { loom: false } });
 assert.deepStrictEqual(stationCalls, [[false, ["loom"]]]);
 assert.ok(!("sanctuaryStations" in JSON.parse(playerEvents.at(-1).payload)), "the host applies the stations; clients are not sent them");
 serverHandlers.get("resourceStop")("hmp-world");
+assert.strictEqual(readyCleared, 1);
+const eventsAfterStop = playerEvents.length;
+serverHandlers.get("worldReady")(player);
+serverHandlers.get("hmp:character:loaded")({ session: { player } });
+serverHandlers.get("client:hmp-world:ready")(player);
+assert.strictEqual(playerEvents.length, eventsAfterStop);
 assert.deepStrictEqual(fastTravel, [false, false, true]);
 assert.deepStrictEqual(keepHealth, [true, false]);
 assert.deepStrictEqual(stationCalls.at(-1), [true, ["loom"]], "stopping hands the looms back");

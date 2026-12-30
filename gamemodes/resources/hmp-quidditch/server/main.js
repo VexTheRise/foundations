@@ -444,6 +444,14 @@ function payload(raw) {
 
 const seats = () => (S ? [...S.players.values()] : []);
 const seatOf = (player) => (S ? S.players.get(player.id) : undefined);
+const isKnocked = (seat) => Boolean(seat && (seat.knockedUntil || 0) > Date.now());
+const canTake = (seat) => {
+    if (!S || !seat || !S.ball.loose || isKnocked(seat)) return false;
+    const now = Date.now();
+    if (seat.noCarryUntil && now < seat.noCarryUntil) return false;
+    if (S.ball.heldUntil && now < S.ball.heldUntil) return false;
+    return roleAllowed(seat, CONFIG.ball.carryRoles);
+};
 
 function broadcast(event, payload) {
     for (const seat of seats()) { try { seat.player.emit(event, JSON.stringify(payload)); } catch (_) {} }
@@ -884,9 +892,7 @@ function grantPossession(seat) {
         refuseByRole(seat, "carry the Quaffle", CONFIG.ball.carryRoles);
         return false;
     }
-    if (seat.noCarryUntil && Date.now() < seat.noCarryUntil) return false;
-    const now = Date.now();
-    if (S.ball.heldUntil && now < S.ball.heldUntil) return false;
+    if (!canTake(seat)) return false;
 
     // Read BEFORE possession is taken, because taking it is what makes the ball no longer loose.
     // Catching a ball an opponent put in the air is the Chaser's save, and it was the quietest
@@ -1085,13 +1091,7 @@ function pushFumbleCard(seat) {
     const id = seat.player.id;
     const draw = () => {
         const left = (seat.noCarryUntil || 0) - Date.now();
-        if (left <= 0 || !S) {
-            const h = fumbleCards.get(id);
-            if (h) clearInterval(h);
-            fumbleCards.delete(id);
-            try { Events.emit("rp:ui:hud", seat.player, "quidditch:fumble", null); } catch (_) {}
-            return;
-        }
+        if (left <= 0 || !S) { clearFumbleCard(id); return; }
         try {
             Events.emit("rp:ui:hud", seat.player, "quidditch:fumble", {
                 kind: "meter", label: "Fumbled", value: Math.round(left),
@@ -1104,6 +1104,14 @@ function pushFumbleCard(seat) {
     if (prev) clearInterval(prev);
     fumbleCards.set(id, setInterval(draw, 250));
     draw();
+}
+
+function clearFumbleCard(id) {
+    const h = fumbleCards.get(id);
+    if (h) clearInterval(h);
+    fumbleCards.delete(id);
+    const seat = S && S.players.get(id);
+    if (seat) { try { Events.emit("rp:ui:hud", seat.player, "quidditch:fumble", null); } catch (_) {} }
 }
 
 /**
@@ -1283,6 +1291,7 @@ function knock(seat, now) {
     const until = S.stunned.get(seat.player.id) || 0;
     if (now < until) return;
     S.stunned.set(seat.player.id, now + (CONFIG.bludgers.hitImmuneMs || 5000));
+    seat.knockedUntil = now + (CONFIG.bludgers.stunMs || 0);
     if (S.ball.carrier === seat.player.id) dropBall("bludger");
     sfxAt(CONFIG.bludgers.swingHit, seat.lastPos);
     try { seat.player.emit("quidditch:knock", JSON.stringify({ ms: CONFIG.bludgers.stunMs })); } catch (_) {}
@@ -2042,19 +2051,22 @@ function startSession(mode, starter, solo, roster, fixture, activitySessionId) {
  * The world stays up during the window and only scoring stops — see the tick.
  */
 function finishSession(reason, delayMs) {
-    if (!S || S.ending) return;
+    if (!S || S.finalResult) return;
     if (!delayMs) { endSession(reason); return; }
-    S.ending = true;
+    // The lineup and the clock can change while the results are on screen.
+    const result = resultsPayload(reason);
+    S.finalResult = result;
     // A catch has already cheered a beat ago; anything else ending has not, and a match that just
     // runs out of clock deserves the same crowd as one that is won outright.
     if (reason !== "snitch") sfxAll(SFX.victory);
     sfxAll(SFX.finish);
-    broadcast("quidditch:results", resultsPayload(reason));
-    setTimeout(() => { if (S && S.ending) endSession(reason); }, delayMs);
+    broadcast("quidditch:results", result);
+    setTimeout(() => { if (S?.finalResult === result) endSession(reason); }, delayMs);
 }
 
 /** Final score plus who did what. Career totals live in the store; these are this match only. */
 function resultsPayload(reason) {
+    if (S.finalResult) return S.finalResult;
     const goalPts = CONFIG.scoring.goal, snitchPts = CONFIG.snitch.points;
     const players = seats().map((s) => {
         const st = s.stats || { goals: 0, snitch: 0 };
@@ -2280,7 +2292,7 @@ setInterval(() => {
 
     // Celebration window: the pitch stays exactly as it is and the HUD keeps showing the final
     // score, but nothing can score again — a goal landing during the snitch banner would be absurd.
-    if (S.ending) {
+    if (S.finalResult) {
         if (++hudBeat % 10 === 0) { for (const seat of seats()) pushHud(seat); }
         return;
     }
@@ -2293,7 +2305,7 @@ setInterval(() => {
         if (!S.snitch.releasedAt && S.snitch.releaseAt && now >= S.snitch.releaseAt) releaseSnitch();
         if (S.snitch.releasedAt) { stepSnitch(now); if (!S) return; pushCatchBar(); }
     }
-    if (!S) return;
+    if (!S || S.finalResult) return;
     stepBall();
     if (!S) return;
     stepBludgers(now);
@@ -2392,7 +2404,7 @@ Events.onClient("quidditch:pickup", (player) => {
     const seat = seatOf(player);
     if (!seat || !S || !S.ball.loose || !seat.lastPos) return;
     if (dist(seat.lastPos, S.ball.pos) > (CONFIG.ball.pickupRadius || 700)) return;
-    if (S.stunned.get(player.id) > Date.now()) return;
+    if (isKnocked(seat)) return;
     grantPossession(seat);
 });
 
@@ -2761,9 +2773,8 @@ Events.on("rp:ui:context", (q) => {
         return;
     }
     const d = seat.lastPos ? Math.round(dist(seat.lastPos, S.ball.pos)) : -1;
-    const near = S.ball.loose && seat.lastPos && d < (CONFIG.ball.pickupRadius || 700)
-        && roleAllowed(seat, CONFIG.ball.carryRoles);
-    CTX_LOG.unshift({ at: Date.now(), why: near ? "OFFERED" : `d=${d} loose=${S.ball.loose} pos=${!!seat.lastPos}`, id: q.player.id });
+    const near = !!seat.lastPos && d < (CONFIG.ball.pickupRadius || 700) && canTake(seat);
+    CTX_LOG.unshift({ at: Date.now(), why: near ? "OFFERED" : `d=${d} loose=${S.ball.loose} pos=${!!seat.lastPos} knocked=${isKnocked(seat)}`, id: q.player.id });
     CTX_LOG.length = Math.min(CTX_LOG.length, 8);
     if (near) {
         q.actions.push({ id: "quid.pickup", x: S.ball.pos.x, y: S.ball.pos.y, z: S.ball.pos.z });
@@ -2821,7 +2832,23 @@ Events.on("rp:ui:action", (player, actionId) => {
         try { player.emit("quidditch:aimRequest", JSON.stringify({ kind: "swing" })); } catch (_) {}
         return;
     }
-    if (actionId === "quid.leave") { S.players.delete(player.id); S.snitch.holds.delete(player.id); try { player.emit("quidditch:teardown", "{}"); } catch (_) {} return; }
+    if (actionId === "quid.leave") {
+        try {
+            if (S.ball.carrier === player.id) dropBall("left");
+        } finally {
+            clearFumbleCard(player.id);
+            clearStunCard(player.id);
+            S.stunned.delete(player.id);
+            S.players.delete(player.id);
+            S.snitch.holds.delete(player.id);
+            try { player.emit("quidditch:teardown", "{}"); } catch (_) {}
+            if (Events.listenerCount("rp:ui:hud:clear") > 0) {
+                try { Events.emit("rp:ui:hud:clear", player, "quidditch"); } catch (_) {}
+            }
+            if (!S.players.size && !S.finalResult) endSession("empty");
+        }
+        return;
+    }
     if (actionId === "quid.pass" || actionId === "quid.shoot") {
         try { player.emit("quidditch:aimRequest", JSON.stringify({ kind: actionId === "quid.pass" ? "pass" : "shoot" })); } catch (_) {}
     }
@@ -2940,8 +2967,8 @@ async function runCommand(player, args) {
                 { name: "Crabbe", team: "slytherin", role: "beater", goals: 0, snitch: 0, points: 0 },
             ],
         };
-        d.afterMs = 200;   // no banner to wait behind when previewing
-        try { player.emit("quidditch:results", JSON.stringify(d)); } catch (_) {}
+        // No banner to wait behind when previewing. Keep the delay off the activity result.
+        try { player.emit("quidditch:results", JSON.stringify({ ...d, afterMs: 200 })); } catch (_) {}
         player.sendChat(S ? "Results panel (live session)." : "Results panel (sample data).");
         return;
     }
@@ -2985,7 +3012,11 @@ async function runCommand(player, args) {
     if (sub === "unstick") {
         try { player.emit("quidditch:unstick", "{}"); } catch (_) {}
         clearStunCard(player.id);
-        if (S) S.stunned.delete(player.id);
+        if (S) {
+            S.stunned.delete(player.id);
+            const seat = seatOf(player);
+            if (seat) delete seat.knockedUntil;
+        }
         player.sendChat("Input restored.");
         return;
     }
@@ -3089,7 +3120,7 @@ const unregisterPitch = Interact.register({
 
 function status() {
     return {
-        state: S ? (S.ending ? "ending" : "running") : (LOBBY ? "forming" : "idle"),
+        state: S ? (S.finalResult ? "ending" : "running") : (LOBBY ? "forming" : "idle"),
         mode: S ? S.mode : (LOBBY ? LOBBY.mode : null),
         players: S ? S.players.size : (LOBBY ? LOBBY.picks.size : 0),
         activitySessionId: S ? S.activitySessionId : (LOBBY ? LOBBY.activitySessionId : null),
@@ -3140,7 +3171,10 @@ Events.on("playerDisconnect", (player) => {
     }
     S.players.delete(player.id);
     S.snitch.holds.delete(player.id);
-    if (!S.players.size) endSession("empty");
+    S.stunned.delete(player.id);
+    clearFumbleCard(player.id);
+    clearStunCard(player.id);
+    if (!S.players.size && !S.finalResult) endSession("empty");
 });
 
 // World objects belong to the server, not the script, so a hot reload would otherwise strand them.
