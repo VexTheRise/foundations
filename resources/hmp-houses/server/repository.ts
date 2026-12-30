@@ -206,19 +206,23 @@ function createRepository(database: Database): HousesRepository {
             const current = await standing(transaction.house, tx, true);
             const next = current.points + transaction.amount;
             if (!Number.isSafeInteger(next)) throw new Error("house point balance would exceed the JavaScript safe integer range");
-            if (!allowNegative && next < 0) throw new Error(`${transaction.house} cannot have a negative House Cup balance`);
+            if (!allowNegative && next < 0) {
+                // Commit the rejection under the same locks, before a later award can make this debit affordable.
+                const failed = await failPoint(reference, `${transaction.house} cannot have a negative House Cup balance`, tx);
+                return { applied: false, transaction: failed };
+            }
             await tx.update("UPDATE hmp_house_standings SET points = ? WHERE house_id = ?", [next, transaction.house]);
             await tx.update("UPDATE hmp_house_point_transactions SET status = 'completed', balance_after = ?, completed_at = CURRENT_TIMESTAMP WHERE reference_id = ?", [next, reference]);
             return { applied: true, transaction: (await pointTransaction(reference, tx, true))! };
         });
     }
 
-    async function failPoint(reference: string, error: string): Promise<HmpHousePointTransaction> {
-        await database.update(
+    async function failPoint(reference: string, error: string, tx: HmpMySQLTransaction = database): Promise<HmpHousePointTransaction> {
+        await tx.update(
             "UPDATE hmp_house_point_transactions SET status = 'failed', error_text = ?, completed_at = CURRENT_TIMESTAMP WHERE reference_id = ? AND status = 'pending'",
             [String(error || "unknown error").slice(0, 191), reference],
         );
-        const transaction = await pointTransaction(reference);
+        const transaction = await pointTransaction(reference, tx);
         if (!transaction) throw new Error(`house point transaction '${reference}' was not found`);
         return transaction;
     }

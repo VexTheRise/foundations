@@ -76,7 +76,7 @@ test("builds searchable transmog choices with friendly labels and exact native i
 });
 
 // host.muting: an ArcaneMP 1.16 host's Audio.setMutedEvents; left out, the host has none, as before 1.16.
-function setup(overrides: Partial<AdminConfig> = {}, host: { muting?: HogwartsMpServerAudioMuting | null } = {}) {
+function setup(overrides: Partial<AdminConfig> = {}, host: { muting?: HogwartsMpServerAudioMuting | null; noclipGrant?: boolean } = {}) {
     let nextAudit = 1;
     let nextWarning = 1;
     let nextBan = 1;
@@ -99,6 +99,7 @@ function setup(overrides: Partial<AdminConfig> = {}, host: { muting?: HogwartsMp
     const holds = new Map<number, Set<string>>();
     const emitted = new Map<number, Array<{ event: string; payload: unknown }>>();
     const visibility = new Map<number, boolean>();
+    const noclipGrants: Array<[number, boolean]> = [];
 
     function player(id: number, nickname: string): Player {
         return {
@@ -294,10 +295,11 @@ function setup(overrides: Partial<AdminConfig> = {}, host: { muting?: HogwartsMp
         spells: spells as never,
         world: world as never,
         audio: { stopAll() { audioMutations.push("stopAll"); }, muting: () => host.muting ?? null },
+        noclipGrant: host.noclipGrant === false ? null : (player, granted) => { noclipGrants.push([player.id, granted]); },
         config, logger: { debug: () => true, info: () => true, warn: () => true, error: () => true }, migrations: [],
         listPlayers: () => players, getPlayer: (id) => players.find((entry) => entry.id === id) || null,
     });
-    return { service, permissions, config, connect, sessions, verifiedAdmin, assertedAdmin, verifiedTarget, assertedTarget, audit, warnings, bans, banInputs, kicked, holds, emitted, visibility, groupRows, inventoryMutations, groupMutations, jobMutations, bankMutations, spellMutations, transmogMutations, environmentMutations, audioMutations };
+    return { service, permissions, config, connect, sessions, verifiedAdmin, assertedAdmin, verifiedTarget, assertedTarget, audit, warnings, bans, banInputs, kicked, holds, emitted, visibility, noclipGrants, groupRows, inventoryMutations, groupMutations, jobMutations, bankMutations, spellMutations, transmogMutations, environmentMutations, audioMutations };
 }
 
 test("requires verified staff identity but supports session-only closed-test bootstrap", async () => {
@@ -630,6 +632,16 @@ test("toggles and revokes audited administrator no-clip", async () => {
     assert.strictEqual(state.service.noclip.isActive(state.verifiedAdmin), true);
     state.service.disconnect(state.verifiedAdmin);
     assert.strictEqual(state.service.noclip.isActive(state.verifiedAdmin), false);
+    // Granted with each start and revoked with each stop the server is told of.
+    const admin = state.verifiedAdmin.id;
+    assert.deepStrictEqual(state.noclipGrants, [[admin, true], [admin, false], [admin, true], [admin, false], [admin, true]]);
+});
+
+test("toggles no-clip on a server that takes no grants", async () => {
+    const state = setup({}, { noclipGrant: false });
+    assert.strictEqual(await state.service.actions.noclip(state.verifiedAdmin), true);
+    assert.strictEqual(await state.service.actions.noclip(state.verifiedAdmin), false);
+    assert.deepStrictEqual(state.noclipGrants, []);
 });
 
 test("inspects, freezes, warns, kicks, and audits player actions", async () => {
@@ -992,21 +1004,23 @@ test("refuses an action once the player id belongs to someone else", async () =>
         playerId: 5, nickname, ping: 20, account: { id: accountId }, character: { id: accountId * 10, name: nickname },
         principal: { trust: "verified" }, groups: [], position: { x: 0, y: 0, z: 0 }, location: null, virtualWorld: 0, frozen: false, moving: null,
     });
-    let current = summary(50, "Shown");
+    const current = summary(50, "Shown");
     const bans: number[] = [];
     const notices: Array<{ description?: string; tone?: string }> = [];
     const answers: Array<string | null> = ["players", "player:5", "ban", null];
+    const titles: string[] = [];
+    let next = current;
     const staff = { id: 1 } as never;
     const adminUi = createAdminUi({
         admin: {
             permissions: { has: async () => true, capabilities: async () => ["admin.view", "admin.ban"] },
-            players: { list: async () => [current], get: async () => current },
+            players: { list: async () => [current], get: async () => next },
             moderation: { ban: async (_actor: unknown, target: number) => { bans.push(target); return {}; } },
             status: () => ({ bootstrapEnabled: false }),
         } as never,
         ui: {
-            context: async () => answers.shift() ?? null,
-            input: async () => { current = summary(60, "Newcomer"); return { hours: 0, reason: "griefing" }; },
+            context: async (_actor: unknown, menu: { title: string }) => { titles.push(menu.title); return answers.shift() ?? null; },
+            input: async () => { next = summary(60, "Newcomer"); return { hours: 0, reason: "griefing" }; },
             notify: (_player: unknown, notice: { description?: string; tone?: string }) => { notices.push(notice); return true; },
             close: () => true,
         } as never,
@@ -1015,6 +1029,20 @@ test("refuses an action once the player id belongs to someone else", async () =>
     await adminUi.open(staff);
     assert.deepStrictEqual(bans, [], "the ban reached whoever holds the id now");
     assert.match(notices.at(-1)?.description ?? "", /no longer Shown/);
+    assert.ok(titles.includes("Player administration"), "the original selection reached its menu");
+
+    titles.length = notices.length = 0;
+    answers.push("players", "player:5", null);
+    await adminUi.open(staff);
+    assert.ok(!titles.includes("Player administration"), "a different account took the id before the menu opened");
+    assert.match(notices.at(-1)?.description ?? "", /no longer Shown/);
+
+    next = { ...current, character: { id: 501, name: "Other" } };
+    titles.length = notices.length = 0;
+    answers.push("players", "player:5", null);
+    await adminUi.open(staff);
+    assert.ok(titles.includes("Player administration"), "the listed account selected another character");
+    assert.deepStrictEqual(notices, []);
 });
 
 test("pages the player list so every connected player can be chosen", () => {

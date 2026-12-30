@@ -107,7 +107,7 @@ function createExpressService(options: ExpressServiceOptions): ExpressService {
         removeTrain();
     }
 
-    let last = minuteOfWeek(clock());
+    let last = state === "ready" && config.departures.length ? minuteOfWeek(clock()) : null;
     function tick(): void {
         const snapshot = clock();
         const current = minuteOfWeek(snapshot);
@@ -142,8 +142,11 @@ function createExpressService(options: ExpressServiceOptions): ExpressService {
         run: () => start(null),
         spawn: (at: HmpExpressPosition = 0) => {
             const replacing = state === "ready" && native!.get().spawned;
-            if (!manual(() => native!.spawn(at))) return false;
             if (replacing) staleEnds += 1;
+            if (!manual(() => native!.spawn(at))) {
+                if (replacing) staleEnds -= 1;
+                return false;
+            }
             owned = true;
             return true;
         },

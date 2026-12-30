@@ -357,6 +357,25 @@ test("uses streamed teleport completion before releasing the player", async () =
     assert.ok(emitted.some((event) => event.name === "hmp:spawn:complete"));
 });
 
+test("autosave skips a player who leaves during the previous save", async () => {
+    const { flow, player, core, session, metadata, warnings } = setup();
+    const request = await flow.spawn(player, "hogwarts");
+    await flow.complete(player, request, 0, teleportCompletion(request, 0, { ...player.position, yaw: 0 }));
+    metadata.clear();
+    const next = { ...player, id: 8 };
+    let left = false;
+    core.sessions.get = (id) => id === 8 && left ? null : session;
+    const write = core.metadata.setCharacter;
+    core.metadata.setCharacter = async (...args) => {
+        left = true;
+        Object.defineProperty(next, "id", { get() { throw new Error("departed player"); } });
+        return write(...args);
+    };
+    assert.strictEqual(await flow.saveAll([player, next]), 1);
+    assert.strictEqual(metadata.size, 1);
+    assert.deepStrictEqual(warnings, []);
+});
+
 test("a failed location save still releases the client after a confirmed landing", async () => {
     const { flow, core, player, clientEvents, emitted, timers, warnings, metadata } = setup();
     const save = core.metadata.setCharacter;

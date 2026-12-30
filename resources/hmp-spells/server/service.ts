@@ -183,7 +183,7 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
         if (JSON.stringify(previous) === JSON.stringify(assignments)) return false;
         await core.metadata.setCharacter(character.id, ASSIGNMENTS_METADATA_KEY, { version: 2, assignments });
         forgetPolicies(character.id);
-        if (syncClient) await sync(player);
+        if (syncClient) await syncAfterSave(player, character.id);
         dependencies.emit?.("hmp:spells:assignments", { ...contextPayload(player, null, context, character), assignments });
         return true;
     }
@@ -316,6 +316,14 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
         }
     }
 
+    // A retry sees the saved value and makes no change, so this call still owes its event.
+    async function syncAfterSave(player: P, characterId: number): Promise<void> {
+        try { await sync(player); }
+        catch (error) {
+            dependencies.warn?.(`Could not sync spell policy after saving character ${characterId}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    }
+
     // For changes that wait for nobody: a player whose policy cannot be read now keeps the one they have.
     function refreshAll(): void {
         syncAll().catch((error) => { dependencies.warn?.(`Could not refresh spell policies: ${error instanceof Error ? error.message : String(error)}`); });
@@ -354,7 +362,7 @@ function createSpellService<P extends HmpSpellPlayer>(dependencies: SpellDepende
             if (!character) throw new Error("No character is active");
             if (!current()) throw characterChanged();
             await core.metadata.setCharacter(character.id, METADATA_KEY, { version: 1, spells: [...value.spells].sort(), ...(value.bonusLoadouts === null ? {} : { bonusLoadouts: value.bonusLoadouts }) });
-            if (current()) await sync(player);
+            if (current()) await syncAfterSave(player, character.id);
         }
         if (!character) return work(save, character);
         return enqueue(character.id, async () => {

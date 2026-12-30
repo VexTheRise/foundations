@@ -92,9 +92,11 @@ function weather(value: unknown): string {
 
 function season(value: unknown): HmpWorldSeason {
     if (typeof value === "string") {
-        const normalized = value.trim().toLowerCase() as keyof typeof SEASONS;
-        if (normalized in SEASONS) return normalized;
+        const normalized = value.trim().toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(SEASONS, normalized)) return normalized as keyof typeof SEASONS;
+        if (!normalized) throw new TypeError("hmp-world environment.season must be an integer from 0 to 3");
     }
+    if (value === null || typeof value === "boolean") throw new TypeError("hmp-world environment.season must be an integer from 0 to 3");
     return finiteInteger(value, "hmp-world environment.season", 0, 3) as 0 | 1 | 2 | 3;
 }
 
